@@ -355,6 +355,22 @@ test('v1 capability fallback caches rejection/missing getCapabilities and does n
     assert.equal((await getNativeCapabilities()).abiVersion, 2);
 });
 
+test('native-owned YouTube queues pass track references without WebView extraction or lookahead', async () => {
+    setupMockBridge({ getCapabilities: async () => ({ abiVersion: 2, sourceRefresh: true, nativeYouTube: true }) });
+    resetNativeCapabilitiesCacheForTest();
+    const resolveCalls = [];
+    globalThis.__testResolveStream = async (id) => { resolveCalls.push(id); throw new Error('Unexpected lookup'); };
+
+    await usePlayerStore.getState().setQueue([ytTracks[0], ytTracks[3]], 0);
+    await flush();
+    const load = nativeCalls.find(c => c.method === 'loadQueue')?.args[0];
+    assert.ok(load);
+    assert.deepEqual(load.queue.map(item => item.resolverKey.trackId), [ytTracks[0].id, ytTracks[3].id]);
+    assert.ok(load.queue.every(item => !item.source && !item.url && !item.proxy));
+    assert.deepEqual(resolveCalls, []);
+    assert.equal(nativeCalls.some(c => c.method === 'setResolvedSources'), false);
+});
+
 test('v2 loadQueue + setResolvedSources primes next 2 tracks including repeatMode all wrap-around', async () => {
     const resolveCalls = [];
     globalThis.__testResolveStream = async (id, prefetch) => {
@@ -1139,7 +1155,7 @@ for (const rejectFailover of [false, true]) test(`native-side F1 ${rejectFailove
     }
 });
 
-test('F3 jiosaavn-fallback mode routes search.ts to JioSaavn and restores catalog=youtube when reset', async (t) => {
+test('F3 jiosaavn-fallback mode routes search.ts to JioSaavn and restores catalog=youtube when reset', { timeout: 5000 }, async (t) => {
     const requestedUrls = [];
     t.mock.method(globalThis, 'fetch', async (input) => {
         const url = typeof input === 'string' ? input : input.url;
@@ -1167,25 +1183,48 @@ test('F3 jiosaavn-fallback mode routes search.ts to JioSaavn and restores catalo
         ]);
     });
 
+    const assertYouTubeRouting = async () => {
+        requestedUrls.length = 0;
+        const results = await searchWithResults('alan walker', 'song');
+        const suggestions = await getSuggestionsWithResults('alan walker');
+        assert.equal(results?.[0].id, 'pIWaVJPl0-c');
+        assert.deepEqual(suggestions, ['alan walker faded']);
+        const [searchUrl, suggestionsUrl] = requestedUrls.map(url => new URL(url, 'https://example.test'));
+        assert.equal(requestedUrls.length, 2);
+        assert.equal(searchUrl.pathname, '/api/search');
+        assert.deepEqual(Object.fromEntries(searchUrl.searchParams), { q: 'alan walker', catalog: 'youtube', f: 'song' });
+        assert.equal(suggestionsUrl.pathname, '/api/search-suggestions');
+        assert.deepEqual(Object.fromEntries(suggestionsUrl.searchParams), { q: 'alan walker', music: 'true', catalog: 'youtube' });
+    };
+    await assertYouTubeRouting();
+    requestedUrls.length = 0;
+
     // Put F3 circuit into jiosaavn-fallback mode (JioSaavn reachable + 3 distinct failures).
+    let nowMs = 1_700_000_000_000;
     let probeCalls = 0;
+    let holdProbe = false;
+    let releaseProbe;
     configureSaavnFallbackForTest({
-        now: () => 1_700_000_000_000,
+        now: () => nowMs,
         searchJioSaavn: async () => [
             { id: 'jiosaavn:saavn-hit-1', title: 'Kesariya', author: 'Arijit Singh', type: 'song' },
         ],
         jioSaavnAudioUrl: (id, opts) => (opts?.allowNative ? `https://m14u-jiosaavn.onrender.com/api/audio/${id.slice(9)}` : null),
         probeYouTubeHealth: async () => {
             probeCalls += 1;
+            if (holdProbe) await new Promise(resolve => { releaseProbe = resolve; });
         },
     });
     const store = useSaavnFallbackStore.getState();
-    await store.resolveTrackFallback({ id: 'aaaaaaaaaaa', title: 'Kesariya', author: 'Arijit Singh' });
-    store.recordYouTubeFailure({ trackId: 'aaaaaaaaaaa', error: new Error('fail 1') });
-    store.recordYouTubeFailure({ trackId: 'bbbbbbbbbbb', error: new Error('fail 2') });
-    const third = store.recordYouTubeFailure({ trackId: 'ccccccccccc', error: new Error('fail 3') });
-    assert.equal(third.opened, true);
-    assert.equal(useSaavnFallbackStore.getState().mode, 'jiosaavn-fallback');
+    const openCircuit = async () => {
+        await store.resolveTrackFallback({ id: 'aaaaaaaaaaa', title: 'Kesariya', author: 'Arijit Singh' });
+        store.recordYouTubeFailure({ trackId: 'aaaaaaaaaaa', error: new Error('fail 1') });
+        store.recordYouTubeFailure({ trackId: 'bbbbbbbbbbb', error: new Error('fail 2') });
+        const third = store.recordYouTubeFailure({ trackId: 'ccccccccccc', error: new Error('fail 3') });
+        assert.equal(third.opened, true);
+        assert.equal(useSaavnFallbackStore.getState().mode, 'jiosaavn-fallback');
+    };
+    await openCircuit();
 
     const fallbackResults = await searchWithResults('kesariya');
     assert.equal(fallbackResults?.length, 1);
@@ -1210,6 +1249,35 @@ test('F3 jiosaavn-fallback mode routes search.ts to JioSaavn and restores catalo
     const ytSuggestions = await getSuggestionsWithResults('alan walker');
     assert.deepEqual(ytSuggestions, ['alan walker faded']);
     assert.equal(requestedUrls.some(u => u.includes('/api/search-suggestions') && u.includes('catalog=youtube')), true);
+
+    await openCircuit();
+    nowMs = useSaavnFallbackStore.getState().cooldownUntil;
+    holdProbe = true;
+    requestedUrls.length = 0;
+    const previousProbeCalls = probeCalls;
+    try {
+        // Suggestions alone must start recovery; search must still use Saavn during that probe.
+        const suggestions = await getSuggestionsWithResults('kesariya');
+        assert.equal(probeCalls, previousProbeCalls + 1);
+        const results = await searchWithResults('kesariya');
+        assert.equal(probeCalls, previousProbeCalls + 1);
+        assert.equal(useSaavnFallbackStore.getState().probing, true);
+        assert.equal(useSaavnFallbackStore.getState().mode, 'jiosaavn-fallback');
+        assert.deepEqual(suggestions, ['Kesariya']);
+        assert.deepEqual(results.map(track => track.id), ['jiosaavn:saavn-hit-1']);
+        const search = useSearchStore.getState();
+        assert.deepEqual(search.results, results);
+        assert.deepEqual(search.suggestions, suggestions);
+        assert.equal(search.isLoading, false);
+        assert.equal(search.error, null);
+        assert.equal(search.discovery, null);
+        assert.deepEqual(requestedUrls.map(url => new URL(url).pathname), ['/api/search/songs', '/api/search/songs']);
+    } finally {
+        releaseProbe?.();
+        await flush();
+    }
+    assert.equal(useSaavnFallbackStore.getState().mode, 'youtube');
+    await assertYouTubeRouting();
 });
 
 test('getStreamData allows jiosaavn: on Android when fallback is enabled and rejects when disabled, and lookahead primes jiosaavn: when saavnUnprimed is false', async () => {

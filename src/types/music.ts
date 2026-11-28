@@ -150,9 +150,7 @@ export interface AudioStream {
     quality?: string;
 }
 
-export interface Invidious {
+export interface StreamData {
     adaptiveFormats: AudioStream[];
     title: string;
-    recommendedVideos?: unknown[];
-    [key: string]: unknown;
 }

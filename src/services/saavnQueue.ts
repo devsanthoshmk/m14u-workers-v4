@@ -2,8 +2,8 @@ import { songIdentityKeys } from '@/lib/utils/songIdentity';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import type { TrackItem } from '@/types/music';
-import { API_BASE_URL } from '@/utils/constants';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
+import { catalogApi } from '@/services/catalog/apiClient';
 
 export const saavnId = /^jiosaavn:([\w-]{1,64})$/;
 const refillAt = 3;
@@ -45,11 +45,11 @@ export function startSaavnQueue(seed: TrackItem) {
         const combined = anyAbortSignal([session.signal, timeout.signal]);
         const signal = combined.signal;
         try {
-            const params = new URLSearchParams({ id, title: track.title, artist: track.author });
-            for (const key of [...seenSongs].slice(-30)) params.append('exclude', key.slice(0, 200));
-            const response = await fetch(`${API_BASE_URL.replace(/\/+$/, '')}/api/saavn-recommendations?${params}`, { signal });
-            if (!response.ok) return;
-            const tracks: TrackItem[] = await response.json();
+            const exclude = [...seenSongs].slice(-30).map(key => key.slice(0, 200));
+            const tracks = await catalogApi.saavnRecommendations(
+                { id, title: track.title, artist: track.author, exclude },
+                signal,
+            );
             if (!Array.isArray(tracks) || signal.aborted) return;
             const queued = usePlayerStore.getState().queue;
             const queuedIds = new Set(queued.map(row => row.song.id));

@@ -1,9 +1,11 @@
 import { create } from 'zustand';
-import { isNative } from '@/lib/utils/platform';
+import { getNativeCapabilities, isNative } from '@/lib/utils/platform';
+import NativePlayback from '@/plugins/NativePlayback';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
 import type { TrackItem } from '@/types/music';
 import { isJioSaavnTrack, jioSaavnAudioUrl, searchJioSaavn } from './jiosaavn';
-import { cleanArtistName, normalizeSongText } from './saavnDiscovery';
+import { cleanArtistName } from './saavnDiscovery';
+import { normalizeSongText } from '@/lib/utils/songIdentity';
 
 export const FAILURE_THRESHOLD = 3;
 export const WINDOW_MS = 5 * 60_000;
@@ -273,6 +275,12 @@ export async function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal
 }
 
 async function defaultProbeYouTubeHealth(signal: AbortSignal): Promise<void> {
+    const capabilities = await getNativeCapabilities();
+    signal.throwIfAborted();
+    if (capabilities.nativeYouTube) {
+        await raceWithSignal(NativePlayback.probeYouTube(), signal);
+        return;
+    }
     const [{ resolveYouTubeStreams, configureYouTubeEvaluator }, { capacitorFetch, evaluatePlayerScript }, { CapacitorHttp }] =
         await Promise.all([
             import('@/lib/modules/resolver/core'),

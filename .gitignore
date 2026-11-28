@@ -30,3 +30,6 @@ dist-ssr
 .agent
 /.vercel/
 /jiosaavn-api/.vercel/
+dist-worker-assets/
+dist-worker-assets-*/
+.wrangler/

@@ -40,6 +40,7 @@ function normalizeCapabilities(raw: unknown): NativeCapabilities {
         sourceRefresh: candidate.sourceRefresh === true,
         localMedia: candidate.localMedia === true,
         headlessResolver: candidate.headlessResolver === true,
+        ...(candidate.nativeYouTube === true ? { nativeYouTube: true } : {}),
         resolverAbi: typeof candidate.resolverAbi === 'string' ? candidate.resolverAbi : '',
         ...(typeof candidate.sandboxSupported === 'boolean'
             ? { sandboxSupported: candidate.sandboxSupported }

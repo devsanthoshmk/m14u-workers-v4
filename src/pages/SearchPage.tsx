@@ -7,7 +7,8 @@ import { useUIStore } from '@/stores/uiStore';
 import { useSearchStore } from '@/lib/stores/search';
 import { SongRow } from '@/components/song/SongRow';
 import { SongCard } from '@/components/song/SongCard';
-import { API_BASE_URL, DEBOUNCE } from '@/utils/constants';
+import { DEBOUNCE } from '@/utils/constants';
+import { catalogApi } from '@/services/catalog/apiClient';
 import { isNative } from '@/lib/utils/platform';
 import { useCatalogStore } from '@/stores/catalogStore';
 import type { TrackItem } from '@/types/music';
@@ -69,11 +70,9 @@ export function SearchPage() {
     useEffect(() => {
         if (isNative() || provider !== 'open-audio') return;
         const request = new AbortController();
-        void fetch(`${API_BASE_URL.replace(/\/+$/, '')}/api/search-discovery`, { signal: request.signal })
-            .then(async response => {
-                if (!response.ok) return;
-                const data = await response.json();
-                if (!request.signal.aborted && typeof data?.openCatalog === 'boolean' && Array.isArray(data.tracks)) setOpenDiscovery(data);
+        void catalogApi.searchDiscovery(request.signal)
+            .then(({ openCatalog, tracks }) => {
+                if (!request.signal.aborted && openCatalog !== undefined) setOpenDiscovery({ openCatalog, tracks });
             })
             .catch(() => { /* Search remains available without discovery. */ });
         return () => request.abort();

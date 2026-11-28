@@ -2,43 +2,41 @@
  * Player Store — Zustand global state for playback, queue, and audio management.
  * 
  * Rewired to use ytify architecture:
- * - Uses Invidious proxies for stream fetching
  * - Direct HTMLAudioElement instead of AudioEngine singleton
  * - youtubei.js backend API for metadata
  */
 
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import type { TrackItem, AudioStream, Invidious } from '@/types/music';
-import { proxyHandler, preferredStream } from '@/lib/utils/helpers';
+import type { TrackItem, AudioStream, StreamData } from '@/types/music';
+import { resolveTrack } from '@/lib/modules/resolveTrack';
+import { preferredStream } from '@/lib/utils/helpers';
 import { config } from '@/lib/utils/config';
 import { STORAGE_KEYS, LIMITS } from '@/utils/constants';
-import { generateId, shuffleArray } from '@/utils/format';
 import getStreamData, { prefetchNextSong } from '@/lib/modules/getStreamData';
-import { getCachedNativeCapabilities, getNativeCapabilities, isAndroid, isNative } from '@/lib/utils/platform';
-import { songIdentityKeys } from '@/lib/utils/songIdentity';
-import { isJioSaavnTrack } from '@/services/jiosaavn';
-import { useSaavnFallbackStore, type ResolvedTrackFallback } from '@/services/saavnFallback';
-import NativePlayback, {
-    type NativeCapabilities,
-    type NativePlaybackState,
-    type NativeQueueItem,
-    type NativeTrackSource,
-} from '@/plugins/NativePlayback';
-import { trackArtworkUrls } from '@/utils/trackArtwork';
+import { getNativeCapabilities, isAndroid, isNative } from '@/lib/utils/platform';
+import { type ResolvedTrackFallback } from '@/services/saavnFallback';
 import {
-    buildResolverKey,
-    computeSourceExpiryMs,
-    createLookaheadManager,
-} from '@/lib/modules/resolver/lookahead';
+    appendQueueItem,
+    buildQueueSelection,
+    createQueueItem,
+    insertNextQueueItem,
+    removeQueueItem,
+    reorderQueueItems,
+    resolveNextQueueIndex,
+    resolvePreviousQueueIndex,
+    toggleQueueShuffle,
+    type QueueItem,
+    type RepeatMode,
+} from '@/lib/modules/playback/queue';
+import { NATIVE_REPEAT } from '@/lib/modules/playback/nativeQueue';
+import {
+    buildFallbackStreamData,
+    createRowFailoverTracker,
+    resolveAndRecordYouTubeFallback,
+} from '@/lib/modules/playback/failover';
+import { createNativePlaybackBridge } from '@/lib/modules/playback/nativeBridge';
 
-interface QueueItem {
-    queueId: string;
-    song: TrackItem;
-    addedAt: number;
-}
-
-type RepeatMode = 'off' | 'all' | 'one';
 type SleepPreset = number | 'end_of_song';
 const idleTimer = { isActive: false, remainingSeconds: 0, totalSeconds: 0, preset: null };
 
@@ -78,8 +76,7 @@ interface PlayerStore {
     status: string;
 
     // Stream data
-    proxy: string;
-    streamData: Invidious | null;
+    streamData: StreamData | null;
 
     // Queue state
     queue: QueueItem[];
@@ -139,229 +136,10 @@ interface PlayerStore {
     importState: (state: ShareablePlayerState) => Promise<void>;
 }
 
-function createQueueItem(song: TrackItem): QueueItem {
-    return {
-        queueId: generateId(),
-        song,
-        addedAt: Date.now(),
-    };
-}
-
 const androidPlayback = isAndroid();
-const nativeRepeat = { off: 0, one: 1, all: 2 };
-const OPEN_AUDIO_PREFIX_RE = /^(archive|commons|audius|openverse|freetouse):/;
-const isEligibleYouTubeTrackId = (id: string | undefined) =>
-    Boolean(id && !isJioSaavnTrack(id) && !OPEN_AUDIO_PREFIX_RE.test(id));
-const defaultNativeProxy = () =>
-    import.meta.env.VITE_INVIDIOUS_URL?.trim() || usePlayerStore.getState().proxy || 'https://yt.omada.cafe';
+const failover = createRowFailoverTracker();
 
-const fallbackAttemptedQueueIds = new Set<string>();
-const activeFailoverMatches = new Map<string, ResolvedTrackFallback>();
-const startedQueueIds = new Set<string>();
-
-function clearFailoverTracking() {
-    fallbackAttemptedQueueIds.clear();
-    activeFailoverMatches.clear();
-    startedQueueIds.clear();
-}
-
-function getActiveFailoverMatch(queueId: string): ResolvedTrackFallback | undefined {
-    if (!useSaavnFallbackStore.getState().enabled) return undefined;
-    return activeFailoverMatches.get(queueId);
-}
-
-function buildNativeQueue(
-    queue: QueueItem[],
-    capabilities: NativeCapabilities,
-    active?: { queueId: string; legacyUrl: string; source?: NativeTrackSource },
-): NativeQueueItem[] {
-    const proxy = defaultNativeProxy();
-    const isV2 = capabilities.abiVersion >= 2;
-    return queue.map(({ queueId, song }) => {
-        const isActive = queueId === active?.queueId;
-        const failoverMatch = getActiveFailoverMatch(queueId);
-        const effectiveTrackId = failoverMatch?.matchedTrack.id ?? song.id;
-        const resolverKey = isV2 ? buildResolverKey(effectiveTrackId) : undefined;
-        return {
-            queueId,
-            id: song.id,
-            title: song.name || song.title,
-            artist: song.artist?.name || song.author,
-            artwork: trackArtworkUrls(song),
-            url: isActive ? active.legacyUrl : undefined,
-            proxy,
-            ...(isV2 && resolverKey ? { resolverKey } : {}),
-            ...(isV2 && isActive && active?.source ? { source: active.source } : {}),
-        };
-    });
-}
-
-let queueGeneration = 0;
-let fallbackDisableRevision = 0;
-let nativeLoading = false;
-let nativeLoaded = false;
-let nativeInitialized = false;
-let nativeCleared = false;
-let pendingTransportTarget: boolean | null = null;
-let transportSyncSeq = 0;
-let nativeListening = { id: '', time: 0, total: 0, playing: false };
-let nativeMutationChain: Promise<void> = Promise.resolve();
-let onNativeRowFailover:
-    | ((queueId: string, queueIndex: number, song: TrackItem, expectedGeneration: number, errorMessage: string) => void)
-    | null = null;
-
-function enqueueNativeMutation<T>(task: () => Promise<T>): Promise<T> {
-    const run = nativeMutationChain.then(task, task);
-    nativeMutationChain = run.then(() => undefined, () => undefined);
-    return run;
-}
-
-const lookahead = createLookaheadManager({
-    getState: () => {
-        const s = usePlayerStore.getState();
-        return {
-            queue: s.queue,
-            queueIndex: s.queueIndex,
-            repeatMode: s.repeatMode,
-            generation: queueGeneration,
-            isActive: androidPlayback && nativeLoaded && !nativeLoading,
-        };
-    },
-    resolveStream: getStreamData,
-    selectStream: preferredStream,
-    proxyUrl: proxyHandler,
-    getQuality: () => config.quality,
-    resolveRowTrackId: (row) => getActiveFailoverMatch(row.queueId)?.matchedTrack.id ?? row.song.id,
-    pushResolvedSources: (generation, entries) =>
-        enqueueNativeMutation(async () => {
-            if (generation !== queueGeneration || !nativeLoaded || nativeLoading) {
-                return null;
-            }
-            return NativePlayback.setResolvedSources({ generation, entries });
-        }),
-});
-
-function scheduleLookahead() {
-    if (!androidPlayback || !nativeLoaded || nativeLoading) return;
-    const gen = queueGeneration;
-    const caps = getCachedNativeCapabilities();
-    if (caps) {
-        if (caps.sourceRefresh) void lookahead.prime();
-        return;
-    }
-    void getNativeCapabilities().then((resolved) => {
-        if (resolved.sourceRefresh && gen === queueGeneration && nativeLoaded && !nativeLoading) {
-            void lookahead.prime();
-        }
-    });
-}
-
-function applyNativeState(snapshot: NativePlaybackState, deferLookahead = false): boolean {
-    if (nativeLoading || !snapshot.queueId) return false;
-    const snapGen =
-        typeof snapshot.generation === 'number' && Number.isFinite(snapshot.generation)
-            ? snapshot.generation
-            : 0;
-    const state = usePlayerStore.getState();
-    const queueIndex = state.queue.findIndex(row => row.queueId === snapshot.queueId);
-    if (queueIndex < 0) return false;
-
-    if (snapGen > 0) {
-        if (queueGeneration === 0 && !nativeCleared) {
-            queueGeneration = snapGen;
-        } else if (snapGen !== queueGeneration) {
-            return false;
-        }
-    }
-
-    const previousQueueId = state.queue[state.queueIndex]?.queueId;
-    const shouldPrimeLookahead = !nativeLoaded || previousQueueId !== snapshot.queueId;
-    if (!snapshot.error && snapshot.position > 0) {
-        startedQueueIds.add(snapshot.queueId);
-    }
-
-    if (
-        androidPlayback &&
-        snapshot.error &&
-        !snapshot.playing &&
-        snapshot.position === 0 &&
-        !startedQueueIds.has(snapshot.queueId) &&
-        !fallbackAttemptedQueueIds.has(snapshot.queueId) &&
-        !getActiveFailoverMatch(snapshot.queueId) &&
-        isEligibleYouTubeTrackId(state.queue[queueIndex].song.id) &&
-        onNativeRowFailover
-    ) {
-        const fallbackStore = useSaavnFallbackStore.getState();
-        if (fallbackStore.enabled) {
-            fallbackAttemptedQueueIds.add(snapshot.queueId);
-            onNativeRowFailover(
-                snapshot.queueId,
-                queueIndex,
-                state.queue[queueIndex].song,
-                queueGeneration,
-                snapshot.error,
-            );
-            return false;
-        }
-        fallbackAttemptedQueueIds.add(snapshot.queueId);
-        fallbackStore.recordYouTubeFailure({
-            trackId: state.queue[queueIndex].song.id,
-            error: snapshot.error,
-        });
-    }
-
-    nativeLoaded = true;
-    const currentSong = state.queue[queueIndex].song;
-    if (nativeListening.id !== snapshot.queueId) {
-        nativeListening = { id: snapshot.queueId, time: snapshot.position, total: 0, playing: false };
-    }
-    const elapsed = snapshot.position - nativeListening.time;
-    if (nativeListening.playing && elapsed > 0 && elapsed < 2.5 && nativeListening.total < 5) {
-        nativeListening.total += elapsed;
-        if (nativeListening.total >= 5) state.addToHistory(currentSong, Math.floor(nativeListening.total));
-    }
-    nativeListening.time = snapshot.position;
-    nativeListening.playing = snapshot.playing;
-    const effectivePlaying = pendingTransportTarget !== null ? pendingTransportTarget : snapshot.playing;
-    const effectiveBuffering = pendingTransportTarget === false ? false : snapshot.buffering;
-    usePlayerStore.setState({
-        queueIndex, currentSong, currentTime: Math.floor(snapshot.position), duration: Math.floor(snapshot.duration),
-        isPlaying: effectivePlaying, isBuffering: effectiveBuffering, error: snapshot.error || null,
-        status: effectiveBuffering ? 'Buffering...' : '',
-        ...(snapshot.sleepEnded && state.sleepTimer.preset === 'end_of_song' ? { sleepTimer: idleTimer } : {}),
-    });
-    if (shouldPrimeLookahead && !snapshot.error && !deferLookahead) {
-        scheduleLookahead();
-    }
-    return true;
-}
-
-function reportNativeError(error: unknown) {
-    usePlayerStore.setState({ error: error instanceof Error ? error.message : 'Android playback unavailable',
-        isPlaying: false, isBuffering: false, status: '' });
-}
-
-async function nativeControl(action: string, value?: number) {
-    try {
-        await enqueueNativeMutation(() => NativePlayback.control({ action, value }));
-    } catch (error) {
-        reportNativeError(error);
-    }
-}
-
-async function syncNativeTransport(targetPlaying: boolean) {
-    const seq = ++transportSyncSeq;
-    pendingTransportTarget = targetPlaying;
-    try {
-        await enqueueNativeMutation(() => NativePlayback.control({ action: targetPlaying ? 'play' : 'pause' }));
-    } catch (error) {
-        reportNativeError(error);
-    } finally {
-        if (seq === transportSyncSeq) {
-            pendingTransportTarget = null;
-        }
-    }
-}
+let nativeBridge: ReturnType<typeof createNativePlaybackBridge>;
 
 export const usePlayerStore = create<PlayerStore>()(
     persist(
@@ -372,192 +150,120 @@ export const usePlayerStore = create<PlayerStore>()(
             let recorded = false;
             let wantsPlayback = false;
             let fade = 1;
-            const loadAndroidStream = async ({
+
+            nativeBridge = createNativePlaybackBridge({
+                androidPlayback,
+                getPlayerState: () => get(),
+                setPlayerState: (partial) => set(partial as Partial<PlayerStore>),
+                subscribePlayerStore: (listener) => usePlayerStore.subscribe(listener),
+                failover,
+                resolveStream: getStreamData,
+                selectStream: preferredStream,
+                getQuality: () => config.quality,
+                idleSleepTimer: idleTimer,
+            });
+
+            const activateFailoverStream = async ({
                 attempt,
-                generation,
-                streamUrl,
-                mimeType,
-                data,
-                requiresFallback = false,
+                queueId,
+                match,
+                onGeneration,
             }: {
                 attempt: AbortController;
-                generation: number;
-                streamUrl: string;
-                mimeType?: string;
-                data: Invidious;
-                requiresFallback?: boolean;
-            }): Promise<boolean> => {
-                const capabilities = await getNativeCapabilities();
-                if (attempt.signal.aborted || generation !== queueGeneration) return false;
+                queueId: string;
+                match: ResolvedTrackFallback;
+                onGeneration: (generation: number) => void;
+            }): Promise<void> => {
+                const nextGeneration = nativeBridge.nextGeneration();
+                onGeneration(nextGeneration);
+                failover.setActiveMatch(queueId, match);
+                await nativeBridge.loadStream({
+                    attempt,
+                    generation: nextGeneration,
+                    streamUrl: match.streamUrl,
+                    mimeType: match.mimeType,
+                    data: buildFallbackStreamData(match),
+                    requiresFallback: true,
+                });
+            };
 
-                const expiresAtMs = computeSourceExpiryMs(streamUrl);
-                const source: NativeTrackSource | undefined = expiresAtMs !== null
-                    ? {
-                        url: streamUrl,
-                        ...(mimeType ? { mimeType } : {}),
-                        expiresAtMs,
-                    }
-                    : undefined;
+            nativeBridge.bindPlaybackHandlers({
+                getWantsPlayback: () => wantsPlayback,
+                getFade: () => fade,
+                onRowFailover: (queueId, queueIndex, song, expectedGeneration, errorMessage) => {
+                    if (expectedGeneration !== nativeBridge.getGeneration()) return;
+                    playbackAttempt?.abort();
+                    const attempt = new AbortController();
+                    playbackAttempt = attempt;
+                    nativeBridge.prepareForFailover();
+                    const playAfterFailover = wantsPlayback || nativeBridge.isListeningPlaying();
+                    wantsPlayback = playAfterFailover;
 
-                let sentPlay = wantsPlayback;
-                let sentQueue: QueueItem[] = get().queue;
-                let sentDisableRevision = fallbackDisableRevision;
-                const snapshot = await enqueueNativeMutation(async () => {
-                    if (attempt.signal.aborted || generation !== queueGeneration) return null;
-                    const current = get();
-                    sentQueue = current.queue;
-                    sentPlay = wantsPlayback;
-                    const activeRow = current.queue[current.queueIndex];
-                    if (requiresFallback && (!activeRow || !getActiveFailoverMatch(activeRow.queueId))) {
-                        throw new Error('JioSaavn fallback is no longer active');
-                    }
-                    const nativeItems = buildNativeQueue(
-                        current.queue,
-                        capabilities,
-                        activeRow
-                            ? {
-                                queueId: activeRow.queueId,
-                                legacyUrl: streamUrl,
-                                source,
-                            }
-                            : undefined,
-                    );
-                    sentDisableRevision = fallbackDisableRevision;
-                    return NativePlayback.loadQueue({
-                        queue: nativeItems,
-                        index: current.queueIndex,
-                        repeat: nativeRepeat[current.repeatMode],
-                        volume: current.isMuted ? 0 : current.volume * fade,
-                        play: sentPlay,
-                        ...(capabilities.abiVersion >= 2 ? { generation } : {}),
+                    set({
+                        queueIndex,
+                        currentSong: song,
+                        isBuffering: true,
+                        isPlaying: false,
+                        error: null,
+                        currentTime: 0,
+                        duration: 0,
+                        streamData: null,
+                        status: 'Trying JioSaavn fallback...',
                     });
-                });
-                if (!snapshot || attempt.signal.aborted || generation !== queueGeneration) return false;
 
-                nativeLoading = false;
-                nativeListening.id = '';
-                const latest = get();
-                const activeRow = latest.queue[latest.queueIndex];
-                if (capabilities.sourceRefresh && activeRow && source?.expiresAtMs) {
-                    const effectiveTrackId =
-                        getActiveFailoverMatch(activeRow.queueId)?.matchedTrack.id ?? activeRow.song.id;
-                    lookahead.markFresh(generation, activeRow.queueId, effectiveTrackId, source.expiresAtMs);
-                }
-                const transportMismatch = sentPlay !== wantsPlayback;
-                if (transportMismatch) {
-                    pendingTransportTarget = wantsPlayback;
-                }
-                const needsQueueSync = get().queue !== sentQueue || sentDisableRevision !== fallbackDisableRevision;
-                applyNativeState(snapshot, needsQueueSync);
-                set({ streamData: data });
-                if (transportMismatch) void syncNativeTransport(wantsPlayback);
-                if (needsQueueSync) {
-                    void enqueueNativeMutation(async () => {
-                        if (attempt.signal.aborted || generation !== queueGeneration || !nativeLoaded || nativeLoading) return;
-                        await NativePlayback.updateQueue({
-                            queue: buildNativeQueue(get().queue, capabilities),
-                            ...(capabilities.abiVersion >= 2 ? { generation } : {}),
-                        });
-                        if (generation === queueGeneration) scheduleLookahead();
-                    }).catch(reportNativeError);
-                } else if (capabilities.sourceRefresh && nativeLoaded && !nativeLoading) {
-                    scheduleLookahead();
-                }
-                return true;
-            };
+                    void (async () => {
+                        let activeGeneration = expectedGeneration;
+                        try {
+                            const result = await resolveAndRecordYouTubeFallback({
+                                song,
+                                error: errorMessage,
+                                signal: attempt.signal,
+                                isStale: () => activeGeneration !== nativeBridge.getGeneration(),
+                            });
+                            if (result.stale) return;
 
-            onNativeRowFailover = (queueId, queueIndex, song, expectedGeneration, errorMessage) => {
-                if (expectedGeneration !== queueGeneration) return;
-                playbackAttempt?.abort();
-                const attempt = new AbortController();
-                playbackAttempt = attempt;
-                lookahead.reset();
-                transportSyncSeq += 1;
-                pendingTransportTarget = null;
-                const playAfterFailover = wantsPlayback || nativeListening.playing;
-                wantsPlayback = playAfterFailover;
-                nativeLoading = true;
-                nativeLoaded = false;
+                            if (!result.match) {
+                                nativeBridge.setLoading(false);
+                                wantsPlayback = false;
+                                set({ error: errorMessage, isBuffering: false, isPlaying: false, status: '' });
+                                return;
+                            }
 
-                set({
-                    queueIndex,
-                    currentSong: song,
-                    isBuffering: true,
-                    isPlaying: false,
-                    error: null,
-                    currentTime: 0,
-                    duration: 0,
-                    streamData: null,
-                    status: 'Trying JioSaavn fallback...',
-                });
+                            const targetIndex = get().queue.findIndex(row => row.queueId === queueId);
+                            if (targetIndex < 0) return;
+                            if (get().queueIndex !== targetIndex) {
+                                set({ queueIndex: targetIndex });
+                            }
 
-                void (async () => {
-                    let activeGeneration = expectedGeneration;
-                    try {
-                        const fallbackStore = useSaavnFallbackStore.getState();
-                        const match = fallbackStore.enabled
-                            ? await fallbackStore.resolveTrackFallback(song, { signal: attempt.signal })
-                            : null;
-                        if (attempt.signal.aborted || activeGeneration !== queueGeneration) return;
-
-                        useSaavnFallbackStore.getState().recordYouTubeFailure({
-                            trackId: song.id,
-                            error: errorMessage,
-                            aborted: attempt.signal.aborted,
-                        });
-
-                        if (!match || !useSaavnFallbackStore.getState().enabled) {
-                            nativeLoading = false;
-                            wantsPlayback = false;
-                            set({ error: errorMessage, isBuffering: false, isPlaying: false, status: '' });
-                            return;
-                        }
-
-                        const targetIndex = get().queue.findIndex(row => row.queueId === queueId);
-                        if (targetIndex < 0) return;
-                        if (get().queueIndex !== targetIndex) {
-                            set({ queueIndex: targetIndex });
-                        }
-
-                        activeGeneration = ++queueGeneration;
-                        activeFailoverMatches.set(queueId, match);
-                        const fallbackData: Invidious = {
-                            title: match.matchedTrack.title,
-                            adaptiveFormats: [
-                                {
-                                    url: match.streamUrl,
-                                    type: match.mimeType,
-                                    bitrate: '320000',
-                                    encoding: 'aac',
+                            await activateFailoverStream({
+                                attempt,
+                                queueId,
+                                match: result.match,
+                                onGeneration: (nextGen) => {
+                                    activeGeneration = nextGen;
                                 },
-                            ],
-                        };
-                        await loadAndroidStream({
-                            attempt,
-                            generation: activeGeneration,
-                            streamUrl: match.streamUrl,
-                            mimeType: match.mimeType,
-                            data: fallbackData,
-                            requiresFallback: true,
-                        });
-                    } catch (err) {
-                        if (attempt.signal.aborted || activeGeneration !== queueGeneration) return;
-                        nativeLoading = false;
-                        wantsPlayback = false;
-                        set({
-                            error: err instanceof Error ? err.message : errorMessage,
-                            isBuffering: false,
-                            isPlaying: false,
-                            status: '',
-                        });
-                    }
-                })();
-            };
+                            });
+                        } catch (err) {
+                            if (attempt.signal.aborted || activeGeneration !== nativeBridge.getGeneration()) return;
+                            nativeBridge.setLoading(false);
+                            wantsPlayback = false;
+                            set({
+                                error: err instanceof Error ? err.message : errorMessage,
+                                isBuffering: false,
+                                isPlaying: false,
+                                status: '',
+                            });
+                        }
+                    })();
+                },
+            });
 
             const updateVolume = () => {
                 const { volume, isMuted } = get();
                 if (androidPlayback) {
-                    if (nativeLoaded) void nativeControl('volume', isMuted ? 0 : volume * fade);
+                    if (nativeBridge.isLoaded()) {
+                        void nativeBridge.control('volume', isMuted ? 0 : volume * fade);
+                    }
                 } else audio.volume = volume * fade;
             };
             const recordListening = () => {
@@ -650,7 +356,7 @@ export const usePlayerStore = create<PlayerStore>()(
                     clearInterval(timer);
                     fade = 1;
                     updateVolume();
-                    if (androidPlayback) void nativeControl('sleep', 0);
+                    if (androidPlayback) void nativeBridge.control('sleep', 0);
                     set({ sleepTimer: idleTimer });
                 },
                 startSleepTimer: (preset) => {
@@ -658,13 +364,13 @@ export const usePlayerStore = create<PlayerStore>()(
                     if (preset === 'end_of_song') {
                         if (get().currentSong) {
                             set({ sleepTimer: { ...idleTimer, isActive: true, preset } });
-                            if (androidPlayback) void nativeControl('sleep', -1);
+                            if (androidPlayback) void nativeBridge.control('sleep', -1);
                         }
                         return;
                     }
                     const totalSeconds = preset * 60;
                     const expires = Date.now() + totalSeconds * 1000;
-                    if (androidPlayback) void nativeControl('sleep', totalSeconds);
+                    if (androidPlayback) void nativeBridge.control('sleep', totalSeconds);
                     set({ sleepTimer: { isActive: true, preset, totalSeconds, remainingSeconds: totalSeconds } });
                     timer = setInterval(() => {
                         const remainingSeconds = Math.max(0, Math.ceil((expires - Date.now()) / 1000));
@@ -678,7 +384,6 @@ export const usePlayerStore = create<PlayerStore>()(
                         set({ sleepTimer: { isActive: true, preset, totalSeconds, remainingSeconds } });
                     }, 1000);
                 },
-                proxy: '',
                 streamData: null,
                 queue: [],
                 queueIndex: -1,
@@ -698,27 +403,17 @@ export const usePlayerStore = create<PlayerStore>()(
                     playbackAttempt?.abort();
                     const attempt = new AbortController();
                     playbackAttempt = attempt;
-                    const generation = androidPlayback ? ++queueGeneration : 0;
+                    const generation = androidPlayback ? nativeBridge.nextGeneration() : 0;
                     // Standalone selections replace the queue; retries keep their row.
                     const standalone = state.queue[state.queueIndex]?.song.id !== song.id;
                     const queue = standalone ? [createQueueItem(song)] : state.queue;
                     const activeQueueId = !standalone ? queue[state.queueIndex]?.queueId : undefined;
                     const mappedFailover = activeQueueId && androidPlayback
-                        ? getActiveFailoverMatch(activeQueueId)
+                        ? failover.getActiveMatch(activeQueueId)
                         : undefined;
                     const effectiveTrackId = mappedFailover?.matchedTrack.id ?? song.id;
                     if (androidPlayback) {
-                        lookahead.reset();
-                        transportSyncSeq += 1;
-                        pendingTransportTarget = null;
-                        nativeCleared = false;
-                        nativeLoading = true;
-                        if (standalone) clearFailoverTracking();
-                        if (nativeLoaded) void nativeControl('pause');
-                        nativeLoaded = false;
-                        if (useSaavnFallbackStore.getState().mode === 'jiosaavn-fallback') {
-                            void useSaavnFallbackStore.getState().maybeProbeRecovery();
-                        }
+                        nativeBridge.prepareForPlay(standalone);
                     }
                     audio.pause();
                     audio.removeAttribute('src');
@@ -737,12 +432,13 @@ export const usePlayerStore = create<PlayerStore>()(
                     });
 
                     try {
-                        // Fetch stream data from Invidious proxy
-                        const data = await getStreamData(effectiveTrackId, false, attempt.signal);
-                        
-                        if ('error' in data) {
-                            throw new Error(String(data.message) || 'Failed to fetch stream');
+                        const capabilities = androidPlayback ? await getNativeCapabilities() : undefined;
+                        const resolution = await resolveTrack(effectiveTrackId, { signal: attempt.signal, capabilities });
+                        if (resolution.kind === 'native') {
+                            await nativeBridge.loadStream({ attempt, generation });
+                            return;
                         }
+                        const { data } = resolution;
                         
                         if (!data.adaptiveFormats?.length) {
                             throw new Error('No audio streams available');
@@ -763,13 +459,13 @@ export const usePlayerStore = create<PlayerStore>()(
                             throw new Error('Could not select audio stream');
                         }
 
-                        const streamUrl = proxyHandler(stream.url, data.streamProxy || '');
+                        const streamUrl = stream.url;
                         
                         // Check if song changed while we were fetching
                         if (attempt.signal.aborted) return;
 
                         if (androidPlayback) {
-                            await loadAndroidStream({
+                            await nativeBridge.loadStream({
                                 attempt,
                                 generation,
                                 streamUrl,
@@ -812,71 +508,55 @@ export const usePlayerStore = create<PlayerStore>()(
                     } catch (err) {
                         if (attempt.signal.aborted) return;
                         if (androidPlayback) {
-                            if (generation !== queueGeneration) return;
+                            if (generation !== nativeBridge.getGeneration()) return;
                             const activeRow = get().queue[get().queueIndex];
                             const activeQueueId = activeRow?.queueId;
-                            if (
-                                activeQueueId &&
-                                isEligibleYouTubeTrackId(song.id) &&
-                                !fallbackAttemptedQueueIds.has(activeQueueId)
-                            ) {
-                                fallbackAttemptedQueueIds.add(activeQueueId);
-                                const fallbackStore = useSaavnFallbackStore.getState();
-                                const match = fallbackStore.enabled
-                                    ? await fallbackStore.resolveTrackFallback(song, { signal: attempt.signal })
-                                    : null;
-                                if (attempt.signal.aborted || generation !== queueGeneration) return;
-                                useSaavnFallbackStore.getState().recordYouTubeFailure({
-                                    trackId: song.id,
+                            if (activeQueueId && failover.canAttemptStartFailover(activeQueueId, song.id)) {
+                                failover.markAttempted(activeQueueId);
+                                const result = await resolveAndRecordYouTubeFallback({
+                                    song,
                                     error: err,
-                                    aborted: attempt.signal.aborted,
+                                    signal: attempt.signal,
+                                    isStale: () => generation !== nativeBridge.getGeneration(),
                                 });
-                                if (match && useSaavnFallbackStore.getState().enabled) {
-                                        const latestRow = get().queue[get().queueIndex];
-                                        if (latestRow?.queueId === activeQueueId) {
-                                            const fallbackGeneration = ++queueGeneration;
-                                            activeFailoverMatches.set(activeQueueId, match);
-                                            try {
-                                                const fallbackData: Invidious = {
-                                                    title: match.matchedTrack.title,
-                                                    adaptiveFormats: [
-                                                        {
-                                                            url: match.streamUrl,
-                                                            type: match.mimeType,
-                                                            bitrate: '320000',
-                                                            encoding: 'aac',
-                                                        },
-                                                    ],
-                                                };
-                                                await loadAndroidStream({
-                                                    attempt,
-                                                    generation: fallbackGeneration,
-                                                    streamUrl: match.streamUrl,
-                                                    mimeType: match.mimeType,
-                                                    data: fallbackData,
-                                                    requiresFallback: true,
-                                                });
-                                                return;
-                                            } catch (fallbackErr) {
-                                                if (attempt.signal.aborted || fallbackGeneration !== queueGeneration) {
-                                                    return;
-                                                }
-                                                nativeLoading = false;
-                                                wantsPlayback = false;
-                                                set({
-                                                    error: fallbackErr instanceof Error
-                                                        ? fallbackErr.message
-                                                        : 'Failed to load fallback stream',
-                                                    isBuffering: false,
-                                                    isPlaying: false,
-                                                    status: '',
-                                                });
+                                if (result.stale) return;
+                                if (result.match) {
+                                    const latestRow = get().queue[get().queueIndex];
+                                    if (latestRow?.queueId === activeQueueId) {
+                                        let fallbackGeneration = generation;
+                                        try {
+                                            await activateFailoverStream({
+                                                attempt,
+                                                queueId: activeQueueId,
+                                                match: result.match,
+                                                onGeneration: (nextGen) => {
+                                                    fallbackGeneration = nextGen;
+                                                },
+                                            });
+                                            return;
+                                        } catch (fallbackErr) {
+                                            if (
+                                                attempt.signal.aborted ||
+                                                fallbackGeneration !== nativeBridge.getGeneration()
+                                            ) {
                                                 return;
                                             }
+                                            nativeBridge.setLoading(false);
+                                            wantsPlayback = false;
+                                            set({
+                                                error: fallbackErr instanceof Error
+                                                    ? fallbackErr.message
+                                                    : 'Failed to load fallback stream',
+                                                isBuffering: false,
+                                                isPlaying: false,
+                                                status: '',
+                                            });
+                                            return;
                                         }
                                     }
                                 }
-                            nativeLoading = false;
+                            }
+                            nativeBridge.setLoading(false);
                         }
                         if (!wantsPlayback && !audio.error && audio.getAttribute('src')) return;
                         wantsPlayback = false;
@@ -894,8 +574,11 @@ export const usePlayerStore = create<PlayerStore>()(
 
                 togglePlay: async () => {
                     if (androidPlayback) {
-                        if (get().isPlaying || (get().isBuffering && (!nativeLoading || wantsPlayback))) get().pause();
-                        else await get().resume();
+                        if (get().isPlaying || (get().isBuffering && (!nativeBridge.isLoading() || wantsPlayback))) {
+                            get().pause();
+                        } else {
+                            await get().resume();
+                        }
                         return;
                     }
                     if (wantsPlayback && (get().isBuffering || (!audio.paused && !audio.ended))) get().pause();
@@ -905,7 +588,7 @@ export const usePlayerStore = create<PlayerStore>()(
                 pause: () => {
                     wantsPlayback = false;
                     if (androidPlayback) {
-                        if (nativeLoaded) void syncNativeTransport(false);
+                        if (nativeBridge.isLoaded()) void nativeBridge.syncTransport(false);
                         set({ isPlaying: false, isBuffering: false, status: '' });
                         return;
                     }
@@ -919,12 +602,12 @@ export const usePlayerStore = create<PlayerStore>()(
                     if (!currentSong) return;
                     wantsPlayback = true;
                     if (androidPlayback) {
-                        if (nativeLoading) {
+                        if (nativeBridge.isLoading()) {
                             set({ isBuffering: true, status: 'Loading stream...' });
                             return;
                         }
-                        if (error || !nativeLoaded) return get().retryPlayback();
-                        await syncNativeTransport(true);
+                        if (error || !nativeBridge.isLoaded()) return get().retryPlayback();
+                        await nativeBridge.syncTransport(true);
                         return;
                     }
                     if (isBuffering && !audio.getAttribute('src')) return;
@@ -944,8 +627,7 @@ export const usePlayerStore = create<PlayerStore>()(
                     if (!currentSong) return;
                     const activeQueueId = queue[queueIndex]?.queueId;
                     if (activeQueueId) {
-                        activeFailoverMatches.delete(activeQueueId);
-                        fallbackAttemptedQueueIds.delete(activeQueueId);
+                        failover.clearRowRetry(activeQueueId);
                     }
                     await get().playSong(currentSong);
                 },
@@ -954,15 +636,10 @@ export const usePlayerStore = create<PlayerStore>()(
                     const { queue, queueIndex, repeatMode } = get();
                     if (queue.length === 0) return;
 
-                    let nextIndex = queueIndex + 1;
-
-                    if (nextIndex >= queue.length) {
-                        if (repeatMode === 'all') {
-                            nextIndex = 0;
-                        } else {
-                            get().pause();
-                            return;
-                        }
+                    const nextIndex = resolveNextQueueIndex(queue.length, queueIndex, repeatMode);
+                    if (nextIndex === null) {
+                        get().pause();
+                        return;
                     }
 
                     set({ queueIndex: nextIndex });
@@ -978,11 +655,7 @@ export const usePlayerStore = create<PlayerStore>()(
                         return;
                     }
 
-                    let prevIndex = queueIndex - 1;
-                    if (prevIndex < 0) {
-                        prevIndex = 0;
-                    }
-
+                    const prevIndex = resolvePreviousQueueIndex(queueIndex);
                     set({ queueIndex: prevIndex });
                     await get().playSong(queue[prevIndex].song);
                 },
@@ -991,7 +664,7 @@ export const usePlayerStore = create<PlayerStore>()(
                     if (!Number.isFinite(time)) return;
                     time = Math.max(0, Math.min(time, get().duration || Infinity));
                     if (androidPlayback) {
-                        if (nativeLoaded) void nativeControl('seek', time);
+                        if (nativeBridge.isLoaded()) void nativeBridge.control('seek', time);
                         return;
                     }
                     const { audio } = get();
@@ -1030,61 +703,25 @@ export const usePlayerStore = create<PlayerStore>()(
 
                 setRepeatMode: (mode: RepeatMode) => {
                     set({ repeatMode: mode });
-                    if (androidPlayback && nativeLoaded) {
-                        void nativeControl('repeat', nativeRepeat[mode]);
-                        scheduleLookahead();
+                    if (androidPlayback && nativeBridge.isLoaded()) {
+                        void nativeBridge.control('repeat', NATIVE_REPEAT[mode]);
+                        nativeBridge.scheduleLookahead();
                     }
                 },
 
                 toggleShuffle: () => {
-                    const { isShuffled, queue, queueIndex, originalQueue } = get();
-                    if (queue.length < 2) return;
-                    if (isShuffled) {
-                        const currentQueueId = queue[queueIndex]?.queueId;
-                        const restoredIndex = originalQueue.findIndex(q => q.queueId === currentQueueId);
-                        set({
-                            isShuffled: false,
-                            queue: [...originalQueue],
-                            queueIndex: restoredIndex,
-                        });
-                    } else {
-                        const currentItem = queue[queueIndex];
-                        const rest = queue.filter((_, i) => i !== queueIndex);
-                        const shuffled = [currentItem, ...shuffleArray(rest)].filter(Boolean);
-                        set({
-                            isShuffled: true,
-                            originalQueue: [...queue],
-                            queue: shuffled,
-                            queueIndex: currentItem ? 0 : -1,
-                        });
-                    }
+                    const updated = toggleQueueShuffle(get());
+                    if (updated) set(updated);
                 },
 
                 // === Queue Actions ===
 
                 addToQueue: (song: TrackItem) => {
-                    const item = createQueueItem(song);
-                    set(state => ({
-                        queue: [...state.queue, item],
-                        originalQueue: state.isShuffled
-                            ? [...state.originalQueue, item]
-                            : [...state.queue, item],
-                    }));
+                    set(state => appendQueueItem(state, song));
                 },
 
                 addNext: (song: TrackItem) => {
-                    const item = createQueueItem(song);
-                    set(state => {
-                        const insertAt = state.queueIndex + 1;
-                        const newQueue = [...state.queue];
-                        newQueue.splice(insertAt, 0, item);
-                        return {
-                            queue: newQueue,
-                            originalQueue: state.isShuffled
-                                ? [...state.originalQueue, item]
-                                : newQueue,
-                        };
-                    });
+                    set(state => insertNextQueueItem(state, song));
                 },
 
                 removeFromQueue: (queueId: string) => {
@@ -1093,51 +730,12 @@ export const usePlayerStore = create<PlayerStore>()(
                         if (queue.length === 1) get().clearQueue();
                         return; // Clear stops a sole track; otherwise keep the active row.
                     }
-                    fallbackAttemptedQueueIds.delete(queueId);
-                    activeFailoverMatches.delete(queueId);
-                    startedQueueIds.delete(queueId);
-                    set(state => {
-                        const removeIndex = state.queue.findIndex(q => q.queueId === queueId);
-                        if (removeIndex === -1) return state;
-
-                        const newQueue = state.queue.filter(q => q.queueId !== queueId);
-                        let newIndex = state.queueIndex;
-
-                        if (removeIndex < state.queueIndex) {
-                            newIndex = state.queueIndex - 1;
-                        }
-
-                        return {
-                            queue: newQueue,
-                            queueIndex: newQueue.length === 0 ? -1 : newIndex,
-                            originalQueue: state.isShuffled
-                                ? state.originalQueue.filter(q => q.queueId !== queueId)
-                                : newQueue,
-                        };
-                    });
+                    failover.clearRow(queueId);
+                    set(state => removeQueueItem(state, queueId) ?? state);
                 },
 
                 reorderQueue: (fromIndex: number, toIndex: number) => {
-                    set(state => {
-                        const newQueue = [...state.queue];
-                        const [moved] = newQueue.splice(fromIndex, 1);
-                        newQueue.splice(toIndex, 0, moved);
-
-                        let newIndex = state.queueIndex;
-                        if (fromIndex === state.queueIndex) {
-                            newIndex = toIndex;
-                        } else if (fromIndex < state.queueIndex && toIndex >= state.queueIndex) {
-                            newIndex = state.queueIndex - 1;
-                        } else if (fromIndex > state.queueIndex && toIndex <= state.queueIndex) {
-                            newIndex = state.queueIndex + 1;
-                        }
-
-                        return {
-                            queue: newQueue,
-                            queueIndex: newIndex,
-                            originalQueue: state.isShuffled ? state.originalQueue : newQueue,
-                        };
-                    });
+                    set(state => reorderQueueItems(state, fromIndex, toIndex));
                 },
 
                 clearQueue: () => {
@@ -1145,15 +743,7 @@ export const usePlayerStore = create<PlayerStore>()(
                     playbackAttempt?.abort();
                     playbackAttempt = undefined;
                     if (androidPlayback) {
-                        lookahead.reset();
-                        clearFailoverTracking();
-                        transportSyncSeq += 1;
-                        pendingTransportTarget = null;
-                        queueGeneration += 1;
-                        nativeCleared = true;
-                        nativeLoading = false;
-                        nativeLoaded = false;
-                        void nativeControl('clear');
+                        nativeBridge.clear();
                     }
                     wantsPlayback = false;
                     audio.pause();
@@ -1187,41 +777,11 @@ export const usePlayerStore = create<PlayerStore>()(
                     if (!songs.length) return get().clearQueue();
                     if (androidPlayback) {
                         playbackAttempt?.abort();
-                        lookahead.reset();
-                        clearFailoverTracking();
-                        transportSyncSeq += 1;
-                        pendingTransportTarget = null;
-                        queueGeneration += 1;
-                        nativeCleared = false;
-                        nativeLoading = true;
+                        nativeBridge.prepareForQueueReplace();
                     }
-                    const items = songs.map(createQueueItem);
-                    const selected = shuffled ? undefined : items[startIndex] ?? items[0];
-                    const seen = new Set<string>();
-                    const seenIds = new Set<string>();
-                    const keep = ({ song }: QueueItem) => {
-                        if (!isJioSaavnTrack(song.id)) return true;
-                        const keys = songIdentityKeys(song.title, song.author);
-                        if (seenIds.has(song.id) || keys.some(key => seen.has(key))) return false;
-                        seenIds.add(song.id);
-                        keys.forEach(key => seen.add(key));
-                        return true;
-                    };
-                    // Reserve the tapped release before scanning the list so an earlier compilation copy cannot replace it.
-                    let unique = items;
-                    if (!isNative()) {
-                        if (selected) keep(selected);
-                        unique = items.filter(item => item === selected || keep(item));
-                    }
-                    const queue = shuffled ? shuffleArray(unique) : unique;
-                    const queueIndex = selected ? queue.indexOf(selected) : 0;
-                    set({
-                        queue,
-                        originalQueue: unique,
-                        queueIndex,
-                        isShuffled: shuffled,
-                    });
-                    await get().playSong(queue[queueIndex].song);
+                    const selection = buildQueueSelection(songs, startIndex, shuffled, !isNative());
+                    set(selection);
+                    await get().playSong(selection.queue[selection.queueIndex].song);
                 },
 
                 // === Favorites ===
@@ -1340,7 +900,6 @@ export const usePlayerStore = create<PlayerStore>()(
                 currentSong: state.currentSong,
                 favorites: state.favorites,
                 listeningHistory: state.listeningHistory,
-                proxy: state.proxy,
             }),
         }
     )
@@ -1352,67 +911,7 @@ export const usePlayerStore = create<PlayerStore>()(
  */
 export function initializePlayerStore(): void {
     if (androidPlayback) {
-        if (nativeInitialized) return;
-        nativeInitialized = true;
-        const syncQueue = () => {
-            if (!nativeLoaded || nativeLoading || !usePlayerStore.getState().queue.length) return;
-            const gen = queueGeneration;
-            void enqueueNativeMutation(async () => {
-                const capabilities = await getNativeCapabilities();
-                if (gen !== queueGeneration || !nativeLoaded || nativeLoading) return;
-                const { queue } = usePlayerStore.getState();
-                if (!queue.length) return;
-                await NativePlayback.updateQueue({
-                    queue: buildNativeQueue(queue, capabilities),
-                    ...(capabilities.abiVersion >= 2 ? { generation: gen } : {}),
-                });
-                if (gen === queueGeneration) scheduleLookahead();
-            }).catch(reportNativeError);
-        };
-        useSaavnFallbackStore.subscribe((state, previous) => {
-            if (!previous.enabled || state.enabled) return;
-            fallbackDisableRevision += 1;
-            activeFailoverMatches.clear();
-            fallbackAttemptedQueueIds.clear();
-            lookahead.reset();
-            syncQueue();
-        });
-        void getNativeCapabilities();
-        void NativePlayback.addListener('state', applyNativeState)
-            .then(() => NativePlayback.getState())
-            .then((snapshot) => {
-                if (applyNativeState(snapshot)) {
-                    scheduleLookahead();
-                }
-            })
-            .catch(reportNativeError);
-        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-            document.addEventListener('visibilitychange', () => {
-                if (document.hidden) return;
-                void (async () => {
-                    try {
-                        await getNativeCapabilities();
-                        const snapshot = await NativePlayback.getState();
-                        if (applyNativeState(snapshot)) {
-                            scheduleLookahead();
-                        }
-                    } catch (error) {
-                        reportNativeError(error);
-                    }
-                })();
-            });
-        }
-        usePlayerStore.subscribe((state, previous) => {
-            if (
-                nativeLoaded &&
-                !nativeLoading &&
-                state.queue !== previous.queue &&
-                state.currentSong === previous.currentSong &&
-                state.queue[state.queueIndex]?.queueId === previous.queue[previous.queueIndex]?.queueId
-            ) {
-                syncQueue();
-            }
-        });
+        nativeBridge.initialize();
         return;
     }
     const store = usePlayerStore.getState();

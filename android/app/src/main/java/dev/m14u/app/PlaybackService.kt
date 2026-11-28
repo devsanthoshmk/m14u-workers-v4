@@ -36,9 +36,9 @@ import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONObject
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.io.File
@@ -52,6 +52,8 @@ import java.util.concurrent.TimeUnit
 class PlaybackService : MediaSessionService() {
     companion object {
         const val SLEEP = "dev.m14u.app.SLEEP"
+        const val PROBE_YOUTUBE = "dev.m14u.app.PROBE_YOUTUBE"
+        private const val PROBE_TRACK_ID = "pIWaVJPl0-c"
         private const val TAG = "PlaybackService"
         private const val RESOLVER_TIMEOUT_MS = 12_000L
         private val KEY_ID_REGEX = Regex("[A-Za-z0-9_-]{1,48}")
@@ -167,25 +169,14 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private val handler = Handler(Looper.getMainLooper())
     private val registry = PlaybackSourceRegistry.shared
-    private val http = OkHttpClient.Builder().callTimeout(4, TimeUnit.SECONDS).build()
     private var resolverRepo: ResolverBundleRepository? = null
     private var resolverEngine: ResolverEngine? = null
     private var refreshExecutor: ExecutorService? = null
-
-    private fun resolveFromProxy(proxy: String?, id: String): String? {
-        if (proxy.isNullOrBlank()) return null
-        val validatedBase = PlaybackSourceRegistry.validateHttpsUrl(proxy.trimEnd('/'))?.trimEnd('/') ?: return null
-        val base = Uri.parse(validatedBase)
-        val request = Request.Builder().url("$validatedBase/api/v1/videos/$id?fields=adaptiveFormats").build()
-        return http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use null
-            val formats = JSONObject(response.body?.string() ?: return@use null).getJSONArray("adaptiveFormats")
-            val stream = (0 until formats.length()).map { formats.getJSONObject(it) }
-                .filter { it.optString("type").startsWith("audio/") && it.optString("url").startsWith("https://") }
-                .maxByOrNull { it.optLong("bitrate") } ?: return@use null
-            val candidate = Uri.parse(stream.getString("url")).buildUpon().encodedAuthority(base.encodedAuthority).build().toString()
-            PlaybackSourceRegistry.validateHttpsUrl(candidate)
-        }
+    private val probeExecutor = Executors.newSingleThreadExecutor()
+    private var probe: com.google.common.util.concurrent.ListenableFuture<SessionResult>? = null
+    private val probeHttp by lazy {
+        OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).followRedirects(false)
+            .callTimeout(2, TimeUnit.SECONDS).build()
     }
 
     private fun pickBestAudioUrl(rawJson: String): String? = runCatching {
@@ -207,11 +198,11 @@ class PlaybackService : MediaSessionService() {
         bestUrl
     }.getOrNull()
 
-    private fun resolveWithBundle(bundle: ResolverBundleRepository.Bundle, videoId: String): BundleResolveResult {
+    private fun resolveWithBundle(bundle: ResolverBundleRepository.Bundle, videoId: String, timeoutMs: Long = RESOLVER_TIMEOUT_MS): BundleResolveResult {
         val engine = resolverEngine ?: return BundleResolveResult.Transient("engine_missing")
-        val future = engine.resolveDetailed(bundle, videoId, RESOLVER_TIMEOUT_MS)
+        val future = engine.resolveDetailed(bundle, videoId, timeoutMs)
         val outcome = try {
-            future.get(RESOLVER_TIMEOUT_MS + 1_000L, TimeUnit.MILLISECONDS)
+            future.get(timeoutMs + 500L, TimeUnit.MILLISECONDS)
         } catch (e: InterruptedException) {
             future.cancel(false)
             Thread.currentThread().interrupt()
@@ -229,6 +220,28 @@ class PlaybackService : MediaSessionService() {
             is ResolveOutcome.TransientFailure -> BundleResolveResult.Transient(outcome.reason)
             is ResolveOutcome.CandidateFault -> BundleResolveResult.Fault(outcome.reason)
         }
+    }
+
+    private fun probeYouTube(): com.google.common.util.concurrent.ListenableFuture<SessionResult> {
+        probe?.takeUnless { it.isDone }?.let { return it }
+        val repo = resolverRepo
+        val result = com.google.common.util.concurrent.SettableFuture.create<SessionResult>()
+        probe = result
+        probeExecutor.execute {
+            val success = runCatching {
+                if (repo == null) return@runCatching false
+                refreshExecutor?.execute { runCatching { repo.refresh() } }
+                val bundle = repo.load() ?: return@runCatching false
+                val resolved = resolveWithBundle(bundle, PROBE_TRACK_ID, timeoutMs = 3_500L)
+                val url = (resolved as? BundleResolveResult.Resolved)?.url?.toHttpUrlOrNull()
+                    ?: return@runCatching false
+                if (!url.isHttps || !url.host.endsWith(".googlevideo.com")) return@runCatching false
+                val request = Request.Builder().url(url).header("Range", "bytes=0-0").build()
+                probeHttp.newCall(request).execute().use { it.code == 200 || it.code == 206 }
+            }.getOrDefault(false)
+            result.set(SessionResult(if (success) SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_UNKNOWN))
+        }
+        return result
     }
 
     private inner class PlaybackResolvingDataSource(
@@ -252,8 +265,7 @@ class PlaybackService : MediaSessionService() {
             if (scheme == PlaybackSourceRegistry.LEGACY_TRACK_SCHEME) {
                 val videoId = dataSpec.uri.lastPathSegment
                     ?: throw TerminalPlaybackIOException("Missing track ID")
-                val legacyProxy = dataSpec.uri.getQueryParameter("proxy")
-                return resolveYouTubeAndOpen(dataSpec, videoId, queueId = null, generation = null, legacyProxy = legacyProxy)
+                return resolveYouTubeAndOpen(dataSpec, videoId, queueId = null, generation = null)
             }
 
             val queueId = dataSpec.uri.lastPathSegment
@@ -300,7 +312,6 @@ class PlaybackService : MediaSessionService() {
                 videoId = videoId,
                 queueId = target.queueId,
                 generation = target.generation,
-                legacyProxy = target.legacyProxy,
             )
         }
 
@@ -338,7 +349,6 @@ class PlaybackService : MediaSessionService() {
             videoId: String,
             queueId: String?,
             generation: Long?,
-            legacyProxy: String?,
         ): Long {
             if (!PlaybackSourceRegistry.YOUTUBE_ID_REGEX.matches(videoId)) {
                 throw TerminalPlaybackIOException("Invalid YouTube track ID")
@@ -431,7 +441,7 @@ class PlaybackService : MediaSessionService() {
             } catch (e: Exception) {
                 lastError = e
                 null
-            } ?: runCatching { resolveFromProxy(legacyProxy, videoId) }.getOrNull()
+            }
 
             if (fallbackUrl != null) {
                 try {
@@ -523,6 +533,7 @@ class PlaybackService : MediaSessionService() {
                 refreshExecutor = Executors.newSingleThreadExecutor { task ->
                     Thread(task, "m14u-resolver-refresh")
                 }
+                resolverRepo?.let { repo -> refreshExecutor?.execute { repo.refresh() } }
             }
         }
 
@@ -550,20 +561,23 @@ class PlaybackService : MediaSessionService() {
         val activity = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val sleepCommand = SessionCommand(SLEEP, Bundle.EMPTY)
+        val probeCommand = SessionCommand(PROBE_YOUTUBE, Bundle.EMPTY)
         val callback = object : MediaSession.Callback {
             override fun onConnect(s: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                 val base = super.onConnect(s, controller)
                 if (controller.packageName != packageName) return base
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(s)
-                    .setAvailableSessionCommands(base.availableSessionCommands.buildUpon().add(sleepCommand).build())
+                    .setAvailableSessionCommands(base.availableSessionCommands.buildUpon().add(sleepCommand).add(probeCommand).build())
                     .build()
             }
 
             override fun onCustomCommand(s: MediaSession, controller: MediaSession.ControllerInfo,
                 command: SessionCommand, args: Bundle): com.google.common.util.concurrent.ListenableFuture<SessionResult> {
-                if (command.customAction != SLEEP || controller.packageName != packageName) {
+                if (controller.packageName != packageName) {
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
                 }
+                if (command.customAction == PROBE_YOUTUBE) return probeYouTube()
+                if (command.customAction != SLEEP) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
                 val seconds = args.getLong("seconds")
                 handler.removeCallbacksAndMessages(null)
                 player.setPauseAtEndOfMediaItems(seconds == -1L)
@@ -597,6 +611,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        probe?.cancel(false)
+        probeExecutor.shutdownNow()
         refreshExecutor?.shutdownNow()
         refreshExecutor = null
         resolverEngine?.close()

@@ -1,11 +1,10 @@
 import type { TrackItem } from '@/types/music';
-import { API_BASE_URL } from '@/utils/constants';
+import { normalizeSongText } from '@/lib/utils/songIdentity';
+import { catalogApi } from '@/services/catalog/apiClient';
 import { searchJioSaavn, type JioSaavnAccessOptions } from './jiosaavn';
 
 type SongIdentity = Pick<TrackItem, 'id' | 'title' | 'author'>;
 
-export const normalizeSongText = (name: string) => name.normalize('NFKC').toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
 export const cleanArtistName = (name: string) => name.replace(/\s+-\s+Topic$/i, '').trim();
 export const splitArtists = (name: string) =>
     name.split(/,|\s+&\s+/).map(part => normalizeSongText(cleanArtistName(part))).filter(Boolean);
@@ -20,17 +19,17 @@ function sameSong(a: SongIdentity, b: SongIdentity) {
     return Boolean(title && title === normalize(b.title) && artists(b.author).some(name => names.includes(name)));
 }
 
-async function youtubeSongs(path: string, params: Record<string, string>, signal: AbortSignal): Promise<SongIdentity[]> {
-    const response = await fetch(`${API_BASE_URL}/api/${path}?${new URLSearchParams(params)}`, { signal });
-    if (!response.ok) throw new Error('YouTube Music lookup failed');
-    const data: unknown = await response.json();
+function validSongIdentities(data: unknown, signal: AbortSignal): SongIdentity[] {
     signal.throwIfAborted();
     return Array.isArray(data) ? data.filter(song => typeof song?.id === 'string' &&
         typeof song.title === 'string' && typeof song.author === 'string' && song.title && song.author) : [];
 }
 
 export async function findYouTubeSong(query: string, signal: AbortSignal) {
-    const songs = await youtubeSongs('search', { q: query, catalog: 'youtube', f: 'song' }, signal);
+    const songs = validSongIdentities(
+        await catalogApi.search({ query, catalog: 'youtube', filter: 'song' }, signal),
+        signal,
+    );
     const term = normalize(query);
     return songs.find(song => {
         const title = normalize(song.title);
@@ -53,7 +52,7 @@ export async function findSaavnMatch(
 }
 
 export async function findSaavnAlternatives(seed: SongIdentity, results: TrackItem[], signal: AbortSignal) {
-    const recommendations = await youtubeSongs('up-next', { id: seed.id }, signal);
+    const recommendations = validSongIdentities(await catalogApi.upNext(seed.id, signal), signal);
     const seen = new Set(results.map(track => track.id));
     const matches: TrackItem[] = [];
     const candidates = recommendations.filter(song => song.id !== seed.id && !sameSong(song, seed)).slice(0, 12);

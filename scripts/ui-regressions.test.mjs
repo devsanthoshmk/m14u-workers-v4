@@ -77,7 +77,7 @@ const server = await createServer({
     plugins: [{
         name: 'stub-stream-provider',
         enforce: 'pre',
-        transform: (code, id) => id.endsWith('/src/stores/playerStore.ts')
+        transform: (code, id) => (id.endsWith('/src/stores/playerStore.ts') || id.endsWith('/src/lib/modules/resolveTrack.ts'))
             ? code.replace("'@/lib/modules/getStreamData'", "'virtual:stub-stream'") : undefined,
         resolveId: id => id === 'virtual:stub-stream' ? '\0stub-stream' : undefined,
         load: id => id === '\0stub-stream'
@@ -86,7 +86,7 @@ const server = await createServer({
     }],
 });
 after(() => server.close());
-const { useSearchStore } = await server.ssrLoadModule('/src/lib/stores/search.ts');
+const { searchWithResults, useSearchStore } = await server.ssrLoadModule('/src/lib/stores/search.ts');
 const { useListeningPreferences } = await server.ssrLoadModule('/src/stores/listeningPreferences.ts');
 const { matchesCatalog, useCatalogStore } = await server.ssrLoadModule('/src/stores/catalogStore.ts');
 const { usePlayerStore } = await server.ssrLoadModule('/src/stores/playerStore.ts');
@@ -232,7 +232,7 @@ test('switching providers cancels the previous search and normalizes JioSaavn re
     assert.deepEqual(state().results, tracks);
 });
 
-test('JioSaavn discovery queues only catalog matches and ignores late alternatives after Clear', async (t) => {
+test('JioSaavn discovery queues only catalog matches and ignores late alternatives after Clear', { timeout: 5000 }, async (t) => {
     const { choose } = useCatalogStore.getState();
     choose('jiosaavn');
     t.after(() => choose('open-audio'));
@@ -240,6 +240,7 @@ test('JioSaavn discovery queues only catalog matches and ignores late alternativ
     const seed = { id: 'abcdefghijk', title: 'Missing Song', author: 'Singer - Topic' };
     const similar = { id: '12345678901', title: 'Similar Song', author: 'Singer' };
     const saavn = results => Response.json({ success: true, data: { results } });
+    const primary = [{ id: 'primary', name: 'Different Song', primaryArtists: 'Other Singer' }];
     let hold = false;
     let useArtistFallback = false;
     let release;
@@ -252,6 +253,7 @@ test('JioSaavn discovery queues only catalog matches and ignores late alternativ
         const url = new URL(input, 'https://example.test');
         if (url.pathname === '/api/search') return Response.json([seed]);
         if (url.pathname === '/api/up-next') return Response.json(useArtistFallback ? [] : [seed, similar]);
+        if (url.searchParams.get('query') === seed.title) return saavn(primary);
         if (url.searchParams.get('query') === 'Singer') return saavn([
             { id: 'other', name: 'Other Song', primaryArtists: 'Singer' },
             { id: 'unrelated', name: 'Unrelated Song', primaryArtists: 'Other Singer' },
@@ -267,6 +269,24 @@ test('JioSaavn discovery queues only catalog matches and ignores late alternativ
     assert.equal(state().discovery.song.title, seed.title);
     assert.deepEqual(state().discovery.alternatives.map(track => track.id), ['jiosaavn:correct']);
     hold = true;
+    const results = await searchWithResults(seed.title);
+    await flush();
+    assert.deepEqual(results.map(track => track.id), ['jiosaavn:primary']);
+    assert.deepEqual(state().results, results);
+    assert.equal(state().isLoading, false);
+    assert.equal(state().error, null);
+    assert.equal(state().discovery.song.title, seed.title);
+    assert.deepEqual(state().discovery.alternatives, []);
+    assert.equal(state().discovery.loading, true);
+    release();
+    await flush();
+    assert.deepEqual(state().discovery.alternatives.map(track => track.id), ['jiosaavn:correct']);
+    assert.equal(state().discovery.loading, false);
+    assert.deepEqual(state().results, results);
+    assert.equal(state().isLoading, false);
+    assert.equal(state().error, null);
+
+    release = undefined;
     await state().search(seed.title);
     await flush();
     assert.equal(state().discovery.loading, true);

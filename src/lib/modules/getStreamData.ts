@@ -1,32 +1,15 @@
 import { usePlayerStore } from '@/stores/playerStore';
-import type { AudioStream } from '@/types/music';
+import type { AudioStream, StreamData } from '@/types/music';
 import { isNative } from '@/lib/utils/platform';
 import StreamExtractor from '@/plugins/StreamExtractor';
 import { resolveWithLiveBundle } from './liveResolver';
-import { API_BASE_URL } from '@/utils/constants';
+import { catalogApi } from '@/services/catalog/apiClient';
 import { isJioSaavnTrack, jioSaavnAudioUrl } from '@/services/jiosaavn';
 import { useSaavnFallbackStore } from '@/services/saavnFallback';
 import { anyAbortSignal, timeoutAbortSignal } from './resolver/abortSignal';
 
-const instances = [
-  "https://invidious.fdn.fr",
-  "https://invidious.kavin.rocks",
-  "https://yt.omada.cafe",
-  "https://invidious.lunar.icu",
-  "https://lekker.gay"
-];
-
-const streamCache = new Map<string, { data: Invidious; timestamp: number; validUntil?: number }>();
+const streamCache = new Map<string, { data: StreamData; timestamp: number; validUntil?: number }>();
 const CACHE_TTL = 5 * 60 * 1000;
-const PROVIDER_TIMEOUT = 3000;
-
-export interface Invidious {
-  adaptiveFormats: AudioStream[];
-  title: string;
-  streamProxy?: string;
-  recommendedVideos?: unknown[];
-  [key: string]: unknown;
-}
 
 export function computeStreamValidUntil(formats: AudioStream[], now: number = Date.now()): number {
   const playable = formats.filter(
@@ -73,7 +56,7 @@ export default async function getStreamData(
   id: string,
   prefetch: boolean = false,
   signal?: AbortSignal
-): Promise<Invidious | Record<'error' | 'message', string>> {
+): Promise<StreamData | Record<'error' | 'message', string>> {
 
   signal?.throwIfAborted();
   if (isJioSaavnTrack(id)) {
@@ -97,12 +80,7 @@ export default async function getStreamData(
     const timeout = timeoutAbortSignal(7000);
     const combined = signal ? anyAbortSignal([signal, timeout.signal]) : undefined;
     try {
-      const params = new URLSearchParams({ id });
-      const response = await fetch(`${API_BASE_URL.replace(/\/+$/, '')}/api/stream?${params}`, {
-        signal: combined ? combined.signal : timeout.signal,
-      });
-      if (!response.ok) throw new Error('Track unavailable');
-      const data: Invidious = await response.json();
+      const data = await catalogApi.stream(id, combined ? combined.signal : timeout.signal);
       signal?.throwIfAborted();
       if (!data.adaptiveFormats?.some(stream => stream.type.startsWith('audio/') && stream.url)) {
         throw new Error('No playable audio');
@@ -118,10 +96,10 @@ export default async function getStreamData(
     }
   }
 
-  if (isNative()) {
+  if (isNative() && /^[A-Za-z0-9_-]{11}$/.test(id)) {
     try {
       const { data, path } = await withDeadline(6500, signal, async nativeSignal => {
-        const candidates: Promise<{ data: Invidious; path: string }>[] = [];
+        const candidates: Promise<{ data: StreamData; path: string }>[] = [];
         if (import.meta.env.VITE_YOUTUBE_JS_RESOLVER !== 'false') {
           candidates.push((async () => {
             const [{ resolveYouTubeStreams, configureYouTubeEvaluator }, { capacitorFetch, evaluatePlayerScript }] = await Promise.all([
@@ -164,64 +142,11 @@ export default async function getStreamData(
       return data;
     } catch {
       signal?.throwIfAborted();
-      console.warn('Android NewPipe resolver unavailable, falling back to Invidious');
+      return { error: 'Playback unavailable', message: 'Android could not resolve this YouTube track' };
     }
   }
 
-  const fetchData = async (proxy: string): Promise<Invidious> => {
-    const timeout = timeoutAbortSignal(PROVIDER_TIMEOUT);
-    const combined = signal ? anyAbortSignal([signal, timeout.signal]) : undefined;
-    try {
-      const res = await fetch(`${proxy}/api/v1/videos/${encodeURIComponent(id)}?fields=adaptiveFormats,title`, {
-        signal: combined ? combined.signal : timeout.signal,
-      });
-      if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
-      const data = await res.json();
-
-      if (!data || !('adaptiveFormats' in data) || !Array.isArray(data.adaptiveFormats)) {
-        throw new Error(data?.error || 'Invalid response: adaptiveFormats missing or not an array');
-      }
-
-      if (!data.adaptiveFormats.some((f: AudioStream) => f?.type?.startsWith('audio/') && f.url)) {
-        throw new Error('Invalid response: no audio streams found');
-      }
-
-      return { ...data, streamProxy: proxy };
-    } finally {
-      combined?.cleanup();
-      timeout.cleanup();
-    }
-  };
-
-  const state = usePlayerStore.getState();
-  const configuredProxy = import.meta.env.VITE_INVIDIOUS_URL?.trim().replace(/\/+$/, '');
-  const proxy = configuredProxy || state.proxy || instances[0];
-
-  if (proxy) {
-    try {
-      const data = await fetchData(proxy);
-      streamCache.set(id, { data, timestamp: Date.now() });
-      if (isNative()) console.info('Android resolver succeeded: Invidious');
-      return data;
-    } catch (e) {
-      if (signal?.aborted) signal.throwIfAborted();
-      if (prefetch) return { error: 'Prefetch failed', message: (e as Error).message };
-    }
-  }
-
-  try {
-    const { inst, data } = await Promise.any(instances.filter(inst => inst !== proxy).map(async inst => ({
-      inst,
-      data: await fetchData(inst),
-    })));
-    usePlayerStore.setState({ proxy: inst });
-    streamCache.set(id, { data, timestamp: Date.now() });
-    if (isNative()) console.info('Android resolver succeeded: Invidious');
-    return data;
-  } catch {
-    if (signal?.aborted) signal.throwIfAborted();
-    return { error: 'All proxies failed', message: 'No audio stream provider responded with a playable stream' };
-  }
+  return { error: 'Playback unavailable', message: 'This track is not playable on this platform' };
 }
 
 export function prefetchNextSong() {

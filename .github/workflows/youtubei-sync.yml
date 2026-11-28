@@ -414,28 +414,13 @@ jobs:
           path: dist-resolver/resolvers/v2
           if-no-files-found: error
 
-      - name: Check optional Cloudflare Pages deployment configuration
-        if: steps.signing-config.outputs.enabled == 'true'
-        id: pages-config
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Commit updated public/resolvers/v2 for Pages GitHub integration
+      - name: Publish signed resolver source for Workers Builds and the Pages compatibility mirror
         if: >-
           steps.signing-config.outputs.enabled == 'true' &&
-          steps.pages-config.outputs.enabled != 'true' &&
           steps.bundle-diff.outputs.unchanged != 'true'
         env:
           BUNDLE_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          rm -rf public/resolvers/v2
           mkdir -p public/resolvers/v2
           cp -a dist-resolver/resolvers/v2/. public/resolvers/v2/
           git config user.name 'github-actions[bot]'
@@ -443,18 +428,3 @@ jobs:
           git add -- public/resolvers/v2
           git commit -m "chore(resolver): publish signed v2 bundle v${BUNDLE_VERSION}"
           git push origin HEAD:main
-
-      - name: Stage Pages output with /resolvers/v2/ and deploy
-        if: steps.signing-config.outputs.enabled == 'true' && steps.pages-config.outputs.enabled == 'true' && steps.bundle-diff.outputs.unchanged != 'true'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'm14u' }}
-          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
-        run: |
-          pnpm build
-          rm -rf dist-pages
-          cp -a dist dist-pages
-          mkdir -p dist-pages/resolvers/v2
-          cp -a dist-resolver/resolvers/v2/. dist-pages/resolvers/v2/
-          npx --yes wrangler@4.54.0 pages deploy dist-pages --project-name="$CLOUDFLARE_PAGES_PROJECT" --branch=main

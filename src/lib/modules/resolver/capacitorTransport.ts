@@ -1,28 +1,16 @@
 import { CapacitorHttp } from '@capacitor/core';
-import { newQuickJSWASMModuleFromVariant, newVariant, shouldInterruptAfterDeadline } from 'quickjs-emscripten-core';
+import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core';
 import RELEASE_SYNC from '@jitl/quickjs-wasmfile-release-sync';
-import type { Platform } from 'youtubei.js/web';
 import { anyAbortSignal, timeoutAbortSignal } from './abortSignal.ts';
+import { createPlayerEvaluator } from './playerEvaluator.ts';
 
-let engine: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined;
 async function loadQuickJS() {
   const variant = typeof window !== 'undefined'
     ? newVariant(RELEASE_SYNC, { wasmLocation: (await import('@jitl/quickjs-wasmfile-release-sync/wasm?url')).default })
     : RELEASE_SYNC;
   return newQuickJSWASMModuleFromVariant(variant);
 }
-// No native bridge or other host functions are exposed to upstream player code.
-export const evaluatePlayerScript: typeof Platform.shim.eval = async (script, args) => {
-  const vm = await (engine ??= loadQuickJS().catch((error) => { engine = undefined; throw error; }));
-  return vm.evalCode(`${script.output}\n;` +
-    `(() => { const args = ${JSON.stringify(args)}; return {` +
-    `sig: typeof args.sig === 'string' ? exportedVars.sigFunction?.(args.sig) : undefined,` +
-    `n: typeof args.n === 'string' ? exportedVars.nFunction?.(args.n) : undefined }; })()`, {
-    memoryLimitBytes: 16 * 1024 * 1024,
-    maxStackSizeBytes: 512 * 1024,
-    shouldInterrupt: shouldInterruptAfterDeadline(Date.now() + 150),
-  });
-};
+export const evaluatePlayerScript = createPlayerEvaluator(loadQuickJS);
 
 const HOSTS = new Set(['www.youtube.com', 'm.youtube.com', 'youtubei.googleapis.com', 'youtubei.youtube.com']);
 const SAFE_HEADER = /^(accept|accept-language|content-type|user-agent|x-youtube-client-(name|version)|x-goog-(visitor-id|api-format-version))$/;

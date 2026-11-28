@@ -22,7 +22,6 @@ export interface LookaheadQueueRow {
 
 export interface StreamResolutionPayload {
     adaptiveFormats: AudioStream[];
-    streamProxy?: string;
 }
 
 export type StreamResolverFn = (
@@ -50,9 +49,9 @@ export interface LookaheadManagerDeps {
         streams: AudioStream[],
         quality: string,
     ) => AudioStream | undefined | Promise<AudioStream | undefined>;
-    proxyUrl?: (url: string, proxy: string) => string;
     getQuality?: () => string;
     resolveRowTrackId?: (row: LookaheadQueueRow) => string;
+    shouldResolve?: (trackId: string) => boolean;
     now?: () => number;
     maxCount?: number;
 }
@@ -227,7 +226,10 @@ export function createLookaheadManager(deps: LookaheadManagerDeps): LookaheadMan
             snapshot.repeatMode,
             maxCount,
         );
-        const needed = candidates.filter((row) => !isFresh(generation, row.queueId, getRowTrackId(row)));
+        const needed = candidates.filter((row) => {
+            const id = getRowTrackId(row);
+            return (deps.shouldResolve?.(id) ?? true) && !isFresh(generation, row.queueId, id);
+        });
 
         if (needed.length === 0) {
             cancel();
@@ -276,8 +278,7 @@ export function createLookaheadManager(deps: LookaheadManagerDeps): LookaheadMan
                                     return;
                                 }
                                 if (chosen?.url) {
-                                    const applyProxy = deps.proxyUrl ?? ((url: string) => url);
-                                    const streamUrl = applyProxy(chosen.url, data.streamProxy || '');
+                                    const streamUrl = chosen.url;
                                     const expiresAtMs = computeSourceExpiryMs(streamUrl, now());
                                     if (expiresAtMs !== null) {
                                         source = {

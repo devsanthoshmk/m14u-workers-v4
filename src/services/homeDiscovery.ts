@@ -5,11 +5,11 @@ import type { NativeCapabilities } from '@/plugins/NativePlayback';
 import { jioSaavnSearchOrigin, searchJioSaavn } from '@/services/jiosaavn';
 import { normalizeMusicLanguage, normalizeMusicLanguages, rankSongsByLanguage } from '@/lib/utils/musicLanguage';
 import { useListeningPreferences, MUSIC_LANGUAGES } from '@/stores/listeningPreferences';
-import { usePlayerStore } from '@/stores/playerStore';
 import type { WebCatalog } from '@/stores/catalogStore';
 import { toTrackItem } from '@/utils/trackMetadata';
 import { LOCALE_OPTIONS } from '@/utils/constants';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
+import { catalogApi } from '@/services/catalog/apiClient';
 
 export const FALLBACK_OPEN_TRACKS: TrackItem[] = [
     {
@@ -57,7 +57,6 @@ export async function getAndroidRecommendations(
     signal?: AbortSignal
 ): Promise<{ seed: TrackItem | null; tracks: TrackItem[] }> {
     const seed = recentTrack ? toTrackItem(recentTrack) : null;
-    const baseUrl = API_BASE_URL.replace(/\/+$/, '');
     const langs = normalizeMusicLanguages(languageOrLanguages);
 
     // 1. If we have a recent track with a valid YouTube video ID, try /api/up-next
@@ -65,25 +64,20 @@ export async function getAndroidRecommendations(
         const timeout = timeoutAbortSignal(6000);
         const combined = signal ? anyAbortSignal([signal, timeout.signal]) : undefined;
         try {
-            const res = await fetch(`${baseUrl}/api/up-next?id=${encodeURIComponent(seed.id)}`, {
-                signal: combined ? combined.signal : timeout.signal,
-            });
-            if (res.ok) {
-                const data = await res.json();
-                if (Array.isArray(data) && data.length > 0) {
-                    const tracks: TrackItem[] = data
-                        .filter(item => item && typeof item.id === 'string' && item.id !== seed.id)
-                        .map(item => ({
-                            id: item.id,
-                            title: item.title || 'Unknown Track',
-                            author: item.author || 'Unknown Artist',
-                            authorId: '',
-                            duration: item.duration || '',
-                            type: 'song' as const,
-                        }));
-                    if (tracks.length > 0) {
-                        return { seed, tracks: rankSongsByLanguage(tracks, langs) };
-                    }
+            const data = await catalogApi.upNext(seed.id, combined ? combined.signal : timeout.signal);
+            if (data.length > 0) {
+                const tracks: TrackItem[] = data
+                    .filter(item => item && typeof item.id === 'string' && item.id !== seed.id)
+                    .map(item => ({
+                        id: item.id,
+                        title: item.title || 'Unknown Track',
+                        author: item.author || 'Unknown Artist',
+                        authorId: '',
+                        duration: item.duration || '',
+                        type: 'song' as const,
+                    }));
+                if (tracks.length > 0) {
+                    return { seed, tracks: rankSongsByLanguage(tracks, langs) };
                 }
             }
         } catch {
@@ -102,16 +96,13 @@ export async function getAndroidRecommendations(
     const searchTimeout = timeoutAbortSignal(8000);
     const searchCombined = signal ? anyAbortSignal([signal, searchTimeout.signal]) : undefined;
     try {
-        const res = await fetch(
-            `${baseUrl}/api/search?q=${encodeURIComponent(query)}&catalog=youtube&f=song`,
-            { signal: searchCombined ? searchCombined.signal : searchTimeout.signal }
+        const data = await catalogApi.search(
+            { query, catalog: 'youtube', filter: 'song' },
+            searchCombined ? searchCombined.signal : searchTimeout.signal,
         );
-        if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data) && data.length > 0) {
-                const tracks = (data as TrackItem[]).filter(t => t && t.id && (!seed || t.id !== seed.id));
-                return { seed, tracks: rankSongsByLanguage(tracks, langs, query) };
-            }
+        if (data.length > 0) {
+            const tracks = (data as TrackItem[]).filter(t => t && t.id && (!seed || t.id !== seed.id));
+            return { seed, tracks: rankSongsByLanguage(tracks, langs, query) };
         }
     } catch {
         // Fall through
@@ -124,16 +115,12 @@ export async function getAndroidRecommendations(
 }
 
 export async function getOpenAudioFeatured(signal?: AbortSignal): Promise<TrackItem[]> {
-    const baseUrl = API_BASE_URL.replace(/\/+$/, '');
     const timeout = timeoutAbortSignal(7000);
     const combined = signal ? anyAbortSignal([signal, timeout.signal]) : undefined;
     try {
-        const res = await fetch(`${baseUrl}/api/search-discovery`, { signal: combined ? combined.signal : timeout.signal });
-        if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data?.tracks) && data.tracks.length > 0) {
-                return data.tracks as TrackItem[];
-            }
+        const { tracks } = await catalogApi.searchDiscovery(combined ? combined.signal : timeout.signal);
+        if (tracks.length > 0) {
+            return tracks;
         }
     } catch {
         // Use truthful fallback tracks
@@ -285,7 +272,6 @@ export interface ResolverDiagnostics {
     streamPrimary: string;
     liveResolverStatus: string;
     liveResolverVersion?: number;
-    invidiousProxy: string;
     audioEngine: string;
     nativeCapabilities?: NativeCapabilities;
 }
@@ -305,10 +291,6 @@ export function getDiagnostics(provider: WebCatalog): ResolverDiagnostics {
         });
         langLabel = labels.join(', ');
     }
-
-    const invidiousProxy = usePlayerStore.getState().proxy
-        || import.meta.env.VITE_INVIDIOUS_URL?.trim()
-        || 'https://invidious.fdn.fr';
 
     const baseUrl = API_BASE_URL.replace(/\/+$/, '') || '(relative /api)';
 
@@ -347,12 +329,13 @@ export function getDiagnostics(provider: WebCatalog): ResolverDiagnostics {
             catalogName: 'YouTube Music (Direct worker catalog)',
             catalogSourceUrl: `${baseUrl}/api/*?catalog=youtube`,
             listeningLanguage: langLabel,
-            streamPrimary: jsResolverEnabled
-                ? 'Foreground JS resolver (youtubei.js) → NewPipe / Invidious fallback'
+            streamPrimary: caps?.nativeYouTube
+                ? 'Native signed resolver → NewPipe fallback'
+                : jsResolverEnabled
+                ? 'Foreground JS resolver (youtubei.js) → NewPipe fallback'
                 : 'Bundled NewPipe Extractor (StreamExtractor plugin)',
             liveResolverStatus,
             liveResolverVersion,
-            invidiousProxy,
             audioEngine: engineDetails,
             ...(caps ? { nativeCapabilities: caps } : {}),
         };
@@ -366,7 +349,6 @@ export function getDiagnostics(provider: WebCatalog): ResolverDiagnostics {
             listeningLanguage: langLabel,
             streamPrimary: 'Render relay /api/audio/:id (AAC byte-ranges)',
             liveResolverStatus: 'Web uses direct audio endpoints',
-            invidiousProxy,
             audioEngine: 'HTML5 Audio (HTMLAudioElement)',
         };
     }
@@ -378,7 +360,6 @@ export function getDiagnostics(provider: WebCatalog): ResolverDiagnostics {
         listeningLanguage: langLabel,
         streamPrimary: 'Worker /api/stream (Direct audio format)',
         liveResolverStatus: 'Web uses direct audio endpoints',
-        invidiousProxy,
         audioEngine: 'HTML5 Audio (HTMLAudioElement)',
     };
 }

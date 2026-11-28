@@ -2,9 +2,9 @@ import { isNative } from '@/lib/utils/platform';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import type { TrackItem } from '@/types/music';
-import { API_BASE_URL } from '@/utils/constants';
 import { saavnId, startSaavnQueue } from './saavnQueue';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
+import { catalogApi } from '@/services/catalog/apiClient';
 
 const supportedSeed = /^(?:audius:[A-Za-z0-9]{1,24}|openverse:[a-f0-9-]{36})$/i;
 
@@ -35,12 +35,7 @@ export async function playCatalogSelection(songs: TrackItem[], index: number) {
         const combined = anyAbortSignal([request.signal, timeout.signal]);
         try {
             const signal = combined.signal;
-            const params = new URLSearchParams({ id: seed.id });
-            const response = await fetch(`${API_BASE_URL.replace(/\/+$/, '')}/api/open-recommendations?${params}`, { signal });
-            if (response.ok) {
-                const data = await response.json();
-                if (Array.isArray(data) && !signal.aborted) tracks = data;
-            }
+            tracks = await catalogApi.openRecommendations(seed.id, signal);
         } catch { /* The current list is still available if recommendations fail. */ }
         finally {
             combined.cleanup();

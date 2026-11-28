@@ -10,11 +10,10 @@
     "typecheck": "tsc -b",
     "test:ui": "node --test scripts/ui-regressions.test.mjs scripts/catalog-list.test.mjs scripts/resolver-core.test.mjs scripts/player-orchestration.test.mjs scripts/saavn-fallback.test.mjs",
     "test:catalog": "node --test scripts/catalog-worker.test.mjs",
-    "test:netlify": "node --test scripts/netlify-fallback.test.mjs",
     "test:resolver": "node --test scripts/resolver-signing.test.mjs",
     "test:resolver:smoke": "node --test scripts/resolver-smoke.test.mjs",
     "test:android": "cd android && ./gradlew test",
-    "test": "pnpm test:ui && pnpm test:catalog && pnpm test:netlify && pnpm test:resolver && pnpm test:resolver:smoke && pnpm test:android",
+    "test": "pnpm test:ui && pnpm test:catalog && pnpm test:resolver && pnpm test:resolver:smoke && pnpm test:android",
     "lint": "eslint .",
     "android:build": "npm run build && cap sync android && cd android && ./gradlew assembleDebug",
     "android:update": "bash scripts/android-update.sh"

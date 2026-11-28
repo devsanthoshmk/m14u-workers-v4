@@ -14,6 +14,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
@@ -137,13 +138,11 @@ class NativePlaybackPlugin : Plugin() {
                 ?: id.takeIf { PlaybackSourceRegistry.YOUTUBE_ID_REGEX.matches(it) }?.let { ResolverKey("youtube", it) }
             val effectiveSource = explicitSource
                 ?: legacyUrl.takeIf { it.isNotEmpty() && isV2Item }?.let { TrackSource(url = it) }
-            val legacyProxy = row.optString("proxy", "").trim().takeIf { it.isNotEmpty() }
 
             descriptors.add(QueueEntryDescriptor(
                 queueId = queueId,
                 resolverKey = effectiveResolverKey,
                 source = effectiveSource,
-                legacyProxy = legacyProxy,
             ))
 
             val artwork = row.optJSONArray("artwork") ?: JSONArray()
@@ -171,7 +170,6 @@ class NativePlaybackPlugin : Plugin() {
                         .scheme(PlaybackSourceRegistry.LEGACY_TRACK_SCHEME)
                         .authority("youtube")
                         .appendPath(id)
-                        .appendQueryParameter("proxy", legacyProxy ?: "")
                         .build()
                         .toString()
                 }
@@ -198,6 +196,7 @@ class NativePlaybackPlugin : Plugin() {
             put("sourceRefresh", true)
             put("localMedia", false)
             put("headlessResolver", sandboxSupported && resolverConfigured)
+            put("nativeYouTube", sandboxSupported && resolverConfigured)
             put("sandboxSupported", sandboxSupported)
             put("saavnUnprimed", PlaybackService.isSaavnUnprimedSupported())
             put("resolverAbi", "androidx-js-1")
@@ -309,6 +308,16 @@ class NativePlaybackPlugin : Plugin() {
 
     @PluginMethod
     fun getState(call: PluginCall) = withController(call) { call.resolve(snapshot(it)) }
+
+    @PluginMethod
+    fun probeYouTube(call: PluginCall) = withController(call) { player ->
+        val command = SessionCommand(PlaybackService.PROBE_YOUTUBE, Bundle.EMPTY)
+        val result = player.sendCustomCommand(command, Bundle.EMPTY)
+        result.addListener({
+            if (runCatching { result.get().resultCode }.getOrNull() == SessionResult.RESULT_SUCCESS) call.resolve()
+            else call.reject("Native YouTube probe failed")
+        }, ContextCompat.getMainExecutor(context))
+    }
 
     @PluginMethod
     fun control(call: PluginCall) = withController(call) { player ->

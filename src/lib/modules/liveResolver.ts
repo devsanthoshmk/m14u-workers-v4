@@ -1,4 +1,4 @@
-import type { Invidious } from './getStreamData';
+import type { StreamData } from '@/types/music';
 
 const endpoint = import.meta.env.VITE_RESOLVER_MANIFEST_URL;
 const publicKey = import.meta.env.VITE_RESOLVER_PUBLIC_KEY;
@@ -51,7 +51,7 @@ export function checkForLiveResolverUpdate() {
   return checking;
 }
 
-export async function resolveWithLiveBundle(videoId: string, signal?: AbortSignal): Promise<Invidious | undefined> {
+export async function resolveWithLiveBundle(videoId: string, signal?: AbortSignal): Promise<StreamData | undefined> {
   if (signal?.aborted) return;
   const pending = checkForLiveResolverUpdate();
   if (!active) await pending;
@@ -75,8 +75,8 @@ async function runBundle(bundle: Bundle, videoId: string, signal?: AbortSignal) 
   const url = URL.createObjectURL(new Blob([bundle.code], { type: 'text/javascript' }));
   try {
     const worker = new Worker(url);
-    return await new Promise<Invidious | undefined>(resolve => {
-      const finish = (data?: Invidious) => {
+    return await new Promise<StreamData | undefined>(resolve => {
+      const finish = (data?: StreamData) => {
         clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
         worker.terminate();

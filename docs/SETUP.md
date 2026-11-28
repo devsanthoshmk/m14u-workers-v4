@@ -22,8 +22,7 @@ Vite exposes `VITE_*` values to client code. Treat them as public, and rebuild a
 | `VITE_API_URL` | Catalog API origin. When unset, the client uses relative `/api` URLs. The packaged Android app needs a reachable API origin because it does not run the Vite middleware. |
 | `VITE_JIOSAAVN_API_URL` | Optional override for primary JioSaavn search. Defaults to `https://m14u-jiosaavn.vercel.app`. Android does not use it. |
 | `VITE_JIOSAAVN_FALLBACK_URL` | Optional override for the Render search fallback and audio relay. Defaults to `https://m14u-jiosaavn.onrender.com`. Android does not use it. |
-| `VITE_INVIDIOUS_URL` | Preferred Invidious provider for YouTube tracks. Normal playback can try other defaults. |
-| `VITE_YOUTUBE_JS_RESOLVER` | Optional Android foreground JS-first YouTube resolver toggle (`getStreamData.ts`). Enabled unless set to `'false'`, which skips foreground `youtubei.js` / `CapacitorHttp` extraction and falls back to v1 `liveResolver` (if configured), NewPipe, and Invidious. |
+| `VITE_YOUTUBE_JS_RESOLVER` | Compatibility toggle for the foreground YouTube resolver on APKs without native resolver ownership. On by default. |
 | `VITE_FIREBASE_API_KEY` | Optional restricted Firebase web API key. Vite generates `/firebase-messaging-sw.js` only when this is set. GitHub Actions reads it from a repository secret of the same name. Set it in your web host's build environment for web deployments. |
 | `VITE_RESOLVER_MANIFEST_URL`, `VITE_RESOLVER_PUBLIC_KEY` | Enable the optional **v1** foreground Web Worker live resolver. See [signing and setup](LIVE-RESOLVER-SETUP.md#v1-foreground-web-worker-resolver-legacy). |
 
@@ -49,7 +48,7 @@ Deploy `dist/` to a static host with a fallback to `index.html` for client-side 
 
 In Cloudflare, open the existing `m14u-api` Worker and go to **Settings → Build**. Connect `devsanthoshmk/m14u-workers-v4`, select `main` as the production branch, and use the repository root. Set the deploy command to `npx wrangler@4.54.0 deploy --env="" --keep-vars`. The empty environment targets the top-level Worker at the `workers.dev` origin in `.env.production`. No GitHub Actions deploy secret is needed.
 
-Under **Build watch paths**, include `src/*`, `wrangler.toml`, `package.json`, and `pnpm-lock.yaml` so Android-only and docs-only changes don't trigger a Worker deploy.
+Under **Build watch paths**, include `src/*`, `wrangler.toml`, `package.json`, `pnpm-lock.yaml`, `scripts/stage-resolver-assets.mjs`, and `public/resolvers/v2/**`. Wrangler stages only the signed resolver files for Workers Static Assets; the frontend stays on Pages. Add the resolver watch path before releasing APKs that point at the Worker.
 
 The existing `m14u` Pages project uses its GitHub integration, not a second Actions deploy. Keep production auto-deploys enabled for `main`, with the repository root as the build root, Node.js 22, build command `pnpm build`, and output directory `dist`. The checked-in [`public/_redirects`](../public/_redirects) supplies the SPA fallback, and [`public/_headers`](../public/_headers) sets cache rules for `/resolvers/v2/manifest.json` (`no-store, no-cache`) and `/resolvers/v2/*/resolver.js` (`immutable`). Set any optional `VITE_*` overrides in the Pages production build environment.
 
@@ -57,4 +56,4 @@ After both deployments finish, verify `/api/search?q=Bach`, then use a returned 
 
 For Android, use JDK 21 and an Android SDK with the compile platform in [`android/variables.gradle`](../android/variables.gradle) installed. Set your SDK path through Android Studio or `ANDROID_HOME`. Use the checked-in Gradle wrapper via `pnpm android:build`; see [Android build and smoke checks](CAPACITOR.md#build-and-verify).
 
-To enable the **v2** headless Android resolver in an APK build, set Gradle properties (or environment variables) `RESOLVER_V2_PUBLIC_KEYS` and optionally `RESOLVER_V2_MANIFEST_URL` (default `https://m14u.pages.dev/resolvers/v2/manifest.json`). [`android/app/build.gradle`](../android/app/build.gradle) writes both into `BuildConfig`, and [GitHub Actions](../.github/workflows/build-apk.yml) forwards `ORG_GRADLE_PROJECT_RESOLVER_V2_PUBLIC_KEYS` and `ORG_GRADLE_PROJECT_RESOLVER_V2_MANIFEST_URL` from repository `vars` or `secrets` when configured. See [live resolver setup](LIVE-RESOLVER-SETUP.md#v2-headless-service-resolver-api-26).
+To enable the native Android resolver in an APK build, set `RESOLVER_V2_PUBLIC_KEYS` and optionally `RESOLVER_V2_MANIFEST_URL` as Gradle properties or environment variables. New APKs default to the catalog Worker origin; existing APKs can continue using Pages. Before releasing, verify that the manifest and bundle at the configured origin match the APK's pinned public keys. See [live resolver setup](LIVE-RESOLVER-SETUP.md#v2-headless-service-resolver-api-26).

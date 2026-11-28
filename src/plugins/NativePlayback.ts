@@ -8,6 +8,7 @@ export interface NativeCapabilities {
     resolverAbi: string;
     sandboxSupported?: boolean;
     saavnUnprimed?: boolean;
+    nativeYouTube?: boolean;
 }
 
 export interface NativeTrackSource {
@@ -40,7 +41,6 @@ export interface NativeQueueItem {
     artist: string;
     artwork: string[];
     url?: string;
-    proxy?: string;
     source?: NativeTrackSource;
     resolverKey?: NativeResolverKey;
 }
@@ -63,5 +63,6 @@ export default registerPlugin<{
     setResolvedSources(options: { generation: number; entries: NativeResolvedSourceEntry[] }): Promise<NativeSetResolvedSourcesResult>;
     control(options: { action: string; value?: number }): Promise<NativePlaybackState>;
     getState(): Promise<NativePlaybackState>;
+    probeYouTube(): Promise<void>;
     addListener(event: 'state', listener: (state: NativePlaybackState) => void): Promise<PluginListenerHandle>;
 }>('NativePlayback');

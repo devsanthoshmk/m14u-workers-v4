@@ -251,12 +251,6 @@ export function CatalogDialog() {
                                 <span className="min-w-0 font-mono text-foreground text-left sm:text-right break-words [overflow-wrap:anywhere]">{diagnostics.liveResolverStatus}</span>
                             </div>
                         )}
-                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/[0.04] pb-1.5">
-                            <span className="text-muted-foreground sm:shrink-0">Fallback proxy</span>
-                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right break-all [overflow-wrap:anywhere]" title={diagnostics.invidiousProxy}>
-                                {diagnostics.invidiousProxy}
-                            </span>
-                        </div>
                         <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                             <span className="text-muted-foreground sm:shrink-0">Audio engine</span>
                             <span className="min-w-0 font-mono text-foreground text-left sm:text-right break-words [overflow-wrap:anywhere]">{diagnostics.audioEngine}</span>

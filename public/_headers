@@ -6,5 +6,5 @@
 /resolvers/v2/manifest.json
   Cache-Control: no-store, no-cache
 
-/resolvers/v2/*/resolver.js
+/resolvers/v2/:version/resolver.js
   Cache-Control: public, max-age=31536000, immutable

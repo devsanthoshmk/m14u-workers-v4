@@ -20,7 +20,6 @@ internal data class QueueEntryDescriptor(
     val queueId: String,
     val resolverKey: ResolverKey? = null,
     val source: TrackSource? = null,
-    val legacyProxy: String? = null,
 )
 
 internal data class ResolvedSourceInput(
@@ -39,7 +38,6 @@ internal data class PlaybackResolutionTarget(
     val generation: Long?,
     val resolverKey: ResolverKey?,
     val source: TrackSource?,
-    val legacyProxy: String?,
 )
 
 /**
@@ -56,7 +54,6 @@ internal class PlaybackSourceRegistry(
 ) {
     private class EntryState(
         var resolverKey: ResolverKey?,
-        var legacyProxy: String?,
         var source: TrackSource? = null,
         var sourceSequence: Long = 0L,
         var retryCount: Int = 0,
@@ -111,7 +108,6 @@ internal class PlaybackSourceRegistry(
                 val validUnexpired = source?.takeIf { (it.expiresAtMs ?: Long.MAX_VALUE) > now }
                 entries[item.queueId] = EntryState(
                     resolverKey = item.resolverKey,
-                    legacyProxy = item.legacyProxy?.takeIf { it.isNotBlank() },
                     source = validUnexpired,
                     sourceSequence = if (validUnexpired != null) ++sequence else 0L,
                 )
@@ -155,7 +151,6 @@ internal class PlaybackSourceRegistry(
                 }
                 updatedMap[item.queueId] = EntryState(
                     resolverKey = item.resolverKey,
-                    legacyProxy = item.legacyProxy?.takeIf { it.isNotBlank() },
                     source = nextSource,
                     sourceSequence = seq,
                     retryCount = retryCount,
@@ -234,7 +229,6 @@ internal class PlaybackSourceRegistry(
             generation = activeGeneration,
             resolverKey = state.resolverKey,
             source = state.source,
-            legacyProxy = state.legacyProxy,
         )
     }
 

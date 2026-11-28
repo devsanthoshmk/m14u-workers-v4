@@ -1,17 +1,15 @@
 import { httpFetch, pump } from './resolver-headless-runtime';
 import { configureYouTubeEvaluator, resolveYouTubeStreams } from '../src/lib/modules/resolver/core';
 import RELEASE_SYNC from '@jitl/quickjs-wasmfile-release-sync';
-import { newQuickJSWASMModuleFromVariant, shouldInterruptAfterDeadline } from 'quickjs-emscripten-core';
+import { newQuickJSWASMModuleFromVariant } from 'quickjs-emscripten-core';
+import { createPlayerEvaluator } from '../src/lib/modules/resolver/playerEvaluator';
 
 let engine: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined;
-const getQuickJS = () => engine ??= newQuickJSWASMModuleFromVariant(RELEASE_SYNC);
-configureYouTubeEvaluator(async (script, args) => (await getQuickJS()).evalCode(`${script.output}\n;` +
-  `(() => { const args = ${JSON.stringify(args)}; return {` +
-  `sig: typeof args.sig === 'string' ? exportedVars.sigFunction?.(args.sig) : undefined,` +
-  `n: typeof args.n === 'string' ? exportedVars.nFunction?.(args.n) : undefined }; })()`, {
-  memoryLimitBytes: 16 * 1024 * 1024, maxStackSizeBytes: 512 * 1024,
-  shouldInterrupt: shouldInterruptAfterDeadline(Date.now() + 150),
-}));
+const getQuickJS = () => engine ??= newQuickJSWASMModuleFromVariant(RELEASE_SYNC).catch((error) => {
+  engine = undefined;
+  throw error;
+});
+configureYouTubeEvaluator(createPlayerEvaluator(getQuickJS));
 
 type Android = { consumeNamedDataAsArrayBuffer(name: string): Promise<ArrayBuffer> };
 const android = () => (globalThis as typeof globalThis & { android: Android }).android;

@@ -58,7 +58,6 @@ jobs:
         pnpm typecheck
         pnpm test:ui
         pnpm test:catalog
-        pnpm test:netlify
         pnpm test:resolver
         pnpm test:resolver:smoke
 

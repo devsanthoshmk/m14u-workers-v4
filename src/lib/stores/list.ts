@@ -1,8 +1,6 @@
 import { create } from 'zustand';
 import type { TrackItem, YTListItem } from '@/types/music';
-import { API_BASE_URL } from '@/utils/constants';
-
-const API_BASE = `${API_BASE_URL.replace(/\/+$/, '')}/api`;
+import { catalogApi, type CatalogQueryParams } from '@/services/catalog/apiClient';
 
 interface ListState {
   currentList: {
@@ -39,7 +37,8 @@ export const useListStore = create<ListState>((set) => {
 
   async function load(
     kind: NonNullable<ListState['currentList']>['type'] | 'gallery',
-    query: string,
+    path: string,
+    params: CatalogQueryParams | undefined,
     toList: (data: ListPayload) => NonNullable<ListState['currentList']>,
   ) {
     const previous = activeRequest;
@@ -52,9 +51,11 @@ export const useListStore = create<ListState>((set) => {
 
     const failure = `Failed to load ${kind}`;
     try {
-      const res = await fetch(`${API_BASE}/${kind}?${query}`, { signal: request.signal });
-      if (!res.ok) throw new Error(failure);
-      const data: ListPayload = await res.json();
+      const data = await catalogApi.get<ListPayload>(path, {
+        params,
+        signal: request.signal,
+        errorMessage: failure,
+      });
       if (activeRequest !== request) return;
       set({ currentList: toList(data), isLoading: false });
     } catch (err) {
@@ -70,7 +71,7 @@ export const useListStore = create<ListState>((set) => {
     isLoading: false,
     error: null,
 
-    loadAlbum: (id) => load('album', `id=${encodeURIComponent(id)}`, (data) => ({
+    loadAlbum: (id) => load('album', 'album', { id }, (data) => ({
       id,
       name: data.name,
       type: 'album',
@@ -80,7 +81,7 @@ export const useListStore = create<ListState>((set) => {
       year: data.year,
     })),
 
-    loadArtist: (id) => load('artist', `id=${encodeURIComponent(id)}`, (data) => ({
+    loadArtist: (id) => load('artist', 'artist', { id }, (data) => ({
       id,
       name: data.name,
       type: 'artist',
@@ -89,21 +90,17 @@ export const useListStore = create<ListState>((set) => {
       albums: data.albums,
     })),
 
-    loadPlaylist: (id, all) => {
-      const params = new URLSearchParams({ id });
-      if (all) params.set('all', 'true');
-      return load('playlist', params.toString(), (data) => ({
-        id,
-        name: data.name,
-        type: 'playlist',
-        items: data.items || [],
-        img: data.img,
-        author: data.author,
-        ...(typeof data.hasContinuation === 'boolean' ? { hasContinuation: data.hasContinuation } : {}),
-      }));
-    },
+    loadPlaylist: (id, all) => load('playlist', 'playlist', all ? { id, all: 'true' } : { id }, (data) => ({
+      id,
+      name: data.name,
+      type: 'playlist',
+      items: data.items || [],
+      img: data.img,
+      author: data.author,
+      ...(typeof data.hasContinuation === 'boolean' ? { hasContinuation: data.hasContinuation } : {}),
+    })),
 
-    loadChannel: (id) => load('channel', `id=${encodeURIComponent(id)}`, (data) => ({
+    loadChannel: (id) => load('channel', 'channel', { id }, (data) => ({
       id,
       name: data.name,
       type: 'channel',
@@ -111,7 +108,7 @@ export const useListStore = create<ListState>((set) => {
       img: data.img,
     })),
 
-    loadGallery: (ids) => load('gallery', `id=${ids.map(encodeURIComponent).join(',')}`, (data) => ({
+    loadGallery: (ids) => load('gallery', `gallery?id=${ids.map(encodeURIComponent).join(',')}`, undefined, (data) => ({
       id: 'gallery',
       name: 'Your Library',
       type: 'playlist',
