@@ -43,7 +43,10 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.io.StringReader
+import java.net.SocketTimeoutException
+import java.nio.channels.ClosedByInterruptException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -56,6 +59,8 @@ class PlaybackService : MediaSessionService() {
         private const val PROBE_TRACK_ID = "pIWaVJPl0-c"
         private const val TAG = "PlaybackService"
         private const val RESOLVER_TIMEOUT_MS = 12_000L
+        internal const val SUSTAINED_READ_PROGRESS_BYTES = 32_768L
+        private val STRONG_ETAG_REGEX = Regex("^\"[\\u0021\\u0023-\\u007E\\u0080-\\u00FF]*\"$")
         private val KEY_ID_REGEX = Regex("[A-Za-z0-9_-]{1,48}")
 
         internal fun parsePinnedKeys(raw: String): Map<String, String> {
@@ -105,6 +110,18 @@ class PlaybackService : MediaSessionService() {
             return url
         }
 
+        internal fun extractStrongETag(responseHeaders: Map<String, List<String>>): String? {
+            val values = responseHeaders.entries
+                .filter { it.key.equals("etag", ignoreCase = true) }
+                .flatMap { it.value }
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            if (values.size != 1) return null
+            val raw = values[0]
+            if (!STRONG_ETAG_REGEX.matches(raw)) return null
+            return raw
+        }
+
         internal fun hasHeadlessResolverConfig(): Boolean =
             parsePinnedKeys(BuildConfig.RESOLVER_V2_PUBLIC_KEYS).isNotEmpty() &&
                 parseManifestUrl(BuildConfig.RESOLVER_V2_MANIFEST_URL) != null
@@ -121,7 +138,8 @@ class PlaybackService : MediaSessionService() {
         }
 
         internal fun isSaavnUnprimedSupported(): Boolean =
-            parseSaavnAudioOrigin(BuildConfig.JIOSAAVN_AUDIO_ORIGIN) != null
+            parseSaavnAudioOrigin(BuildConfig.JIOSAAVN_AUDIO_ORIGIN) != null ||
+                parseSaavnAudioOrigin(BuildConfig.JIOSAAVN_AUDIO_FALLBACK_ORIGIN) != null
 
         internal fun buildJioSaavnStreamUrl(origin: String, trackId: String): String? {
             val validatedOrigin = parseSaavnAudioOrigin(origin) ?: return null
@@ -130,6 +148,47 @@ class PlaybackService : MediaSessionService() {
             val candidate = "$validatedOrigin/api/audio/$encodedId"
             return PlaybackSourceRegistry.validateHttpsUrl(candidate)
         }
+
+        internal fun isCancellationException(error: Throwable): Boolean {
+            if (Thread.currentThread().isInterrupted) return true
+            var cursor: Throwable? = error
+            while (cursor != null) {
+                if (cursor is ClosedByInterruptException) return true
+                if (cursor is InterruptedIOException && cursor !is SocketTimeoutException) return true
+                cursor = cursor.cause
+            }
+            return false
+        }
+
+        internal fun hasTimeoutCause(error: Throwable): Boolean {
+            var cursor: Throwable? = error
+            while (cursor != null) {
+                if (cursor is SocketTimeoutException) return true
+                cursor = cursor.cause
+            }
+            return false
+        }
+
+        internal fun isFallbackAudioUrl(
+            url: String,
+            primaryOrigin: String,
+            fallbackOrigin: String,
+        ): Boolean {
+            val validatedFallback = parseSaavnAudioOrigin(fallbackOrigin) ?: return false
+            val validatedPrimary = parseSaavnAudioOrigin(primaryOrigin)
+            if (validatedFallback == validatedPrimary) return false
+            return url.startsWith("$validatedFallback/api/audio/")
+        }
+
+        internal fun buildJioSaavnStreamUrls(
+            primaryOrigin: String,
+            fallbackOrigin: String,
+            trackId: String,
+            excludeUrl: String? = null,
+        ): List<String> = listOfNotNull(
+            buildJioSaavnStreamUrl(primaryOrigin, trackId),
+            buildJioSaavnStreamUrl(fallbackOrigin, trackId),
+        ).distinct().filter { it != excludeUrl }
 
         internal fun shouldRetryLoadError(
             error: IOException,
@@ -149,8 +208,8 @@ class PlaybackService : MediaSessionService() {
         ): LoadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(1) {
             override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
                 val error = loadErrorInfo.exception
-                val uri = loadErrorInfo.loadEventInfo.uri
-                if (!shouldRetryLoadError(error, uri?.scheme, uri?.lastPathSegment, registry)) {
+                val uri = loadErrorInfo.loadEventInfo.dataSpec.uri
+                if (!shouldRetryLoadError(error, uri.scheme, uri.lastPathSegment, registry)) {
                     return C.TIME_UNSET
                 }
                 return super.getRetryDelayMsFor(loadErrorInfo)
@@ -159,6 +218,130 @@ class PlaybackService : MediaSessionService() {
     }
 
     internal class TerminalPlaybackIOException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+    internal class JioSaavnSessionTracker(
+        private val registry: PlaybackSourceRegistry,
+        private val sustainedProgressBytes: Long = SUSTAINED_READ_PROGRESS_BYTES,
+    ) {
+        private data class PinnedSession(
+            val url: String,
+            val strongETag: String? = null,
+        )
+
+        private val pinnedSessions = LinkedHashMap<String, PinnedSession>()
+        private val highestByteEndByKey = LinkedHashMap<String, Long>()
+        private var currentQueueId: String? = null
+        private var currentGeneration: Long? = null
+        private var currentOpenPosition = 0L
+        private var maxEndBeforeOpen = 0L
+        private var bytesReadSinceOpen = 0L
+        private var budgetResetDone = false
+
+        private fun pinKey(queueId: String, generation: Long?): String = "$queueId:${generation ?: -1L}"
+
+        private fun <V> putBounded(map: LinkedHashMap<String, V>, key: String, value: V) {
+            map.remove(key)
+            map[key] = value
+            while (map.size > 32) {
+                val eldest = map.entries.iterator().next().key
+                map.remove(eldest)
+            }
+        }
+
+        fun beginOpen(queueId: String?, generation: Long?, openPosition: Long = 0L) {
+            currentQueueId = queueId
+            currentGeneration = generation
+            currentOpenPosition = openPosition.coerceAtLeast(0L)
+            maxEndBeforeOpen = queueId?.let { highestByteEndByKey[pinKey(it, generation)] } ?: 0L
+            bytesReadSinceOpen = 0L
+            budgetResetDone = false
+        }
+
+        fun clearOpen() {
+            currentQueueId = null
+            currentGeneration = null
+            currentOpenPosition = 0L
+            maxEndBeforeOpen = 0L
+            bytesReadSinceOpen = 0L
+            budgetResetDone = false
+        }
+
+        fun recordRead(readCount: Int) {
+            if (readCount <= 0) return
+            bytesReadSinceOpen += readCount
+            val qid = currentQueueId ?: return
+            val key = pinKey(qid, currentGeneration)
+            val currentEnd = currentOpenPosition + bytesReadSinceOpen
+            val prevMax = highestByteEndByKey[key] ?: 0L
+            if (currentEnd > prevMax) {
+                putBounded(highestByteEndByKey, key, currentEnd)
+            }
+            val progressBaseline = maxOf(maxEndBeforeOpen, currentOpenPosition)
+            if (!budgetResetDone && currentEnd >= progressBaseline + sustainedProgressBytes) {
+                budgetResetDone = true
+                registry.resetRetryBudget(qid, currentGeneration)
+            }
+        }
+
+        fun pinUrl(
+            queueId: String,
+            generation: Long?,
+            url: String,
+            responseHeaders: Map<String, List<String>> = emptyMap(),
+        ) {
+            putBounded(
+                pinnedSessions,
+                pinKey(queueId, generation),
+                PinnedSession(url = url, strongETag = extractStrongETag(responseHeaders)),
+            )
+        }
+
+        fun pinnedUrl(queueId: String, generation: Long?): String? =
+            pinnedSessions[pinKey(queueId, generation)]?.url
+
+        fun verifyReopenIdentity(
+            queueId: String,
+            generation: Long?,
+            position: Long,
+            responseHeaders: Map<String, List<String>>,
+        ): Boolean {
+            if (position <= 0L) return true
+            val pinnedETag = pinnedSessions[pinKey(queueId, generation)]?.strongETag ?: return false
+            val reopenedETag = extractStrongETag(responseHeaders) ?: return false
+            return reopenedETag == pinnedETag
+        }
+
+        fun effectivePreResolvedUrl(
+            queueId: String,
+            generation: Long?,
+            provider: String?,
+            position: Long,
+            registrySourceUrl: String?,
+        ): String? {
+            if (position > 0L && provider == "jiosaavn") {
+                return pinnedUrl(queueId, generation) ?: registrySourceUrl
+            }
+            return registrySourceUrl
+        }
+
+        fun candidateUrlsForOpen(
+            queueId: String,
+            generation: Long?,
+            trackId: String,
+            position: Long,
+            primaryOrigin: String,
+            fallbackOrigin: String,
+            excludeUrl: String? = null,
+        ): List<String> {
+            if (position > 0L) {
+                val pinned = pinnedUrl(queueId, generation)
+                if (pinned != null) return listOf(pinned)
+                return buildJioSaavnStreamUrls(primaryOrigin, fallbackOrigin, trackId, excludeUrl = excludeUrl)
+                    .take(1)
+            }
+            return buildJioSaavnStreamUrls(primaryOrigin, fallbackOrigin, trackId, excludeUrl = excludeUrl)
+        }
+    }
 
     private sealed class BundleResolveResult {
         data class Resolved(val url: String) : BundleResolveResult()
@@ -246,15 +429,22 @@ class PlaybackService : MediaSessionService() {
 
     private inner class PlaybackResolvingDataSource(
         private val upstream: DefaultHttpDataSource,
+        private val fallbackUpstream: DefaultHttpDataSource,
     ) : DataSource {
         private var currentUri: Uri? = null
+        private var activeUpstream: DefaultHttpDataSource = upstream
+        private val sessionTracker = JioSaavnSessionTracker(registry)
 
         override fun addTransferListener(transferListener: TransferListener) {
             upstream.addTransferListener(transferListener)
+            fallbackUpstream.addTransferListener(transferListener)
         }
 
         override fun open(dataSpec: DataSpec): Long {
+            activeUpstream = upstream
+            sessionTracker.clearOpen()
             upstream.clearAllRequestProperties()
+            fallbackUpstream.clearAllRequestProperties()
             val scheme = dataSpec.uri.scheme
             if (scheme != PlaybackSourceRegistry.RESOLVE_SCHEME &&
                 scheme != PlaybackSourceRegistry.LEGACY_TRACK_SCHEME) {
@@ -273,21 +463,72 @@ class PlaybackService : MediaSessionService() {
             val target = registry.lookupTarget(queueId)
                 ?: throw TerminalPlaybackIOException("Queue entry no longer active")
             registry.setActiveQueueId(target.queueId)
+            sessionTracker.beginOpen(target.queueId, target.generation, dataSpec.position)
 
             val preResolved = target.source
-            if (preResolved != null) {
+            val effectivePreUrl = sessionTracker.effectivePreResolvedUrl(
+                queueId = target.queueId,
+                generation = target.generation,
+                provider = target.resolverKey?.provider,
+                position = dataSpec.position,
+                registrySourceUrl = preResolved?.url,
+            )
+            var failedPreResolvedUrl: String? = null
+            if (effectivePreUrl != null) {
+                val preResolvedHeaders = if (preResolved != null && effectivePreUrl == preResolved.url) {
+                    preResolved.headers
+                } else {
+                    emptyMap()
+                }
+                val preResolvedSource = if (isFallbackAudioUrl(
+                        effectivePreUrl,
+                        BuildConfig.JIOSAAVN_AUDIO_ORIGIN,
+                        BuildConfig.JIOSAAVN_AUDIO_FALLBACK_ORIGIN,
+                    )) fallbackUpstream else upstream
                 try {
-                    val spec = buildResolvedSpec(dataSpec, preResolved.url, preResolved.headers)
-                    val length = upstream.open(spec)
-                    currentUri = upstream.uri ?: spec.uri
-                    registry.resetRetryBudget(target.queueId, target.generation)
+                    val spec = buildResolvedSpec(dataSpec, effectivePreUrl, preResolvedHeaders)
+                    activeUpstream = preResolvedSource
+                    val length = preResolvedSource.open(spec)
+                    if (target.resolverKey?.provider == "jiosaavn" &&
+                        !sessionTracker.verifyReopenIdentity(
+                            target.queueId,
+                            target.generation,
+                            dataSpec.position,
+                            preResolvedSource.responseHeaders,
+                        )
+                    ) {
+                        closeQuietly(preResolvedSource)
+                        activeUpstream = upstream
+                        throw TerminalPlaybackIOException("Stream entity tag changed on reopen")
+                    }
+                    val resolvedUri = preResolvedSource.uri
+                    currentUri = resolvedUri ?: spec.uri
+                    if (target.resolverKey?.provider == "jiosaavn" && dataSpec.position == 0L) {
+                        val pinTarget = resolvedUri?.toString()
+                            ?.takeIf { PlaybackSourceRegistry.validateHttpsUrl(it) != null }
+                            ?: effectivePreUrl
+                        sessionTracker.pinUrl(
+                            target.queueId,
+                            target.generation,
+                            pinTarget,
+                            preResolvedSource.responseHeaders,
+                        )
+                    }
                     return length
                 } catch (e: IOException) {
-                    closeQuietly(upstream)
-                    registry.invalidateSource(target.queueId, target.generation, preResolved.url)
+                    closeQuietly(preResolvedSource)
+                    activeUpstream = upstream
+                    if (isCancellationException(e)) throw e
+                    if (dataSpec.position > 0L && target.resolverKey?.provider == "jiosaavn") {
+                        throw TerminalPlaybackIOException("Stream load failed at nonzero offset", e)
+                    }
+                    if (preResolved != null && effectivePreUrl == preResolved.url) {
+                        registry.invalidateSource(target.queueId, target.generation, preResolved.url)
+                    }
                     if (!registry.tryConsumeRetry(target.queueId, target.generation)) {
                         throw TerminalPlaybackIOException("Stream load failed after retry budget exhausted", e)
                     }
+                    failedPreResolvedUrl = effectivePreUrl
                     Log.w(TAG, "Pre-resolved stream open failed for queueId=${target.queueId}; attempting bounded fallback")
                 }
             }
@@ -299,6 +540,7 @@ class PlaybackService : MediaSessionService() {
                     trackId = resolverKey.trackId,
                     queueId = target.queueId,
                     generation = target.generation,
+                    excludeUrl = failedPreResolvedUrl,
                 )
             }
             if (resolverKey != null && resolverKey.provider != "youtube") {
@@ -320,28 +562,79 @@ class PlaybackService : MediaSessionService() {
             trackId: String,
             queueId: String,
             generation: Long?,
+            excludeUrl: String? = null,
         ): Long {
-            val streamUrl = buildJioSaavnStreamUrl(BuildConfig.JIOSAAVN_AUDIO_ORIGIN, trackId)
-                ?: throw TerminalPlaybackIOException("JioSaavn audio origin or track ID is invalid")
-            val spec = buildResolvedSpec(originalSpec, streamUrl, emptyMap())
-            return try {
-                val length = upstream.open(spec)
-                currentUri = upstream.uri ?: spec.uri
-                registry.cacheNativeResolvedSource(
-                    queueId = queueId,
-                    generation = generation,
-                    resolverKey = ResolverKey("jiosaavn", trackId),
-                    url = streamUrl,
-                )
-                registry.resetRetryBudget(queueId, generation)
-                length
-            } catch (e: IOException) {
-                closeQuietly(upstream)
-                if (!registry.hasRetryRemaining(queueId, generation)) {
-                    throw TerminalPlaybackIOException("JioSaavn stream load failed after retry budget exhausted", e)
-                }
-                throw e
+            val streamUrls = sessionTracker.candidateUrlsForOpen(
+                queueId = queueId,
+                generation = generation,
+                trackId = trackId,
+                position = originalSpec.position,
+                primaryOrigin = BuildConfig.JIOSAAVN_AUDIO_ORIGIN,
+                fallbackOrigin = BuildConfig.JIOSAAVN_AUDIO_FALLBACK_ORIGIN,
+                excludeUrl = excludeUrl,
+            )
+            if (streamUrls.isEmpty()) {
+                throw TerminalPlaybackIOException("JioSaavn audio origin or track ID is invalid")
             }
+
+            var lastError: IOException? = null
+            for (streamUrl in streamUrls) {
+                if (Thread.currentThread().isInterrupted) {
+                    throw InterruptedIOException("Playback cancelled")
+                }
+                val targetSource = if (isFallbackAudioUrl(
+                        streamUrl,
+                        BuildConfig.JIOSAAVN_AUDIO_ORIGIN,
+                        BuildConfig.JIOSAAVN_AUDIO_FALLBACK_ORIGIN,
+                    )) fallbackUpstream else upstream
+                val spec = buildResolvedSpec(originalSpec, streamUrl, emptyMap())
+                try {
+                    activeUpstream = targetSource
+                    val length = targetSource.open(spec)
+                    if (!sessionTracker.verifyReopenIdentity(
+                            queueId,
+                            generation,
+                            originalSpec.position,
+                            targetSource.responseHeaders,
+                        )
+                    ) {
+                        closeQuietly(targetSource)
+                        activeUpstream = upstream
+                        throw TerminalPlaybackIOException("Stream entity tag changed on reopen")
+                    }
+                    val resolvedUri = targetSource.uri
+                    currentUri = resolvedUri ?: spec.uri
+                    if (originalSpec.position == 0L) {
+                        val pinTarget = resolvedUri?.toString()
+                            ?.takeIf { PlaybackSourceRegistry.validateHttpsUrl(it) != null }
+                            ?: streamUrl
+                        sessionTracker.pinUrl(queueId, generation, pinTarget, targetSource.responseHeaders)
+                    }
+                    registry.cacheNativeResolvedSource(
+                        queueId = queueId,
+                        generation = generation,
+                        resolverKey = ResolverKey("jiosaavn", trackId),
+                        url = streamUrl,
+                    )
+                    return length
+                } catch (e: IOException) {
+                    closeQuietly(targetSource)
+                    activeUpstream = upstream
+                    if (isCancellationException(e)) throw e
+                    lastError = e
+                }
+            }
+
+            val failure = lastError ?: IOException("JioSaavn stream load failed")
+            if (!registry.hasRetryRemaining(queueId, generation)) {
+                val reason = if (hasTimeoutCause(failure)) {
+                    "JioSaavn stream timed out after retry budget exhausted"
+                } else {
+                    "JioSaavn stream load failed after retry budget exhausted"
+                }
+                throw TerminalPlaybackIOException(reason, failure)
+            }
+            throw failure
         }
 
         private fun resolveYouTubeAndOpen(
@@ -501,19 +794,25 @@ class PlaybackService : MediaSessionService() {
             upstream.clearAllRequestProperties()
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-            upstream.read(buffer, offset, length)
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            val readCount = activeUpstream.read(buffer, offset, length)
+            sessionTracker.recordRead(readCount)
+            return readCount
+        }
 
-        override fun getUri(): Uri? = currentUri ?: upstream.uri
+        override fun getUri(): Uri? = currentUri ?: activeUpstream.uri
 
-        override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+        override fun getResponseHeaders(): Map<String, List<String>> = activeUpstream.responseHeaders
 
         override fun close() {
             currentUri = null
+            sessionTracker.clearOpen()
             try {
-                upstream.close()
+                activeUpstream.close()
             } finally {
+                activeUpstream = upstream
                 upstream.clearAllRequestProperties()
+                fallbackUpstream.clearAllRequestProperties()
             }
         }
     }
@@ -540,10 +839,13 @@ class PlaybackService : MediaSessionService() {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(8_000)
             .setReadTimeoutMs(8_000)
+        val fallbackHttpFactory = DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(60_000)
 
         // Runs on the native loader thread, including when the WebView is suspended.
         val dataSourceFactory = DataSource.Factory {
-            PlaybackResolvingDataSource(httpFactory.createDataSource())
+            PlaybackResolvingDataSource(httpFactory.createDataSource(), fallbackHttpFactory.createDataSource())
         }
 
         val loadErrorHandlingPolicy = createLoadErrorHandlingPolicy(registry)

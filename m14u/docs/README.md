@@ -6,7 +6,8 @@ Start here to find the code that owns a screen, an API request, or playback. Rea
 
 - [Shared app](../web/src/README.md): React pages, components, and state used by Pages and Android's Capacitor WebView.
 - [Catalog client](../web/src/services/catalog/README.md) and [catalog Worker](../web/src/backend/README.md): The client selects a catalog and calls the APIs. The Worker handles catalog requests and hosts signed Android resolver files. It does not run the Android resolver.
-- [JioSaavn](jiosaavn/README.md): The app uses Vercel for search and Render for audio. This guide links to both deployable folders and the code that calls them.
+- [JioSaavn](jiosaavn/README.md): The app uses Vercel as primary for both search and audio, with Render as fallback for both. This guide links to both deployable folders and the code that calls them.
+- [Why the mobile app avoids web playback errors](WHY-MOBILE-APP.md): Explains browser cold starts / extraction limits vs on-device Android playback.
 - [Playback](../web/src/lib/modules/playback/README.md): Queue edits, browser player coordination, and the Android bridge. See the [resolver code](../web/src/lib/modules/resolver/README.md) for YouTube stream resolution.
 - [Android](../android/README.md): Capacitor plugins, the native playback service, and Media3. [iOS readiness](IOS-READINESS.md) records what a future iOS app would need. There is no iOS app in this repo.
 

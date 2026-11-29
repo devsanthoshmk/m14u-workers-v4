@@ -16,10 +16,12 @@ android {
         }
         def resolverV2ManifestUrl = (project.findProperty('RESOLVER_V2_MANIFEST_URL') ?: System.getenv('RESOLVER_V2_MANIFEST_URL') ?: 'https://m14u-api.sanpro.workers.dev/resolvers/v2/manifest.json').toString()
         def resolverV2PublicKeys = (project.findProperty('RESOLVER_V2_PUBLIC_KEYS') ?: System.getenv('RESOLVER_V2_PUBLIC_KEYS') ?: '').toString()
-        def jioSaavnAudioOrigin = (project.findProperty('JIOSAAVN_AUDIO_ORIGIN') ?: System.getenv('JIOSAAVN_AUDIO_ORIGIN') ?: 'https://m14u-jiosaavn.onrender.com').toString()
+        def jioSaavnAudioOrigin = (project.findProperty('JIOSAAVN_AUDIO_ORIGIN') ?: System.getenv('JIOSAAVN_AUDIO_ORIGIN') ?: 'https://m14u-jiosaavn.vercel.app').toString()
+        def jioSaavnAudioFallbackOrigin = (project.findProperty('JIOSAAVN_AUDIO_FALLBACK_ORIGIN') ?: System.getenv('JIOSAAVN_AUDIO_FALLBACK_ORIGIN') ?: 'https://m14u-jiosaavn.onrender.com').toString()
         buildConfigField 'String', 'RESOLVER_V2_MANIFEST_URL', "\"${escapeBuildConfigString(resolverV2ManifestUrl)}\""
         buildConfigField 'String', 'RESOLVER_V2_PUBLIC_KEYS', "\"${escapeBuildConfigString(resolverV2PublicKeys)}\""
         buildConfigField 'String', 'JIOSAAVN_AUDIO_ORIGIN', "\"${escapeBuildConfigString(jioSaavnAudioOrigin)}\""
+        buildConfigField 'String', 'JIOSAAVN_AUDIO_FALLBACK_ORIGIN', "\"${escapeBuildConfigString(jioSaavnAudioFallbackOrigin)}\""
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61

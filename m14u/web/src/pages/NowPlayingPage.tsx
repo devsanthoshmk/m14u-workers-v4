@@ -46,6 +46,7 @@ import { ProgressBar } from '@/components/player/ProgressBar';
 import { PlayerControls } from '@/components/player/PlayerControls';
 import { LyricsPanel } from '@/components/lyrics/LyricsPanel';
 import { PlaybackError } from '@/components/player/PlaybackError';
+import { SlowLoadingNotice } from '@/components/player/SlowLoadingNotice';
 import { QueuePanel } from '@/components/queue/QueuePanel';
 import * as Slider from '@radix-ui/react-slider';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -245,6 +246,7 @@ export function NowPlayingPage() {
             </header>
 
             <PlaybackError />
+            <SlowLoadingNotice variant="page" />
             {shareMessage && <p role="status" className="shrink-0 px-4 py-2 text-center text-sm">{shareMessage}</p>}
 
             {currentSong ? (

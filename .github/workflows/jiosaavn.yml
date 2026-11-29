@@ -44,7 +44,7 @@ jobs:
           fi
       - name: Test adapter
         if: steps.sync.outputs.changed == 'true' || github.event_name != 'schedule'
-        run: docker run --rm --network none --read-only -v "$PWD/jiosaavn-api:/app:ro" -w /app node:24 node --test search.test.mjs
+        run: docker run --rm --network none --read-only -v "$PWD/jiosaavn-api:/app:ro" -w /app node:24 node --test search.test.mjs audio.test.mjs
       - name: Deploy to Vercel
         if: steps.sync.outputs.changed == 'true' || github.event_name != 'schedule'
         env:
@@ -52,7 +52,18 @@ jobs:
         run: |
           : "${VERCEL_TOKEN:?Set the VERCEL_TOKEN Actions secret}"
           npx --yes vercel@54.4.1 deploy --cwd jiosaavn-api --scope devsanthoshmks-projects --prod --yes --token "$VERCEL_TOKEN"
-          curl --retry 3 --retry-all-errors --max-time 20 -fsS "https://m14u-jiosaavn.vercel.app/api/search/songs?query=hello&limit=1&verify=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" | jq -e '.success == true and (.data.results | length == 1)'
+          search_json=$(curl --retry 3 --retry-all-errors --max-time 20 -fsS "https://m14u-jiosaavn.vercel.app/api/search/songs?query=hello&limit=1&verify=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
+          echo "$search_json" | jq -e '.success == true and (.data.results | length == 1)'
+          song_id=$(echo "$search_json" | jq -r '.data.results[0].id')
+          echo "$song_id" | grep -qE '^[A-Za-z0-9_-]{1,64}$'
+          audio_headers=$(curl --retry 3 --retry-all-errors --max-time 20 -sSI "https://m14u-jiosaavn.vercel.app/api/audio/${song_id}")
+          echo "$audio_headers" | grep -qiE '^HTTP/[0-9.]+ 302'
+          cdn_url=$(echo "$audio_headers" | awk 'BEGIN{IGNORECASE=1} /^location:/{sub(/^[^:]+:[[:space:]]*/, ""); sub(/\r$/, ""); print; exit}')
+          echo "$cdn_url" | grep -qE '^https://aac\.saavncdn\.com/'
+          range_headers=$(curl --retry 3 --retry-all-errors --max-time 20 -fsSL -D - -o /dev/null -r 0-1023 "https://m14u-jiosaavn.vercel.app/api/audio/${song_id}")
+          echo "$range_headers" | grep -qiE '^HTTP/[0-9.]+ 206'
+          echo "$range_headers" | grep -qiE '^content-range:[[:space:]]*bytes 0-1023/'
+          echo "$range_headers" | grep -qiE '^content-type:[[:space:]]*audio/'
       - name: Record deployed upstream revision
         if: steps.sync.outputs.changed == 'true'
         run: |

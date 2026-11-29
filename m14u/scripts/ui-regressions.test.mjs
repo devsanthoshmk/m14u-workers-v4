@@ -741,3 +741,237 @@ test('AndroidFallbackNotice renders only on native and displays F1 toast, F3 ban
     const restoredHtml = renderToStaticMarkup(createElement(AndroidFallbackNotice, { variant: 'toast' }));
     assert.match(restoredHtml, /YouTube playback restored/);
 });
+
+test('web JioSaavn playback fails over from primary audio to Render fallback on play/error, aborts cleanly on pause/clear, and notices use bufferingSince + Why link on web only', async (t) => {
+    const { usePlayerStore } = await server.ssrLoadModule('/web/src/stores/playerStore.ts');
+    const { default: realGetStreamData } = await server.ssrLoadModule('/web/src/lib/modules/getStreamData.ts');
+    const { PlaybackError } = await server.ssrLoadModule('/web/src/components/player/PlaybackError.tsx');
+    const { SlowLoadingNotice } = await server.ssrLoadModule('/web/src/components/player/SlowLoadingNotice.tsx');
+    const { MOBILE_APP_URL, MOBILE_APP_WHY_URL } = await server.ssrLoadModule('/web/src/utils/constants.ts');
+
+    let nativePlatform = false;
+    t.mock.method(Capacitor, 'isNativePlatform', () => nativePlatform);
+    const origSyncExternalStore = React.useSyncExternalStore;
+    t.mock.method(React, 'useSyncExternalStore', (sub, getSnap) => origSyncExternalStore(sub, getSnap, getSnap));
+
+    const prevResolver = globalThis.resolveTestStream;
+    globalThis.resolveTestStream = realGetStreamData;
+    const player = usePlayerStore.getState();
+    const audio = player.audio;
+    const origPlay = audio.play;
+    const origPause = audio.pause;
+    let mode = 'throw-primary';
+    let attemptedSrcs = [];
+    let pendingReject = null;
+    let onPlayCalled = null;
+
+    audio.play = function () {
+        attemptedSrcs.push(this.src);
+        onPlayCalled?.();
+        if (mode === 'throw-primary' && this.src.includes('saavn.example.test')) {
+            return Promise.reject(new Error('Primary audio unavailable'));
+        }
+        if (mode === 'media-error-primary' && this.src.includes('saavn.example.test')) {
+            return new Promise(() => {
+                queueMicrotask(() => {
+                    this.error = { code: 2, message: 'Network error' };
+                    this.dispatchEvent(new Event('error'));
+                });
+            });
+        }
+        if (mode === 'pending-pause') {
+            return new Promise((_, reject) => { pendingReject = reject; });
+        }
+        this.error = null;
+        this.paused = false;
+        return Promise.resolve();
+    };
+    audio.pause = function () {
+        this.paused = true;
+        if (pendingReject) {
+            const rej = pendingReject;
+            pendingReject = null;
+            const abortErr = new Error('play interrupted by pause');
+            abortErr.name = 'AbortError';
+            rej(abortErr);
+        }
+    };
+    t.after(() => {
+        globalThis.resolveTestStream = prevResolver;
+        audio.play = origPlay;
+        audio.pause = origPause;
+        audio.error = null;
+        player.clearQueue();
+    });
+
+    // 1. Primary play() rejection fails over to Render
+    await player.playSong({ id: 'jiosaavn:saavn1', title: 'Test Song', author: 'Artist', type: 'song' });
+    assert.deepEqual(attemptedSrcs, [
+        'https://saavn.example.test/api/audio/saavn1',
+        'https://m14u-jiosaavn.onrender.com/api/audio/saavn1',
+    ]);
+    assert.equal(usePlayerStore.getState().error, null);
+
+    // 2. Primary HTMLAudioElement 'error' event fails over to Render cleanly
+    mode = 'media-error-primary';
+    attemptedSrcs = [];
+    await player.playSong({ id: 'jiosaavn:saavn2', title: 'Test Song 2', author: 'Artist', type: 'song' });
+    assert.deepEqual(attemptedSrcs, [
+        'https://saavn.example.test/api/audio/saavn2',
+        'https://m14u-jiosaavn.onrender.com/api/audio/saavn2',
+    ]);
+    assert.equal(usePlayerStore.getState().error, null);
+
+    // 3. Pause during pending primary play() must NOT fail over to Render; subsequent resume() cleanly retries
+    mode = 'pending-pause';
+    attemptedSrcs = [];
+    const playCalled = new Promise(resolve => { onPlayCalled = resolve; });
+    const pendingPlay = player.playSong({ id: 'jiosaavn:saavn3', title: 'Test Song 3', author: 'Artist', type: 'song' });
+    await playCalled;
+    onPlayCalled = null;
+    player.pause();
+    await pendingPlay;
+    assert.deepEqual(attemptedSrcs, ['https://saavn.example.test/api/audio/saavn3']);
+    assert.equal(usePlayerStore.getState().error, null);
+    assert.equal(usePlayerStore.getState().isBuffering, false);
+
+    mode = 'succeed';
+    attemptedSrcs = [];
+    await player.resume();
+    assert.deepEqual(attemptedSrcs, ['https://saavn.example.test/api/audio/saavn3']);
+    assert.equal(usePlayerStore.getState().error, null);
+
+    // 3b. clearQueue during pending primary play() cancels failover and never touches Render
+    mode = 'pending-pause';
+    attemptedSrcs = [];
+    const clearPlayCalled = new Promise(resolve => { onPlayCalled = resolve; });
+    const clearedPlay = player.playSong({ id: 'jiosaavn:saavn-clear', title: 'Clear Song', author: 'Artist', type: 'song' });
+    await clearPlayCalled;
+    onPlayCalled = null;
+    player.clearQueue();
+    await clearedPlay;
+    assert.deepEqual(attemptedSrcs, ['https://saavn.example.test/api/audio/saavn-clear']);
+    assert.equal(usePlayerStore.getState().error, null);
+    assert.equal(usePlayerStore.getState().bufferingSince, null);
+
+    // 3c. Mid-track primary error -> Retry prefers Render fallback first
+    mode = 'succeed';
+    attemptedSrcs = [];
+    await player.playSong({ id: 'jiosaavn:saavn4', title: 'Track 4', author: 'Artist', type: 'song' });
+    audio.currentSrc = 'https://saavn.example.test/api/audio/saavn4';
+    audio.error = { code: 2, message: 'Mid-stream drop' };
+    audio.dispatchEvent(new Event('error'));
+    assert.equal(usePlayerStore.getState().error, 'Network error - check your connection');
+
+    attemptedSrcs = [];
+    await player.retryPlayback();
+    assert.deepEqual(attemptedSrcs, ['https://m14u-jiosaavn.onrender.com/api/audio/saavn4']);
+    assert.equal(usePlayerStore.getState().error, null);
+
+    // 3d. Selecting a new song resets bufferingSince so Track B does not inherit Track A's clock
+    usePlayerStore.setState({ isBuffering: true, bufferingSince: 1_000 });
+    await player.playSong({ id: 'jiosaavn:saavn5', title: 'Track 5', author: 'Artist', type: 'song' });
+    assert.equal(usePlayerStore.getState().bufferingSince, null);
+    mode = 'pending-pause';
+    const track6Pending = player.playSong({ id: 'jiosaavn:saavn6', title: 'Track 6', author: 'Artist', type: 'song' });
+    usePlayerStore.setState({ bufferingSince: 1_000 });
+    const track7PlayCalled = new Promise(resolve => { onPlayCalled = resolve; });
+    const track7Pending = player.playSong({ id: 'jiosaavn:saavn7', title: 'Track 7', author: 'Artist', type: 'song' });
+    assert.ok((usePlayerStore.getState().bufferingSince ?? 0) > 1_000);
+    await track7PlayCalled;
+    onPlayCalled = null;
+    player.clearQueue();
+    await Promise.all([track6Pending, track7Pending]);
+
+    // 3e. Overlapping resume() deadlines: older resume timer must NOT pause newer resume or set error
+    mode = 'succeed';
+    await player.playSong({ id: 'jiosaavn:saavn8', title: 'Track 8', author: 'Artist', type: 'song' });
+    player.pause();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.after(() => t.mock.timers.reset());
+    let resumeCount = 0;
+    let firstResumeResolve = null;
+    audio.play = function () {
+        resumeCount++;
+        if (resumeCount === 1) {
+            return new Promise(resolve => { firstResumeResolve = resolve; });
+        }
+        this.paused = false;
+        return Promise.resolve();
+    };
+    const r1 = player.resume();
+    const r2 = player.resume();
+    await r2;
+    assert.equal(audio.paused, false);
+    t.mock.timers.tick(45_000);
+    await r1;
+    firstResumeResolve?.();
+    assert.equal(audio.paused, false);
+    assert.equal(usePlayerStore.getState().error, null);
+
+    // 3f. Render-first Retry gets 65s timeout (survives 15s cold start without timing out at 10s)
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    audio.play = origPlay;
+    mode = 'succeed';
+    await player.playSong({ id: 'jiosaavn:saavn9', title: 'Track 9', author: 'Artist', type: 'song' });
+    audio.currentSrc = 'https://saavn.example.test/api/audio/saavn9';
+    audio.error = { code: 2, message: 'Mid-stream drop' };
+    audio.dispatchEvent(new Event('error'));
+    assert.equal(usePlayerStore.getState().error, 'Network error - check your connection');
+
+    attemptedSrcs = [];
+    audio.play = function () {
+        attemptedSrcs.push(this.src);
+        return new Promise(resolve => {
+            setTimeout(() => {
+                this.paused = false;
+                resolve();
+            }, 15_000);
+        });
+    };
+    const retryPromise = player.retryPlayback();
+    // Allow resolveTrack/preferredStream microtasks to schedule the candidate timer
+    for (let k = 0; k < 5; k++) await Promise.resolve();
+    t.mock.timers.tick(10_500);
+    // Still waiting on Render at 10.5s (no premature failover to Vercel)
+    assert.deepEqual(attemptedSrcs, ['https://m14u-jiosaavn.onrender.com/api/audio/saavn9']);
+    t.mock.timers.tick(5_000);
+    await retryPromise;
+    assert.deepEqual(attemptedSrcs, ['https://m14u-jiosaavn.onrender.com/api/audio/saavn9']);
+    assert.equal(usePlayerStore.getState().error, null);
+    t.mock.timers.reset();
+
+    // 4. SlowLoadingNotice triggers naturally from bufferingSince (>4s) without forceSlow, showing status + web links on web only
+    usePlayerStore.setState({
+        isBuffering: true,
+        bufferingSince: Date.now() - 5000,
+        status: 'Primary audio snoozed — waking up backup server…',
+        error: null,
+    });
+    const webSlowHtml = renderToStaticMarkup(createElement(SlowLoadingNotice, { variant: 'page' }));
+    assert.match(webSlowHtml, /Primary audio snoozed/);
+    assert.match(webSlowHtml, /playing hard to extract/);
+    assert.ok(webSlowHtml.includes(MOBILE_APP_URL));
+    assert.ok(webSlowHtml.includes(MOBILE_APP_WHY_URL));
+    assert.match(webSlowHtml, />Why\?</);
+
+    nativePlatform = true;
+    const nativeSlowHtml = renderToStaticMarkup(createElement(SlowLoadingNotice, { variant: 'page' }));
+    assert.match(nativeSlowHtml, /playing hard to extract/);
+    assert.doesNotMatch(nativeSlowHtml, /M14U mobile app/);
+    assert.doesNotMatch(nativeSlowHtml, />Why\?</);
+
+    // 5. PlaybackError shows Why? link on web only
+    usePlayerStore.setState({ error: 'This song is playing hard to extract — it took unusually long to load.', isBuffering: false });
+    nativePlatform = false;
+    const webErrHtml = renderToStaticMarkup(createElement(PlaybackError));
+    assert.match(webErrHtml, /playing hard to extract/);
+    assert.ok(webErrHtml.includes(MOBILE_APP_WHY_URL));
+    assert.match(webErrHtml, />Why\?</);
+
+    nativePlatform = true;
+    const nativeErrHtml = renderToStaticMarkup(createElement(PlaybackError));
+    assert.match(nativeErrHtml, /playing hard to extract/);
+    assert.doesNotMatch(nativeErrHtml, />Why\?</);
+});

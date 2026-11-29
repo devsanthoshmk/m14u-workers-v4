@@ -11,6 +11,7 @@ import androidx.javascriptengine.JavaScriptSandbox
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
@@ -90,7 +91,17 @@ class NativePlaybackPlugin : Plugin() {
         put("buffering", player.playbackState == Player.STATE_BUFFERING && player.playWhenReady)
         put("sleepEnded", !player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
             lastPauseWasEndOfItem)
-        put("error", player.playerError?.let { "Could not play this stream (${it.errorCodeName})" } ?: "")
+        put("error", player.playerError?.let {
+            val isTimeout = it.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                PlaybackService.hasTimeoutCause(it) ||
+                generateSequence<Throwable>(it) { err -> err.cause }
+                    .any { err -> err.message?.contains("timed out", ignoreCase = true) == true }
+            if (isTimeout) {
+                "This song is playing hard to extract — connection timed out (${it.errorCodeName})"
+            } else {
+                "Could not play this stream (${it.errorCodeName})"
+            }
+        } ?: "")
         registry.currentGeneration()?.let { put("generation", it) }
     }
 

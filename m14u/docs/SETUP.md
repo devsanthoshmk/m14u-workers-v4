@@ -23,15 +23,15 @@ Vite exposes `VITE_*` values to client code. Treat them as public, and rebuild a
 | Variable | Purpose |
 | --- | --- |
 | `VITE_API_URL` | Catalog API origin. When unset, the client uses relative `/api` URLs. The packaged Android app needs a reachable API origin because it does not run the Vite middleware. |
-| `VITE_JIOSAAVN_API_URL` | Optional override for primary JioSaavn search. Defaults to `https://m14u-jiosaavn.vercel.app`. Android does not use it. |
-| `VITE_JIOSAAVN_FALLBACK_URL` | Optional override for the Render search fallback and audio relay. Defaults to `https://m14u-jiosaavn.onrender.com`. Android does not use it. |
+| `VITE_JIOSAAVN_API_URL` | Optional override for primary JioSaavn search and audio. Defaults to `https://m14u-jiosaavn.vercel.app`. Android uses `JIOSAAVN_AUDIO_ORIGIN` for audio. |
+| `VITE_JIOSAAVN_FALLBACK_URL` | Optional override for the Render search and audio fallback. Defaults to `https://m14u-jiosaavn.onrender.com`. Android uses `JIOSAAVN_AUDIO_FALLBACK_ORIGIN` for audio fallback. |
 | `VITE_YOUTUBE_JS_RESOLVER` | Compatibility toggle for the foreground YouTube resolver on APKs without native resolver ownership. On by default. |
 | `VITE_FIREBASE_API_KEY` | Optional restricted Firebase web API key. Vite generates `/firebase-messaging-sw.js` only when this is set. GitHub Actions reads it from a repository secret of the same name. Set it in your web host's build environment for web deployments. |
 | `VITE_RESOLVER_MANIFEST_URL`, `VITE_RESOLVER_PUBLIC_KEY` | Enable the optional **v1** foreground Web Worker live resolver. See [signing and setup](LIVE-RESOLVER-SETUP.md#v1-foreground-web-worker-resolver-legacy). |
 
 ### Vercel JioSaavn search
 
-The [`jiosaavn-api/`](../jiosaavn-api/) directory is deployed as a standalone Vercel project. The website tries it first and retries on Render if search fails or times out. Playback uses Render directly for its audio relay and byte-range support. This is website search failover, not a redirect on the Vercel hostname.
+The [`jiosaavn-api/`](../jiosaavn-api/) directory is deployed as a standalone Vercel project. It is the **primary** origin for both JioSaavn search (`/api/search/songs`) and JioSaavn audio (`/api/audio/:id`, redirecting `302` to `https://aac.saavncdn.com/...`). The website and Android fallback try Vercel first and fail over to Render if primary search or audio fails or times out.
 
 The [GitHub Actions workflow](../../.github/workflows/jiosaavn.yml) checks `ODSkyler/jiosaavn-api` `main` hourly (GitHub may delay scheduled runs). It syncs the search handler and license, tests the adapter, deploys it, verifies live search, and records the deployed upstream SHA on this repository's `main`. It deliberately does not publish other upstream routes, including the unrestricted media proxy. To enable deployments, set the repository Actions secret `VERCEL_TOKEN` with access to the project. The workflow must be allowed to push sync commits to `main`. Use **Actions → Sync and deploy JioSaavn search → Run workflow** for an immediate sync.
 

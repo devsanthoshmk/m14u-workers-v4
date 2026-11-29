@@ -11,7 +11,7 @@ export const FAILURE_THRESHOLD = 3;
 export const WINDOW_MS = 5 * 60_000;
 export const BACKOFF_STEPS_MS = [3 * 60_000, 6 * 60_000, 10 * 60_000] as const;
 export const PROBE_TIMEOUT_MS = 6500;
-export const FALLBACK_SEARCH_TIMEOUT_MS = 8000;
+export const FALLBACK_SEARCH_TIMEOUT_MS = 35000;
 const PROBE_VIDEO_ID = 'pIWaVJPl0-c';
 const ENABLED_STORAGE_KEY = 'm14u-android-saavn-fallback';
 

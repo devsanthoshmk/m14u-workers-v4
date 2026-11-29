@@ -19,7 +19,7 @@ const server = await createServer({
 });
 after(() => server.close());
 
-const { jioSaavnAudioUrl, searchJioSaavn } = await server.ssrLoadModule('/web/src/services/jiosaavn/jiosaavn.ts');
+const { jioSaavnAudioUrl, jioSaavnFallbackAudioUrl, searchJioSaavn } = await server.ssrLoadModule('/web/src/services/jiosaavn/jiosaavn.ts');
 const {
     BACKOFF_STEPS_MS,
     WINDOW_MS,
@@ -53,8 +53,13 @@ test('jiosaavn.ts preserves default isNative() guard and unlocks with { allowNat
     let nativeFlag = true;
     t.mock.method(Capacitor, 'isNativePlatform', () => nativeFlag);
     assert.equal(jioSaavnAudioUrl('jiosaavn:abc123'), null);
+    assert.equal(jioSaavnFallbackAudioUrl('jiosaavn:abc123'), null);
     assert.equal(
         jioSaavnAudioUrl('jiosaavn:abc123', { allowNative: true }),
+        'https://m14u-jiosaavn.vercel.app/api/audio/abc123',
+    );
+    assert.equal(
+        jioSaavnFallbackAudioUrl('jiosaavn:abc123', { allowNative: true }),
         'https://m14u-jiosaavn.onrender.com/api/audio/abc123',
     );
 
@@ -89,6 +94,10 @@ test('jiosaavn.ts preserves default isNative() guard and unlocks with { allowNat
     nativeFlag = false;
     assert.equal(
         jioSaavnAudioUrl('jiosaavn:abc123'),
+        'https://m14u-jiosaavn.vercel.app/api/audio/abc123',
+    );
+    assert.equal(
+        jioSaavnFallbackAudioUrl('jiosaavn:abc123'),
         'https://m14u-jiosaavn.onrender.com/api/audio/abc123',
     );
 });

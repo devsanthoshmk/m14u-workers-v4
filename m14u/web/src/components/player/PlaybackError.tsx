@@ -1,6 +1,6 @@
 import { usePlayerStore } from '@/stores/playerStore';
 import { isNative } from '@/lib/utils/platform';
-import { MOBILE_APP_URL } from '@/utils/constants';
+import { MOBILE_APP_URL, MOBILE_APP_WHY_URL } from '@/utils/constants';
 
 export function PlaybackError() {
     const error = usePlayerStore(s => s.error);
@@ -21,7 +21,15 @@ export function PlaybackError() {
                     >
                         M14U mobile app
                     </a>
-                    , you won’t get playback errors like this — it uses YouTube Music.
+                    , you usually won’t hit playback errors like this — it streams directly via YouTube Music.{' '}
+                    <a
+                        href={MOBILE_APP_WHY_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold text-primary underline underline-offset-2 hover:text-primary/90"
+                    >
+                        Why?
+                    </a>
                 </span>
             )}
         </div>

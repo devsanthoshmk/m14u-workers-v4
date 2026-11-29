@@ -15,6 +15,7 @@ import { config } from '@/lib/utils/config';
 import { STORAGE_KEYS, LIMITS } from '@/utils/constants';
 import getStreamData, { prefetchNextSong } from '@/lib/modules/getStreamData';
 import { getNativeCapabilities, isAndroid, isNative } from '@/lib/utils/platform';
+import { isJioSaavnTrack, jioSaavnFallbackOrigin } from '@/services/jiosaavn/jiosaavn';
 import { type ResolvedTrackFallback } from '@/services/jiosaavn/saavnFallback';
 import {
     appendQueueItem,
@@ -68,6 +69,7 @@ interface PlayerStore {
     audio: HTMLAudioElement;
     isPlaying: boolean;
     isBuffering: boolean;
+    bufferingSince: number | null;
     currentTime: number;
     duration: number;
     volume: number;
@@ -143,9 +145,28 @@ let nativeBridge: ReturnType<typeof createNativePlaybackBridge>;
 
 export const usePlayerStore = create<PlayerStore>()(
     persist(
-        (set, get) => {
+        (rawSet, get) => {
+            const set = (
+                partial:
+                    | PlayerStore
+                    | Partial<PlayerStore>
+                    | ((state: PlayerStore) => PlayerStore | Partial<PlayerStore>),
+            ) => {
+                rawSet((state) => {
+                    const next = typeof partial === 'function' ? partial(state) : partial;
+                    if (!('isBuffering' in next) || 'bufferingSince' in next) return next;
+                    return {
+                        ...next,
+                        bufferingSince: next.isBuffering ? (state.bufferingSince ?? Date.now()) : null,
+                    };
+                });
+            };
             const audio = new Audio();
             let playbackAttempt: AbortController | undefined;
+            let activeAudioAttempt: AbortController | undefined;
+            let resumeSeq = 0;
+            let lastFailedPrimaryUrl: string | null = null;
+            let preferFallbackOnRetry = false;
             let timer: ReturnType<typeof setInterval> | undefined;
             let recorded = false;
             let wantsPlayback = false;
@@ -289,14 +310,22 @@ export const usePlayerStore = create<PlayerStore>()(
 
             audio.addEventListener('loadedmetadata', () => {
                 if (androidPlayback || !audio.getAttribute('src')) return;
-                set({ 
+                if (activeAudioAttempt && !activeAudioAttempt.signal.aborted) {
+                    set({ duration: Math.floor(audio.duration) });
+                    return;
+                }
+                set({
                     duration: Math.floor(audio.duration),
-                    isBuffering: false 
+                    isBuffering: false,
                 });
             });
 
             audio.addEventListener('play', () => {
                 if (androidPlayback || !audio.getAttribute('src') || audio.paused) return;
+                if (activeAudioAttempt && !activeAudioAttempt.signal.aborted) {
+                    set({ isPlaying: true });
+                    return;
+                }
                 set({ isPlaying: true, isBuffering: false });
             });
 
@@ -320,22 +349,29 @@ export const usePlayerStore = create<PlayerStore>()(
 
             audio.addEventListener('canplay', () => {
                 if (androidPlayback || !audio.getAttribute('src')) return;
+                if (activeAudioAttempt && !activeAudioAttempt.signal.aborted) return;
                 set({ isBuffering: false, status: '' });
             });
 
             audio.addEventListener('error', () => {
                 if (androidPlayback) return;
+                if (activeAudioAttempt && !activeAudioAttempt.signal.aborted) return;
                 const mediaError = audio.error;
                 if (!mediaError || !audio.getAttribute('src')) return;
                 const errorCode = mediaError?.code;
                 const errorMsg = mediaError?.message;
                 
                 let error = 'Playback error';
-                if (errorCode === MediaError.MEDIA_ERR_NETWORK) error = 'Network error - check your connection';
-                else if (errorCode === MediaError.MEDIA_ERR_DECODE) error = 'Decode error - file format issue';
-                else if (errorCode === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) error = 'Unsupported format';
+                if (errorCode === 2) error = 'Network error - check your connection';
+                else if (errorCode === 3) error = 'Decode error - file format issue';
+                else if (errorCode === 4) error = 'Unsupported format';
                 
                 console.error('Audio error:', { code: errorCode, message: errorMsg });
+                const activeStreamUrls = get().streamData?.adaptiveFormats?.map(f => f.url).filter(Boolean) ?? [];
+                const currentSrc = audio.currentSrc || audio.getAttribute('src') || '';
+                if (activeStreamUrls.length > 1 && currentSrc === activeStreamUrls[0]) {
+                    lastFailedPrimaryUrl = currentSrc;
+                }
                 set({ error, isBuffering: false, isPlaying: false, status: '' });
             });
 
@@ -345,6 +381,7 @@ export const usePlayerStore = create<PlayerStore>()(
                 currentSong: null,
                 isPlaying: false,
                 isBuffering: false,
+                bufferingSince: null,
                 currentTime: 0,
                 duration: 0,
                 volume: 0.7,
@@ -400,6 +437,10 @@ export const usePlayerStore = create<PlayerStore>()(
                     recordListening();
                     recorded = false;
                     wantsPlayback = true;
+                    resumeSeq++;
+                    const preferFallback = preferFallbackOnRetry;
+                    preferFallbackOnRetry = false;
+                    lastFailedPrimaryUrl = null;
                     playbackAttempt?.abort();
                     const attempt = new AbortController();
                     playbackAttempt = attempt;
@@ -423,6 +464,7 @@ export const usePlayerStore = create<PlayerStore>()(
                         ...(standalone ? { queue, originalQueue: queue, queueIndex: 0, isShuffled: false } : {}),
                         currentSong: song,
                         isBuffering: true,
+                        bufferingSince: Date.now(),
                         isPlaying: false,
                         error: null,
                         currentTime: 0,
@@ -476,26 +518,116 @@ export const usePlayerStore = create<PlayerStore>()(
                             return;
                         }
 
-                        audio.src = streamUrl;
-                        updateVolume();
-                        audio.muted = get().isMuted;
-                        if (!wantsPlayback) {
-                            set({ streamData: data, isBuffering: false, status: '' });
-                            return;
-                        }
-                        
-                        let timer: ReturnType<typeof setTimeout> | undefined;
+                        const baseCandidates = isJioSaavnTrack(effectiveTrackId)
+                            ? [streamUrl, ...audioStreams.map(s => s.url).filter(url => url !== streamUrl)]
+                            : [streamUrl];
+                        const candidateUrls = preferFallback && baseCandidates.length > 1
+                            ? [...baseCandidates.slice(1), baseCandidates[0]]
+                            : baseCandidates;
+
+                        const tryPlayCandidate = async (candidateUrl: string, timeoutMs: number) => {
+                            audio.src = candidateUrl;
+                            updateVolume();
+                            audio.muted = get().isMuted;
+                            if (!wantsPlayback) return;
+
+                            let timerId: ReturnType<typeof setTimeout> | undefined;
+                            let onAudioError = () => {};
+                            let onAbort = () => {};
+                            try {
+                                await Promise.race([
+                                    audio.play(),
+                                    new Promise<never>((_, reject) => {
+                                        timerId = setTimeout(
+                                            () => reject(new Error('This song is playing hard to extract — it took unusually long to load.')),
+                                            timeoutMs,
+                                        );
+                                        onAudioError = () => {
+                                            const code = audio.error?.code;
+                                            let msg = 'Playback error';
+                                            if (code === 2) msg = 'Network error - check your connection';
+                                            else if (code === 3) msg = 'Decode error - file format issue';
+                                            else if (code === 4) msg = 'Unsupported format';
+                                            reject(new Error(msg));
+                                        };
+                                        onAbort = () => reject(attempt.signal.reason);
+                                        audio.addEventListener('error', onAudioError, { once: true });
+                                        attempt.signal.addEventListener('abort', onAbort, { once: true });
+                                    }),
+                                ]);
+                            } finally {
+                                clearTimeout(timerId);
+                                audio.removeEventListener('error', onAudioError);
+                                attempt.signal.removeEventListener('abort', onAbort);
+                            }
+                        };
+
+                        activeAudioAttempt = attempt;
                         try {
-                            await Promise.race([
-                                audio.play(),
-                                new Promise<never>((_, reject) => {
-                                    timer = setTimeout(() => reject(new Error('Audio took too long to start')), 12000);
-                                })
-                            ]);
+                            let lastPlayError: unknown;
+                            let started = false;
+                            for (let i = 0; i < candidateUrls.length; i++) {
+                                if (attempt.signal.aborted) return;
+                                if (!wantsPlayback) {
+                                    if (!get().streamData) {
+                                        audio.pause();
+                                        audio.removeAttribute('src');
+                                        audio.load();
+                                    }
+                                    set({ isBuffering: false, status: '' });
+                                    return;
+                                }
+                                const candidateUrl = candidateUrls[i];
+                                const isLast = i === candidateUrls.length - 1;
+                                const isFallbackOrigin = Boolean(
+                                    jioSaavnFallbackOrigin && candidateUrl.startsWith(`${jioSaavnFallbackOrigin}/`),
+                                );
+                                const timeoutMs = isFallbackOrigin ? 65_000 : !isLast ? 10_000 : 45_000;
+                                try {
+                                    await tryPlayCandidate(candidateUrl, timeoutMs);
+                                    started = true;
+                                    break;
+                                } catch (playErr) {
+                                    if (attempt.signal.aborted) return;
+                                    if (!wantsPlayback) {
+                                        if (!get().streamData) {
+                                            audio.pause();
+                                            audio.removeAttribute('src');
+                                            audio.load();
+                                        }
+                                        set({ isBuffering: false, status: '' });
+                                        return;
+                                    }
+                                    if (playErr instanceof Error && playErr.name === 'NotAllowedError') {
+                                        throw playErr;
+                                    }
+                                    lastPlayError = playErr;
+                                    if (!isLast) {
+                                        audio.pause();
+                                        audio.removeAttribute('src');
+                                        audio.load();
+                                        set({
+                                            status: isFallbackOrigin
+                                                ? 'Backup server took a nap — retrying primary…'
+                                                : 'Primary audio snoozed — waking up backup server…',
+                                        });
+                                    }
+                                }
+                            }
+                            if (!started) throw lastPlayError;
                         } finally {
-                            clearTimeout(timer);
+                            if (activeAudioAttempt === attempt) activeAudioAttempt = undefined;
                         }
                         if (attempt.signal.aborted) return;
+                        if (!wantsPlayback) {
+                            if (!get().streamData) {
+                                audio.pause();
+                                audio.removeAttribute('src');
+                                audio.load();
+                            }
+                            set({ isBuffering: false, status: '' });
+                            return;
+                        }
                         
                         set({ 
                             streamData: data,
@@ -587,14 +719,14 @@ export const usePlayerStore = create<PlayerStore>()(
 
                 pause: () => {
                     wantsPlayback = false;
+                    resumeSeq++;
                     if (androidPlayback) {
                         if (nativeBridge.isLoaded()) void nativeBridge.syncTransport(false);
-                        set({ isPlaying: false, isBuffering: false, status: '' });
+                        set({ isPlaying: false, isBuffering: false, bufferingSince: null, status: '' });
                         return;
                     }
                     audio.pause();
-                    if (audio.getAttribute('src')) set({ isPlaying: false, isBuffering: false, status: '' });
-                    else set({ isPlaying: false });
+                    set({ isPlaying: false, isBuffering: false, bufferingSince: null, status: '' });
                 },
 
                 resume: async () => {
@@ -611,14 +743,43 @@ export const usePlayerStore = create<PlayerStore>()(
                         return;
                     }
                     if (isBuffering && !audio.getAttribute('src')) return;
-                    if (error || !audio.getAttribute('src')) return get().retryPlayback();
+                    if (
+                        error ||
+                        !audio.getAttribute('src') ||
+                        !get().streamData ||
+                        (activeAudioAttempt && !activeAudioAttempt.signal.aborted)
+                    ) {
+                        return get().retryPlayback();
+                    }
                     const attempt = playbackAttempt;
+                    const seq = ++resumeSeq;
+                    let resumeTimer: ReturnType<typeof setTimeout> | undefined;
+                    let timedOut = false;
                     try {
-                        await audio.play();
+                        await Promise.race([
+                            audio.play(),
+                            new Promise<never>((_, reject) => {
+                                resumeTimer = setTimeout(
+                                    () => {
+                                        if (seq !== resumeSeq) {
+                                            reject(new Error('Superseded resume'));
+                                            return;
+                                        }
+                                        timedOut = true;
+                                        audio.pause();
+                                        reject(new Error('This song is playing hard to extract — it took unusually long to load.'));
+                                    },
+                                    45_000,
+                                );
+                            }),
+                        ]);
                     } catch (err) {
-                        if (attempt !== playbackAttempt || !wantsPlayback) return;
+                        if (seq !== resumeSeq || attempt !== playbackAttempt || (!wantsPlayback && !timedOut)) return;
                         wantsPlayback = false;
+                        audio.pause();
                         set({ error: err instanceof Error ? err.message : 'Could not resume playback', isBuffering: false, status: '' });
+                    } finally {
+                        clearTimeout(resumeTimer);
                     }
                 },
 
@@ -629,6 +790,7 @@ export const usePlayerStore = create<PlayerStore>()(
                     if (activeQueueId) {
                         failover.clearRowRetry(activeQueueId);
                     }
+                    preferFallbackOnRetry = Boolean(lastFailedPrimaryUrl);
                     await get().playSong(currentSong);
                 },
 
@@ -742,6 +904,10 @@ export const usePlayerStore = create<PlayerStore>()(
                     recordListening();
                     playbackAttempt?.abort();
                     playbackAttempt = undefined;
+                    activeAudioAttempt = undefined;
+                    resumeSeq++;
+                    lastFailedPrimaryUrl = null;
+                    preferFallbackOnRetry = false;
                     if (androidPlayback) {
                         nativeBridge.clear();
                     }

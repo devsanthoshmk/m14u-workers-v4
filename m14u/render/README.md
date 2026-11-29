@@ -1,6 +1,6 @@
 # JioSaavn audio and fallback service (Render)
 
-This folder is the standalone Node service deployed at `https://m14u-jiosaavn.onrender.com`. The [Render Blueprint](../../render.yaml) sets `rootDir: m14u/render`. This service delivers JioSaavn audio, handles fallback search when [Vercel](../jiosaavn-api/README.md) fails or times out, and preserves upstream API compatibility routes. See the [JioSaavn guide](../docs/jiosaavn/README.md) for how both services work together.
+This folder is the standalone Node service deployed at `https://m14u-jiosaavn.onrender.com`. The [Render Blueprint](../../render.yaml) sets `rootDir: m14u/render`. This service acts as the **fallback** for both JioSaavn search and `/api/audio/:id` audio streaming when [Vercel](../jiosaavn-api/README.md) fails or times out, and preserves upstream API compatibility routes. See the [JioSaavn guide](../docs/jiosaavn/README.md) for how both services work together.
 
 ## Routes
 
@@ -13,8 +13,8 @@ This folder is the standalone Node service deployed at `https://m14u-jiosaavn.on
 
 ## Callers and runtime
 
-- The [app adapter](../web/src/services/jiosaavn/jiosaavn.ts) and Android's [playback service](../android/app/src/main/java/dev/m14u/app/PlaybackService.kt) use the Render `/api/audio/:id` route by default. The app adapter shares its audio origin with its fallback search. Android's native playback service has its own build setting for the audio origin.
-- If Vercel search fails, the app adapter allows up to 60 seconds for Render search to respond, to account for cold starts.
+- The [app adapter](../web/src/services/jiosaavn/jiosaavn.ts) and Android's [playback service](../android/app/src/main/java/dev/m14u/app/PlaybackService.kt) try Vercel `/api/audio/:id` first and fall back to the Render `/api/audio/:id` byte-range relay by default. Android's native playback service has its own build settings (`JIOSAAVN_AUDIO_ORIGIN` and `JIOSAAVN_AUDIO_FALLBACK_ORIGIN`).
+- If Vercel search or audio fails, the app adapter allows up to 60–65 seconds for Render to respond, to account for cold starts.
 - **Build & entry:** [`build.sh`](build.sh) fetches pinned `sumitkolhe/jiosaavn-api` commit `fc6bd132193d1fc71c2ab3db373e78b92884f67c` into `node_modules/.m14u-saavn` and compiles `dist/server.js`; [`start.mjs`](start.mjs) starts `createWebServer` on `PORT || 10000`.
 
 ## Verify and docs

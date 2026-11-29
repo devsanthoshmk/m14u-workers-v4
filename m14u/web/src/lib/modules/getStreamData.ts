@@ -4,7 +4,7 @@ import { isNative } from '@/lib/utils/platform';
 import StreamExtractor from '@/plugins/StreamExtractor';
 import { resolveWithLiveBundle } from './liveResolver';
 import { catalogApi } from '@/services/catalog/apiClient';
-import { isJioSaavnTrack, jioSaavnAudioUrl } from '@/services/jiosaavn/jiosaavn';
+import { isJioSaavnTrack, jioSaavnAudioUrl, jioSaavnFallbackAudioUrl } from '@/services/jiosaavn/jiosaavn';
 import { useSaavnFallbackStore } from '@/services/jiosaavn/saavnFallback';
 import { anyAbortSignal, timeoutAbortSignal } from './resolver/abortSignal';
 
@@ -62,13 +62,19 @@ export default async function getStreamData(
   if (isJioSaavnTrack(id)) {
     const native = isNative();
     const allowNative = native && useSaavnFallbackStore.getState().enabled;
-    const url = jioSaavnAudioUrl(id, allowNative ? { allowNative: true } : undefined);
-    return url
-      ? {
-          title: '',
-          adaptiveFormats: [{ url, type: 'audio/mp4', bitrate: native ? '320000' : '', encoding: 'aac' }],
-        }
-      : { error: 'Playback unavailable', message: 'JioSaavn playback is unavailable here' };
+    const access = allowNative ? { allowNative: true } : undefined;
+    const url = jioSaavnAudioUrl(id, access);
+    const fallbackUrl = jioSaavnFallbackAudioUrl(id, access);
+    if (!url) {
+      return { error: 'Playback unavailable', message: 'JioSaavn playback is unavailable here' };
+    }
+    const adaptiveFormats: AudioStream[] = [
+      { url, type: 'audio/mp4', bitrate: '320000', encoding: 'aac' },
+    ];
+    if (fallbackUrl && fallbackUrl !== url) {
+      adaptiveFormats.push({ url: fallbackUrl, type: 'audio/mp4', bitrate: '160000', encoding: 'aac' });
+    }
+    return { title: '', adaptiveFormats };
   }
   const cached = streamCache.get(id);
   if (cached && cacheValid(cached)) {

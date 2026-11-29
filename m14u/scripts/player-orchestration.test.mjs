@@ -1296,8 +1296,10 @@ test('getStreamData allows jiosaavn: on Android when fallback is enabled and rej
         fallbackMod.useSaavnFallbackStore.getState().setEnabled(true);
         const enabledResult = await getStreamDataReal('jiosaavn:abc123');
         assert.ok('adaptiveFormats' in enabledResult);
-        assert.equal(enabledResult.adaptiveFormats[0].url, 'https://m14u-jiosaavn.onrender.com/api/audio/abc123');
+        assert.equal(enabledResult.adaptiveFormats[0].url, 'https://m14u-jiosaavn.vercel.app/api/audio/abc123');
         assert.equal(enabledResult.adaptiveFormats[0].bitrate, '320000');
+        assert.equal(enabledResult.adaptiveFormats[1].url, 'https://m14u-jiosaavn.onrender.com/api/audio/abc123');
+        assert.equal(enabledResult.adaptiveFormats[1].bitrate, '160000');
 
         fallbackMod.useSaavnFallbackStore.getState().setEnabled(false);
         const disabledResult = await getStreamDataReal('jiosaavn:abc123');
@@ -1350,7 +1352,7 @@ test('getStreamData allows jiosaavn: on Android when fallback is enabled and rej
         });
         assert.equal(
             pushCall.args[0].entries[0].source.url,
-            'https://m14u-jiosaavn.onrender.com/api/audio/abc123',
+            'https://m14u-jiosaavn.vercel.app/api/audio/abc123',
         );
     } finally {
         await streamServer.close();

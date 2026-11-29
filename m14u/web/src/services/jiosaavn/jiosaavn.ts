@@ -6,6 +6,7 @@ import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abort
 
 export const jioSaavnSearchOrigin = (import.meta.env.VITE_JIOSAAVN_API_URL?.trim() || 'https://m14u-jiosaavn.vercel.app').replace(/\/+$/, '');
 const renderOrigin = (import.meta.env.VITE_JIOSAAVN_FALLBACK_URL?.trim() || 'https://m14u-jiosaavn.onrender.com').replace(/\/+$/, '');
+export const jioSaavnFallbackOrigin = renderOrigin;
 const songPrefix = 'jiosaavn:';
 export const isJioSaavnTrack = (id: unknown) => typeof id === 'string' && id.startsWith(songPrefix);
 
@@ -13,10 +14,19 @@ export interface JioSaavnAccessOptions {
     allowNative?: boolean;
 }
 
-export function jioSaavnAudioUrl(id: string, options?: JioSaavnAccessOptions) {
+function buildAudioUrl(origin: string, id: string, options?: JioSaavnAccessOptions) {
     const rawId = id.slice(songPrefix.length);
     if ((isNative() && !options?.allowNative) || !isJioSaavnTrack(id) || !/^[\w-]{1,64}$/.test(rawId)) return null;
-    return `${renderOrigin}/api/audio/${encodeURIComponent(rawId)}`;
+    return `${origin}/api/audio/${encodeURIComponent(rawId)}`;
+}
+
+export function jioSaavnAudioUrl(id: string, options?: JioSaavnAccessOptions) {
+    return buildAudioUrl(jioSaavnSearchOrigin, id, options);
+}
+
+export function jioSaavnFallbackAudioUrl(id: string, options?: JioSaavnAccessOptions) {
+    if (renderOrigin === jioSaavnSearchOrigin) return null;
+    return buildAudioUrl(renderOrigin, id, options);
 }
 
 type Row = Record<string, unknown>;
