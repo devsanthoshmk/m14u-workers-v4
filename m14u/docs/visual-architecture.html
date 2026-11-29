@@ -1,0 +1,4167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>M14U Runtime and Android JS Lifecycle</title>
+  <style>
+    :root {
+      --chassis: #11100e;
+      --bay: #191714;
+      --bay-raised: #221f1b;
+      --bay-inset: #0c0b09;
+      --line: #2f2a23;
+      --line-strong: #494035;
+      --ink: #f3efe7;
+      --ink-2: #cfc6b6;
+      --ink-dim: #9c9180;
+
+      /* Signal Path Accents (grounded in M14U amber transport + distinct runtime layers) */
+      --ch-pages: #56b4e9;
+      --ch-pages-soft: rgba(86, 180, 233, 0.14);
+      --ch-resolver: #36cfa0;
+      --ch-resolver-soft: rgba(54, 207, 160, 0.14);
+      --ch-native: #ffaf29;
+      --ch-native-soft: rgba(255, 175, 41, 0.15);
+      --ch-edge: #b99aff;
+      --ch-edge-soft: rgba(185, 154, 255, 0.14);
+      --ch-guard: #ff6b6b;
+      --ch-guard-soft: rgba(255, 107, 107, 0.14);
+
+      --font-display: 'Space Grotesk', 'Segoe UI Variable Display', 'Inter', system-ui, -apple-system, sans-serif;
+      --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
+
+      --r-sm: 6px;
+      --r-md: 10px;
+      --r-lg: 14px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--chassis);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(1100px 420px at 16% -6%, rgba(255, 175, 41, 0.07), transparent 62%),
+        radial-gradient(900px 360px at 88% 2%, rgba(86, 180, 233, 0.055), transparent 60%),
+        var(--chassis);
+    }
+
+    a {
+      color: var(--ch-pages);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    button:focus-visible,
+    a:focus-visible,
+    input:focus-visible,
+    summary:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 2px solid var(--ch-native);
+      outline-offset: 2px;
+    }
+
+    code, pre, .mono {
+      font-family: var(--font-mono);
+    }
+
+    /* Sticky Deck Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(17, 16, 14, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .topbar-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 11px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: var(--bay-raised);
+      border: 1px solid var(--line-strong);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.02rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .brand-sub {
+      margin: 1px 0 0;
+      font-size: 0.78rem;
+      color: var(--ink-dim);
+    }
+
+    .topnav {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .topnav a {
+      font-size: 0.84rem;
+      font-weight: 500;
+      color: var(--ink-2);
+      padding: 6px 10px;
+      border-radius: var(--r-sm);
+      border: 1px solid transparent;
+      transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .topnav a:hover {
+      text-decoration: none;
+      color: var(--ink);
+      background: var(--bay-raised);
+      border-color: var(--line);
+    }
+
+    .editor-btn {
+      appearance: none;
+      border: 1px solid var(--line-strong);
+      background: var(--bay-raised);
+      color: var(--ink);
+      border-radius: var(--r-sm);
+      padding: 6px 10px;
+      font-family: inherit;
+      font-size: 0.79rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: border-color 0.14s ease, background-color 0.14s ease;
+    }
+
+    .editor-btn:hover,
+    .editor-btn[aria-expanded="true"] {
+      border-color: var(--ch-pages);
+      background: var(--ch-pages-soft);
+      color: #b8e3fa;
+    }
+
+    .editor-drawer {
+      border-top: 1px solid var(--line);
+      background: var(--bay-inset);
+    }
+
+    .editor-drawer[hidden] {
+      display: none;
+    }
+
+    .editor-drawer-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 0.81rem;
+    }
+
+    .editor-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    .editor-field {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--ink-dim);
+      font-weight: 600;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .editor-select,
+    .editor-root-input {
+      background: var(--bay);
+      border: 1px solid var(--line-strong);
+      color: var(--ink);
+      border-radius: var(--r-sm);
+      padding: 5px 9px;
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+    }
+
+    .editor-root-input {
+      width: min(440px, 64vw);
+      min-width: 180px;
+    }
+
+    .editor-preview {
+      color: var(--ink-dim);
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      overflow-wrap: anywhere;
+      max-width: 100%;
+    }
+
+    .inline-code-link {
+      font-family: var(--font-mono);
+      font-size: 0.77rem;
+      color: #9dd4f7;
+      background: rgba(86, 180, 233, 0.09);
+      border: 1px solid rgba(86, 180, 233, 0.24);
+      padding: 1px 6px;
+      border-radius: 4px;
+      overflow-wrap: break-word;
+      word-break: normal;
+      display: inline-block;
+    }
+
+    .inline-code-link:hover {
+      text-decoration: none;
+      background: var(--ch-pages-soft);
+      border-color: var(--ch-pages);
+    }
+
+    /* Main Container */
+    .page {
+      width: 100%;
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 20px 20px 68px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 28px;
+    }
+
+    .page > section {
+      min-width: 0;
+      scroll-margin-top: 72px;
+    }
+
+    /* Orientation Strip: 3-Question First-Time Mental Model */
+    .orientation {
+      background: var(--bay);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      padding: 16px 18px;
+      display: grid;
+      gap: 14px;
+    }
+
+    .orientation-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .orientation-head h2 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+
+    .orientation-head p {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--ink-dim);
+    }
+
+    .chain-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      position: relative;
+    }
+
+    .chain-stage {
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--ch-pages);
+      border-radius: var(--r-md);
+      padding: 12px 14px;
+      display: grid;
+      gap: 5px;
+      align-content: start;
+      min-width: 0;
+    }
+
+    .chain-stage.stage-run { border-left-color: var(--ch-resolver); }
+    .chain-stage.stage-native { border-left-color: var(--ch-native); }
+
+    .stage-question {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink-dim);
+    }
+
+    .chain-stage h3 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .chain-stage p {
+      margin: 0;
+      font-size: 0.83rem;
+      color: var(--ink-2);
+      line-height: 1.45;
+    }
+
+    .chain-stage code {
+      font-size: 0.77rem;
+      color: var(--ink);
+      background: rgba(255, 255, 255, 0.045);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    /* Section Headings */
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.28rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+
+    .section-head p {
+      margin: 4px 0 0;
+      font-size: 0.9rem;
+      color: var(--ink-dim);
+      max-width: 72ch;
+    }
+
+    /* Channel Badges & Pills */
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      align-items: center;
+    }
+
+    .ch-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.77rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--bay);
+      color: var(--ink-2);
+      white-space: nowrap;
+    }
+
+    .ch-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .ch-pages .ch-dot, .dot-pages { background: var(--ch-pages); }
+    .ch-resolver .ch-dot, .dot-resolver { background: var(--ch-resolver); }
+    .ch-native .ch-dot, .dot-native { background: var(--ch-native); }
+    .ch-edge .ch-dot, .dot-edge { background: var(--ch-edge); }
+    .ch-guard .ch-dot, .dot-guard { background: var(--ch-guard); }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.73rem;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .badge-pages { background: var(--ch-pages-soft); border-color: rgba(86, 180, 233, 0.36); color: #8ad0f5; }
+    .badge-resolver { background: var(--ch-resolver-soft); border-color: rgba(54, 207, 160, 0.36); color: #7ae5c3; }
+    .badge-native { background: var(--ch-native-soft); border-color: rgba(255, 175, 41, 0.42); color: #ffd17a; }
+    .badge-edge { background: var(--ch-edge-soft); border-color: rgba(185, 154, 255, 0.36); color: #d3c0ff; }
+    .badge-guard { background: var(--ch-guard-soft); border-color: rgba(255, 107, 107, 0.4); color: #ffa3a3; }
+
+    /* Guided Exhibit Deck */
+    .exhibit {
+      background: var(--bay);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      overflow: hidden;
+      min-width: 0;
+    }
+
+    .walkthrough-header {
+      padding: 12px 14px;
+      background: var(--bay-inset);
+      border-bottom: 1px solid var(--line);
+      display: grid;
+      gap: 10px;
+    }
+
+    .act-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .core-acts {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .act-connector {
+      color: var(--ink-dim);
+      font-size: 0.85rem;
+      user-select: none;
+    }
+
+    .scenario-btn {
+      appearance: none;
+      border: 1px solid var(--line);
+      background: var(--bay);
+      color: var(--ink-2);
+      border-radius: var(--r-sm);
+      padding: 7px 12px;
+      font-family: inherit;
+      font-size: 0.83rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+
+    .scenario-btn:hover {
+      background: var(--bay-raised);
+      color: var(--ink);
+      border-color: var(--line-strong);
+    }
+
+    .scenario-btn[aria-selected="true"] {
+      background: var(--bay-raised);
+      color: var(--ink);
+      border-color: var(--ch-native);
+      box-shadow: inset 0 -2px 0 var(--ch-native);
+    }
+
+    .more-toggle {
+      appearance: none;
+      border: 1px solid var(--line-strong);
+      background: var(--bay);
+      color: var(--ink-2);
+      border-radius: var(--r-sm);
+      padding: 6px 11px;
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .more-toggle:hover {
+      background: var(--bay-raised);
+      color: var(--ink);
+    }
+
+    .more-toggle[aria-expanded="true"] {
+      border-color: var(--ch-pages);
+      color: #a6dcfa;
+      background: var(--ch-pages-soft);
+    }
+
+    .secondary-scenarios {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+
+    .secondary-scenarios[hidden] {
+      display: none;
+    }
+
+    .scenario-brief {
+      padding: 10px 14px;
+      background: rgba(255, 255, 255, 0.015);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .scenario-brief p {
+      margin: 0;
+      font-size: 0.87rem;
+      color: var(--ink-2);
+      max-width: 72ch;
+    }
+
+    .act-continue-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 175, 41, 0.45);
+      background: var(--ch-native-soft);
+      color: #ffd17a;
+      border-radius: var(--r-sm);
+      padding: 6px 11px;
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .act-continue-btn:hover {
+      background: rgba(255, 175, 41, 0.24);
+    }
+
+    .act-continue-btn[hidden] {
+      display: none;
+    }
+
+    .exhibit-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.85fr) minmax(320px, 0.95fr);
+      min-width: 0;
+    }
+
+    .canvas-pane {
+      padding: 14px;
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .trace-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 10px;
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+    }
+
+    .trace-btns {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .ctrl-btn {
+      appearance: none;
+      border: 1px solid var(--line-strong);
+      background: var(--bay);
+      color: var(--ink);
+      border-radius: var(--r-sm);
+      padding: 6px 11px;
+      font-family: inherit;
+      font-size: 0.81rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .ctrl-btn:hover {
+      background: var(--bay-raised);
+      border-color: #635748;
+    }
+
+    .ctrl-btn[aria-pressed="true"] {
+      background: var(--ch-native-soft);
+      border-color: var(--ch-native);
+      color: #ffd17a;
+    }
+
+    .trace-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.81rem;
+      color: var(--ink-dim);
+    }
+
+    /* Desktop SVG Schematic */
+    .desktop-schematic {
+      display: grid;
+      gap: 12px;
+    }
+
+    .svg-frame {
+      position: relative;
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      overflow: hidden;
+    }
+
+    svg.schematic {
+      display: block;
+      width: 100%;
+      height: auto;
+      user-select: none;
+    }
+
+    .zone-label {
+      font-family: var(--font-display);
+      font-size: 12px;
+      font-weight: 700;
+      fill: #cfc6b6;
+    }
+
+    .zone-sub {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      fill: #8d8272;
+    }
+
+    .wire-active {
+      fill: none;
+      stroke-width: 2.3;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      opacity: 0.34;
+      transition: opacity 0.2s ease, stroke-width 0.2s ease;
+    }
+
+    .wire-active.is-visited {
+      opacity: 0.68;
+    }
+
+    .wire-active.is-current {
+      opacity: 1;
+      stroke-width: 3.2;
+      stroke-dasharray: 8 6;
+      animation: flowDash 0.85s linear infinite;
+    }
+
+    @keyframes flowDash {
+      to {
+        stroke-dashoffset: -28;
+      }
+    }
+
+    .wire-step-badge rect {
+      fill: #151310;
+      stroke-width: 1.5;
+    }
+
+    .wire-step-badge text {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      text-anchor: middle;
+      dominant-baseline: central;
+    }
+
+    .wire-step-badge.is-current rect {
+      stroke-width: 2;
+    }
+
+    .packet-halo,
+    .packet-core {
+      opacity: 0;
+    }
+
+    .packet-halo.visible,
+    .packet-core.visible {
+      opacity: 1;
+    }
+
+    .arrival-ring {
+      fill: none;
+      stroke-width: 2.2;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .arrival-ring.pulse {
+      animation: handoffArrive 0.65s ease-out forwards;
+    }
+
+    @keyframes handoffArrive {
+      0% {
+        opacity: 0.9;
+        transform: scale(0.95);
+      }
+      100% {
+        opacity: 0;
+        transform: scale(1.12);
+      }
+    }
+
+    .node-group {
+      cursor: pointer;
+    }
+
+    .node-box {
+      fill: #191714;
+      stroke: #342e26;
+      stroke-width: 1.3;
+      rx: 8;
+      ry: 8;
+      transition: fill 0.14s ease, stroke 0.14s ease, stroke-width 0.14s ease;
+    }
+
+    .node-group:hover .node-box {
+      fill: #24201b;
+      stroke: #615546;
+    }
+
+    .node-group.is-dimmed {
+      opacity: 0.56;
+    }
+
+    .node-group.is-in-scenario {
+      opacity: 1;
+    }
+
+    .node-group.is-active .node-box {
+      fill: #25211b;
+      stroke-width: 2.3;
+    }
+
+    .node-group.is-selected .node-box {
+      stroke-width: 2.5;
+      filter: drop-shadow(0 0 8px rgba(255, 175, 41, 0.24));
+    }
+
+    .node-bar {
+      rx: 2;
+      ry: 2;
+    }
+
+    .node-title {
+      font-family: var(--font-display);
+      font-size: 11.6px;
+      font-weight: 700;
+      fill: #f3efe7;
+    }
+
+    .node-sub {
+      font-family: var(--font-mono);
+      font-size: 9.6px;
+      fill: #b4aa9a;
+    }
+
+    .node-tag {
+      font-family: var(--font-mono);
+      font-size: 9.1px;
+      font-weight: 600;
+    }
+
+    .node-role-pill {
+      font-family: var(--font-mono);
+      font-size: 8.5px;
+      font-weight: 700;
+      text-anchor: end;
+    }
+
+    /* Step Strip (Desktop) */
+    .step-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .step-chip {
+      appearance: none;
+      text-align: left;
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      padding: 8px 10px;
+      color: var(--ink-2);
+      font-family: inherit;
+      cursor: pointer;
+      display: grid;
+      gap: 3px;
+      min-width: 0;
+      transition: border-color 0.14s ease, background-color 0.14s ease;
+    }
+
+    .step-chip:hover {
+      background: var(--bay-raised);
+      color: var(--ink);
+    }
+
+    .step-chip[aria-current="step"] {
+      background: var(--bay-raised);
+      border-color: var(--ch-native);
+      color: var(--ink);
+    }
+
+    .step-num {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--ink-dim);
+    }
+
+    .step-chip[aria-current="step"] .step-num {
+      color: var(--ch-native);
+      font-weight: 700;
+    }
+
+    .step-label {
+      font-size: 0.8rem;
+      font-weight: 600;
+      line-height: 1.28;
+    }
+
+    /* Inspector Pane (Desktop Right Column) */
+    .inspector-pane {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: var(--bay);
+      min-width: 0;
+    }
+
+    .inspector-box {
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 13px 14px;
+      display: grid;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .inspector-kicker {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.79rem;
+      font-weight: 600;
+      color: var(--ink-dim);
+    }
+
+    .inspector-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.03rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+
+    .inspector-summary {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--ink-2);
+      line-height: 1.48;
+    }
+
+    .kv-list {
+      margin: 0;
+      display: grid;
+      gap: 7px;
+      border-top: 1px solid var(--line);
+      padding-top: 9px;
+    }
+
+    .kv-row {
+      display: grid;
+      grid-template-columns: 82px minmax(0, 1fr);
+      gap: 8px;
+      font-size: 0.81rem;
+      align-items: baseline;
+      min-width: 0;
+    }
+
+    .kv-row dt {
+      color: var(--ink-dim);
+      font-weight: 600;
+    }
+
+    .kv-row dd {
+      margin: 0;
+      color: var(--ink);
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .link-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .code-link {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      padding: 4px 8px;
+      border-radius: var(--r-sm);
+      background: var(--bay-raised);
+      border: 1px solid var(--line);
+      color: #9dd4f7;
+      max-width: 100%;
+      overflow-wrap: break-word;
+      word-break: normal;
+      line-height: 1.38;
+      transition: border-color 0.14s ease, background-color 0.14s ease;
+    }
+
+    .code-link:hover {
+      text-decoration: none;
+      border-color: var(--ch-pages);
+      background: #2a2620;
+    }
+
+    .copy-chip {
+      appearance: none;
+      border: 1px solid var(--line-strong);
+      background: var(--bay);
+      color: var(--ink-2);
+      border-radius: 4px;
+      padding: 3px 8px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      cursor: pointer;
+    }
+
+    .copy-chip:hover {
+      color: var(--ink);
+      border-color: var(--ch-native);
+    }
+
+    /* Mobile Native-Scale Flow (shown below 920px, zero shrunk SVG!) */
+    .mobile-flow {
+      display: none;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .m-active-card {
+      background: var(--bay-inset);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-md);
+      padding: 13px;
+      display: grid;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .m-handoff-rail {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 46px minmax(0, 1fr);
+      align-items: center;
+      gap: 6px;
+      background: var(--bay);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      padding: 9px;
+      min-width: 0;
+    }
+
+    .m-endpoint {
+      appearance: none;
+      text-align: left;
+      background: var(--bay-inset);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-sm);
+      padding: 7px 8px;
+      color: var(--ink);
+      font-family: inherit;
+      cursor: pointer;
+      display: grid;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .m-endpoint.is-target {
+      border-color: var(--ch-native);
+    }
+
+    .m-endpoint-zone {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--ink-dim);
+      overflow-wrap: anywhere;
+    }
+
+    .m-endpoint-name {
+      font-family: var(--font-display);
+      font-size: 0.86rem;
+      font-weight: 700;
+      line-height: 1.2;
+      overflow-wrap: anywhere;
+    }
+
+    .m-rail-track {
+      position: relative;
+      height: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .m-rail-line {
+      position: relative;
+      width: 100%;
+      height: 3px;
+      border-radius: 2px;
+      background: var(--ch-native);
+    }
+
+    .m-rail-line::after {
+      content: '';
+      position: absolute;
+      right: -1px;
+      top: -4px;
+      border-left: 7px solid var(--ch-native);
+      border-top: 5.5px solid transparent;
+      border-bottom: 5.5px solid transparent;
+    }
+
+    .m-rail-pulse {
+      position: absolute;
+      left: 0;
+      top: 50%;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--ink);
+      transform: translateY(-50%);
+      animation: railBeat 1.25s ease-in-out infinite;
+    }
+
+    @keyframes railBeat {
+      0% { left: 2px; opacity: 0.35; }
+      50% { opacity: 1; }
+      100% { left: calc(100% - 12px); opacity: 0.35; }
+    }
+
+    .m-hop-list {
+      display: grid;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .m-hop-row {
+      appearance: none;
+      width: 100%;
+      text-align: left;
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      padding: 9px 11px;
+      color: var(--ink-2);
+      font-family: inherit;
+      cursor: pointer;
+      display: grid;
+      grid-template-columns: 28px minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .m-hop-row[aria-current="step"] {
+      background: var(--bay-raised);
+      border-color: var(--ch-native);
+      color: var(--ink);
+    }
+
+    .m-hop-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      display: grid;
+      place-items: center;
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      font-weight: 700;
+      background: var(--bay);
+      border: 1px solid var(--line-strong);
+      color: var(--ink-2);
+    }
+
+    .m-hop-row[aria-current="step"] .m-hop-num {
+      background: var(--ch-native-soft);
+      border-color: var(--ch-native);
+      color: #ffd17a;
+    }
+
+    .m-hop-main {
+      display: grid;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .m-hop-main strong {
+      font-size: 0.88rem;
+      line-height: 1.28;
+    }
+
+    .m-hop-main span {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--ink-dim);
+      overflow-wrap: anywhere;
+    }
+
+    .m-node-drawer {
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 10px 12px;
+    }
+
+    .m-node-drawer summary {
+      cursor: pointer;
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .m-node-body {
+      margin-top: 10px;
+      display: grid;
+      gap: 9px;
+    }
+
+    .m-node-select {
+      width: 100%;
+      background: var(--bay);
+      color: var(--ink);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-sm);
+      padding: 7px 10px;
+      font-family: inherit;
+      font-size: 0.85rem;
+    }
+
+    /* Progressively Disclosed Reference Drawers */
+    .ref-panel {
+      background: var(--bay);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      overflow: hidden;
+      min-width: 0;
+    }
+
+    .ref-summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 15px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      background: var(--bay);
+      transition: background-color 0.14s ease;
+    }
+
+    .ref-summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .ref-summary:hover {
+      background: var(--bay-raised);
+    }
+
+    .ref-summary-text {
+      display: grid;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .ref-summary-text h2 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .ref-summary-text p {
+      margin: 0;
+      font-size: 0.86rem;
+      color: var(--ink-dim);
+    }
+
+    .ref-toggle-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--ink-2);
+      background: var(--bay-inset);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-sm);
+      padding: 5px 11px;
+      flex-shrink: 0;
+    }
+
+    .ref-panel[open] > .ref-summary {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .ref-panel[open] .ref-toggle-label-closed { display: none; }
+    .ref-panel:not([open]) .ref-toggle-label-open { display: none; }
+
+    .ref-body {
+      padding: 16px 18px;
+      min-width: 0;
+    }
+
+    /* Section 2: 4 JS & Native Boundary Matrix */
+    .lanes-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .lane-card {
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-top-width: 3px;
+      border-radius: var(--r-md);
+      padding: 14px;
+      display: grid;
+      gap: 10px;
+      align-content: start;
+      min-width: 0;
+    }
+
+    .lane-card.pages { border-top-color: var(--ch-pages); }
+    .lane-card.resolver { border-top-color: var(--ch-resolver); }
+    .lane-card.v1 { border-top-color: var(--ch-edge); }
+    .lane-card.native { border-top-color: var(--ch-native); }
+
+    .lane-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .lane-head h3 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 0.96rem;
+      font-weight: 700;
+    }
+
+    .lane-rows {
+      margin: 0;
+      display: grid;
+      gap: 8px;
+    }
+
+    .lane-row {
+      border-top: 1px solid var(--line);
+      padding-top: 7px;
+      display: grid;
+      gap: 2px;
+    }
+
+    .lane-row dt {
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--ink-dim);
+    }
+
+    .lane-row dd {
+      margin: 0;
+      font-size: 0.82rem;
+      color: var(--ink-2);
+      overflow-wrap: anywhere;
+    }
+
+    /* Section 3: Platform Split (Web vs APK & Catalog vs Stream) */
+    .split-panel {
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      overflow: hidden;
+      min-width: 0;
+    }
+
+    .split-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 12px 14px;
+      background: var(--bay-raised);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .seg-group {
+      display: inline-flex;
+      padding: 3px;
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      gap: 3px;
+    }
+
+    .seg-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--ink-dim);
+      font-family: inherit;
+      font-size: 0.84rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .seg-btn[aria-pressed="true"] {
+      background: var(--bay);
+      color: var(--ink);
+      box-shadow: inset 0 -2px 0 var(--ch-native);
+    }
+
+    .split-note {
+      font-size: 0.82rem;
+      color: var(--ink-2);
+      max-width: 100%;
+      line-height: 1.35;
+    }
+
+    .split-columns {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0;
+      min-width: 0;
+    }
+
+    .split-col {
+      padding: 15px;
+      border-right: 1px solid var(--line);
+      display: grid;
+      gap: 10px;
+      align-content: start;
+      min-width: 0;
+    }
+
+    .split-col:last-child {
+      border-right: 0;
+    }
+
+    .split-col h3 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 0.94rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .route-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 8px;
+    }
+
+    .route-item {
+      background: var(--bay);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      padding: 9px 10px;
+      display: grid;
+      gap: 4px;
+    }
+
+    .route-item strong {
+      font-size: 0.83rem;
+      color: var(--ink);
+    }
+
+    .route-item span {
+      font-size: 0.8rem;
+      color: var(--ink-2);
+      overflow-wrap: anywhere;
+    }
+
+    /* Section 4: Where to Edit Map */
+    .edit-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .filter-btn {
+      appearance: none;
+      border: 1px solid var(--line);
+      background: var(--bay);
+      color: var(--ink-2);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .filter-btn[aria-pressed="true"] {
+      background: var(--ch-pages-soft);
+      border-color: var(--ch-pages);
+      color: #a6dcfa;
+    }
+
+    .search-input {
+      background: var(--bay);
+      border: 1px solid var(--line-strong);
+      color: var(--ink);
+      border-radius: var(--r-sm);
+      padding: 7px 11px;
+      font-family: inherit;
+      font-size: 0.85rem;
+      min-width: 240px;
+    }
+
+    .edit-layout {
+      display: grid;
+      grid-template-columns: minmax(250px, 0.72fr) minmax(0, 1.55fr);
+      gap: 14px;
+      align-items: start;
+      min-width: 0;
+    }
+
+    .repo-tree {
+      background: var(--bay);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 13px;
+      display: grid;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .repo-tree-summary {
+      list-style: none;
+      cursor: pointer;
+      font-family: var(--font-display);
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .repo-tree-summary::-webkit-details-marker {
+      display: none;
+    }
+
+    #folder-list {
+      display: grid;
+      gap: 7px;
+      margin-top: 4px;
+      min-width: 0;
+    }
+
+    .dir-item {
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: stretch;
+      overflow: hidden;
+      min-width: 0;
+    }
+
+    .dir-item:hover {
+      border-color: var(--line-strong);
+      background: var(--bay-raised);
+    }
+
+    .dir-item.is-active {
+      border-color: var(--ch-pages);
+      background: var(--ch-pages-soft);
+    }
+
+    .dir-filter-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      padding: 7px 9px;
+      display: grid;
+      gap: 2px;
+      cursor: pointer;
+      text-align: left;
+      min-width: 0;
+      font-family: inherit;
+    }
+
+    .dir-filter-btn code {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--ch-pages);
+    }
+
+    .dir-filter-btn span {
+      font-size: 0.78rem;
+      color: var(--ink-dim);
+    }
+
+    .dir-open-link {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 9px;
+      border-left: 1px solid var(--line);
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      font-weight: 600;
+      color: #9dd4f7;
+      white-space: nowrap;
+      transition: background-color 0.14s ease, color 0.14s ease;
+    }
+
+    .dir-open-link:hover {
+      text-decoration: none;
+      background: rgba(86, 180, 233, 0.16);
+      color: var(--ink);
+    }
+
+    .edit-cards {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .edit-card {
+      background: var(--bay);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 13px 14px;
+      display: grid;
+      gap: 9px;
+      align-content: start;
+      min-width: 0;
+    }
+
+    .edit-card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .edit-card h3 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 0.93rem;
+      font-weight: 700;
+      line-height: 1.3;
+    }
+
+    .edit-card p {
+      margin: 0;
+      font-size: 0.81rem;
+      color: var(--ink-2);
+    }
+
+    .cmd-line {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px;
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      padding: 6px 8px;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--ink-2);
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .cmd-line code {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      display: block;
+      min-width: 0;
+      line-height: 1.4;
+    }
+
+    /* Section 5: Verified Commands */
+    .cmd-groups {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .cmd-group {
+      background: var(--bay-inset);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 14px;
+      display: grid;
+      gap: 10px;
+      align-content: start;
+      min-width: 0;
+    }
+
+    .cmd-group h3 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 0.95rem;
+      font-weight: 700;
+    }
+
+    .cmd-row {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .cmd-label {
+      font-size: 0.79rem;
+      color: var(--ink-dim);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 60;
+      background: var(--bay-raised);
+      border: 1px solid var(--ch-resolver);
+      color: var(--ink);
+      padding: 8px 13px;
+      border-radius: var(--r-sm);
+      font-size: 0.82rem;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(6px);
+      transition: opacity 0.16s ease, transform 0.16s ease;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 1120px) {
+      .lanes-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .split-columns {
+        grid-template-columns: 1fr;
+      }
+      .split-col {
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .split-col:last-child {
+        border-bottom: 0;
+      }
+      .edit-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 920px) {
+      .topbar {
+        position: static;
+      }
+      .chain-grid {
+        grid-template-columns: 1fr;
+      }
+      .exhibit-grid {
+        grid-template-columns: 1fr;
+      }
+      .canvas-pane {
+        border-right: 0;
+      }
+      .desktop-schematic,
+      .inspector-pane {
+        display: none;
+      }
+      .mobile-flow {
+        display: grid;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .topbar-inner {
+        padding: 10px 14px;
+        gap: 8px;
+      }
+      .topnav {
+        width: 100%;
+        flex-wrap: wrap;
+        gap: 4px 6px;
+      }
+      .topnav a {
+        white-space: nowrap;
+        font-size: 0.8rem;
+        padding: 4px 8px;
+      }
+      .page {
+        padding: 12px 14px 56px;
+        gap: 18px;
+      }
+      .orientation {
+        padding: 13px;
+        gap: 10px;
+      }
+      .chain-stage {
+        padding: 10px 12px;
+      }
+      .core-acts {
+        width: 100%;
+      }
+      .act-connector {
+        display: none;
+      }
+      .core-acts .scenario-btn {
+        flex: 1 1 100%;
+      }
+      .lanes-grid,
+      .edit-cards,
+      .cmd-groups {
+        grid-template-columns: 1fr;
+      }
+      .search-input {
+        width: 100%;
+        min-width: 0;
+      }
+      .ref-summary,
+      .ref-body {
+        padding: 13px 14px;
+      }
+      .editor-drawer-inner {
+        padding: 10px 14px;
+      }
+      .editor-field {
+        width: 100%;
+        flex-wrap: wrap;
+      }
+      .editor-root-input {
+        width: 100%;
+        min-width: 0;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+      }
+      .wire-active.is-current {
+        stroke-dasharray: none;
+      }
+      .m-rail-pulse {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="136 101 240 240" width="22" height="22">
+            <path fill="#ffaf29" d="M255 196 330 140C344 130 362 138 362 156V271C362 287 348 297 329 303 317 307 307 302 307 288V230L277 251Z"/>
+            <path fill="#df6d06" d="M184 304C162 295 150 285 150 269V156C150 138 168 130 183 140L294 216Q303 223 307 230L280 250Q271 256 262 250L204 210C195 203 184 207 184 219Z"/>
+            <path fill="#ffa41a" d="M207 238Q207 232 213 235L241 254Q246 257 241 261L213 279Q207 283 207 276Z"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">M14U Runtime and Android JS Lifecycle</h1>
+          <p class="brand-sub">Offline repo map verified against source and build config</p>
+        </div>
+      </div>
+
+      <nav class="topnav" aria-label="Sections">
+        <a href="#walkthrough">Walkthrough</a>
+        <a href="#boundaries">4 Boundaries</a>
+        <a href="#platform-split">Web vs APK</a>
+        <a href="#where-to-edit">Where to Edit</a>
+        <a href="#commands">Commands</a>
+        <button type="button" class="editor-btn" id="btn-editor-config" aria-expanded="false" aria-controls="editor-drawer">Open in: VS Code</button>
+      </nav>
+    </div>
+
+    <div class="editor-drawer" id="editor-drawer" hidden>
+      <div class="editor-drawer-inner">
+        <div class="editor-controls">
+          <label class="editor-field">
+            <span>Open file paths in</span>
+            <select class="editor-select" id="editor-scheme">
+              <option value="vscode">VS Code (vscode://file)</option>
+              <option value="vscode-insiders">VS Code Insiders</option>
+              <option value="cursor">Cursor</option>
+              <option value="browser">Browser tab (../)</option>
+            </select>
+          </label>
+          <label class="editor-field">
+            <span>Repo root</span>
+            <input type="text" class="editor-root-input" id="editor-root" spellcheck="false" aria-label="Local repository root path" />
+          </label>
+          <button type="button" class="copy-chip" id="btn-editor-reset">Reset auto</button>
+        </div>
+        <span class="editor-preview" id="editor-preview"></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+    <!-- FIRST-TIME MENTAL MODEL: 3 ANSWERS IN ONE GLANCE -->
+    <section class="orientation" aria-labelledby="orientation-heading">
+      <div class="orientation-head">
+        <h2 id="orientation-heading">How Android M14U Splits JavaScript and Audio</h2>
+        <p>Start with the three boundaries below, then step through Boot, Foreground Play, and Screen-Off playback.</p>
+      </div>
+      <div class="chain-grid">
+        <article class="chain-stage stage-origin">
+          <span class="stage-question">1. Where Android JS comes from</span>
+          <h3>Live from Cloudflare Pages</h3>
+          <p><a class="code-link inline-code-link" data-repo-path="capacitor.config.ts" href="../capacitor.config.ts">capacitor.config.ts</a> points the APK WebView to <code>https://m14u.pages.dev</code> (or <code>CAPACITOR_DEBUG_URL</code> in dev). Only bridge-less <a class="code-link inline-code-link" data-repo-path="public/offline.html" href="../public/offline.html">offline.html</a> is stored on disk inside the APK.</p>
+        </article>
+        <article class="chain-stage stage-run">
+          <span class="stage-question">2. Where JS actually runs</span>
+          <h3>WebView on screen, Sandbox off screen</h3>
+          <p>Foreground UI and the 6.5s YouTube resolver run in WebView JS. When screen-off suspends WebView, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackService.kt" href="../android/app/src/main/java/dev/m14u/app/PlaybackService.kt">PlaybackService</a> runs signed <strong>Resolver v2 JS</strong> inside API 26+ <code>JavaScriptSandbox</code>.</p>
+        </article>
+        <article class="chain-stage stage-native">
+          <span class="stage-question">3. Where JS hands off to native</span>
+          <h3>NativePlayback into Media3 ExoPlayer</h3>
+          <p>WebView primes URLs through <a class="code-link inline-code-link" data-repo-path="src/plugins/NativePlayback.ts" href="../src/plugins/NativePlayback.ts">NativePlayback.loadQueue</a> and <code>setResolvedSources</code> into <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt" href="../android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt">PlaybackSourceRegistry</a>. Media3 ExoPlayer streams audio and owns lock-screen controls.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- SECTION 1: GUIDED WALKTHROUGH & SIGNAL EXHIBIT -->
+    <section id="walkthrough" aria-labelledby="exhibit-heading">
+      <div class="section-head">
+        <div>
+          <h2 id="exhibit-heading">Guided Lifecycle Walkthrough</h2>
+          <p>Follow Boot, Foreground Play, and Screen-Off handoff step by step, or open more scenarios for signing, fallbacks, and web routing.</p>
+        </div>
+        <div class="legend" aria-label="Runtime boundaries">
+          <span class="ch-pill ch-pages"><span class="ch-dot"></span>Pages App JS</span>
+          <span class="ch-pill ch-resolver"><span class="ch-dot"></span>Resolver v2 JS</span>
+          <span class="ch-pill ch-native"><span class="ch-dot"></span>Native APK / Kotlin</span>
+          <span class="ch-pill ch-edge"><span class="ch-dot"></span>Cloud &amp; Upstreams</span>
+          <span class="ch-pill ch-guard"><span class="ch-dot"></span>Fallback / Offline</span>
+        </div>
+      </div>
+
+      <div class="exhibit">
+        <div class="walkthrough-header">
+          <div class="act-row">
+            <div class="core-acts" role="tablist" aria-label="Primary walkthrough acts" id="core-tabs"></div>
+            <button type="button" class="more-toggle" id="btn-more-scenarios" aria-expanded="false" aria-controls="secondary-tabs">More scenarios (5)</button>
+          </div>
+          <div class="secondary-scenarios" id="secondary-tabs" role="tablist" aria-label="Additional scenarios" hidden></div>
+        </div>
+
+        <div class="scenario-brief">
+          <p id="scenario-summary-text"></p>
+          <button type="button" class="act-continue-btn" id="btn-continue-act" hidden>Continue to next act</button>
+        </div>
+
+        <div class="exhibit-grid">
+          <div class="canvas-pane">
+            <div class="trace-controls">
+              <div class="trace-btns">
+                <button type="button" class="ctrl-btn" id="btn-prev" title="Previous step (Left Arrow)">Prev</button>
+                <button type="button" class="ctrl-btn" id="btn-play" aria-pressed="false" title="Toggle auto-step (Space)">Play trace</button>
+                <button type="button" class="ctrl-btn" id="btn-next" title="Next step (Right Arrow)">Next</button>
+              </div>
+              <div class="trace-meta">
+                <span id="step-counter" class="mono">Step 1 / 4</span>
+                <span>Keys: Left / Right / Space</span>
+              </div>
+            </div>
+
+            <!-- DESKTOP SCHEMATIC (hidden on < 920px so mobile never gets a clipped or shrunken SVG) -->
+            <div class="desktop-schematic">
+              <div class="svg-frame">
+                <svg class="schematic" id="schematic-svg" viewBox="0 0 1040 568" role="img" aria-label="M14U runtime architecture diagram">
+                  <defs>
+                    <marker id="arr-pages" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#56b4e9" />
+                    </marker>
+                    <marker id="arr-resolver" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#36cfa0" />
+                    </marker>
+                    <marker id="arr-native" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#ffaf29" />
+                    </marker>
+                    <marker id="arr-edge" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#b99aff" />
+                    </marker>
+                    <marker id="arr-guard" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#ff6b6b" />
+                    </marker>
+                  </defs>
+
+                  <!-- Zone Columns -->
+                  <rect x="14" y="14" width="222" height="538" rx="10" fill="rgba(86,180,233,0.03)" stroke="#2b2722" />
+                  <text x="26" y="32" class="zone-label">1. WebView / Client</text>
+                  <text x="26" y="45" class="zone-sub">Pages JS + offline.html</text>
+
+                  <rect x="268" y="14" width="224" height="444" rx="10" fill="rgba(255,175,41,0.03)" stroke="#2b2722" />
+                  <text x="280" y="32" class="zone-label">2. APK Bridge &amp; Registry</text>
+                  <text x="280" y="45" class="zone-sub">Capacitor + Kotlin Plugins</text>
+
+                  <rect x="526" y="14" width="236" height="444" rx="10" fill="rgba(54,207,160,0.03)" stroke="#2b2722" />
+                  <text x="538" y="32" class="zone-label">3. Native Service &amp; Sandbox</text>
+                  <text x="538" y="45" class="zone-sub">Media3 + Resolver v2 (API 26+)</text>
+
+                  <rect x="796" y="14" width="230" height="538" rx="10" fill="rgba(185,154,255,0.03)" stroke="#2b2722" />
+                  <text x="808" y="32" class="zone-label">4. Cloud &amp; Upstreams</text>
+                  <text x="808" y="45" class="zone-sub">Pages, Worker, Render, YT</text>
+
+                  <g id="wires-layer"></g>
+                  <g id="nodes-layer"></g>
+                  <g id="badges-layer"></g>
+                  <g id="packet-layer">
+                    <rect id="arrival-ring" class="arrival-ring" rx="10" ry="10" x="0" y="0" width="0" height="0" />
+                    <circle id="packet-halo" class="packet-halo" r="10" cx="0" cy="0" />
+                    <circle id="packet-core" class="packet-core" r="4.8" cx="0" cy="0" />
+                  </g>
+                </svg>
+              </div>
+
+              <div class="step-strip" id="step-strip" aria-label="Scenario steps"></div>
+            </div>
+
+            <!-- MOBILE NATIVE-SCALE FLOW (shown below 920px; step details stay right below controls) -->
+            <div class="mobile-flow" id="mobile-flow">
+              <div class="m-active-card" id="m-active-step" aria-live="polite"></div>
+              <div class="m-hop-list" id="m-hop-rail" aria-label="Scenario step sequence"></div>
+              <details class="m-node-drawer" id="m-node-drawer">
+                <summary>
+                  <span>Inspect component details</span>
+                  <span class="badge badge-native" id="m-selected-badge">Pages UI</span>
+                </summary>
+                <div class="m-node-body">
+                  <label class="stage-question" for="m-node-picker">Jump to any architectural component</label>
+                  <select class="m-node-select" id="m-node-picker"></select>
+                  <div id="m-node-detail"></div>
+                </div>
+              </details>
+            </div>
+          </div>
+
+          <aside class="inspector-pane" aria-live="polite">
+            <div class="inspector-box" id="step-inspector"></div>
+            <div class="inspector-box" id="node-inspector"></div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: 4 JS & NATIVE LIFECYCLE BOUNDARIES (PROGRESSIVE DISCLOSURE) -->
+    <section id="boundaries" aria-labelledby="boundaries-heading">
+      <details class="ref-panel" id="boundaries-disclosure">
+        <summary class="ref-summary">
+          <div class="ref-summary-text">
+            <h2 id="boundaries-heading">4 Android JS and Native Code Boundaries</h2>
+            <p>Pages App JS, Resolver v2 JS, Legacy v1 Worker, and compiled Kotlin: exact origins, heap/HTTP limits, and deploy triggers.</p>
+          </div>
+          <span class="ref-toggle-pill">
+            <span class="ref-toggle-label-closed">Show 4-lane spec</span>
+            <span class="ref-toggle-label-open">Hide 4-lane spec</span>
+          </span>
+        </summary>
+
+        <div class="ref-body">
+          <div class="lanes-grid">
+            <article class="lane-card pages">
+              <div class="lane-head">
+                <h3>1. Pages App JS</h3>
+                <span class="badge badge-pages">No APK rebuild</span>
+              </div>
+              <dl class="lane-rows">
+                <div class="lane-row">
+                  <dt>Loaded from</dt>
+                  <dd><code>https://m14u.pages.dev</code> (via <a class="code-link inline-code-link" data-repo-path="capacitor.config.ts" href="../capacitor.config.ts">capacitor.config.ts</a>; dev uses <code>CAPACITOR_DEBUG_URL</code>)</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Responsibilities</dt>
+                  <dd>React UI, Zustand stores, <a class="code-link inline-code-link" data-repo-path="src/lib/modules/getStreamData.ts" href="../src/lib/modules/getStreamData.ts">getStreamData.ts</a> (6.5s race), <a class="code-link inline-code-link" data-repo-path="src/lib/modules/resolver/core.ts" href="../src/lib/modules/resolver/core.ts">core.ts</a> + <a class="code-link inline-code-link" data-repo-path="src/lib/modules/resolver/capacitorTransport.ts" href="../src/lib/modules/resolver/capacitorTransport.ts">capacitorTransport.ts</a> + QuickJS WASM, <a class="code-link inline-code-link" data-repo-path="src/lib/modules/resolver/lookahead.ts" href="../src/lib/modules/resolver/lookahead.ts">lookahead.ts</a>, F1/F3 fallback</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>HTTP &amp; JS bounds</dt>
+                  <dd>Explicit <code>CapacitorHttp.request</code> (4 concurrent, 5.5s, 64 KiB/4 MiB, 3 redirects); QuickJS 16 MiB heap / 150 ms</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Runs screen-off?</dt>
+                  <dd>No. Android suspends WebView timers when backgrounded.</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Deploy trigger</dt>
+                  <dd>Push to <code>main</code> builds <code>dist/</code> on Cloudflare Pages; live on next app launch.</dd>
+                </div>
+              </dl>
+            </article>
+
+            <article class="lane-card resolver">
+              <div class="lane-head">
+                <h3>2. Resolver v2 JS</h3>
+                <span class="badge badge-resolver">No APK rebuild</span>
+              </div>
+              <dl class="lane-rows">
+                <div class="lane-row">
+                  <dt>Loaded from</dt>
+                  <dd>Pages <a class="code-link inline-code-link" data-repo-path="public/resolvers/v2/manifest.json" href="../public/resolvers/v2/manifest.json">/resolvers/v2/manifest.json</a> (<code>no-store</code>) + immutable <code>resolver.js</code> (&lt; 3 MB IIFE + inline QuickJS WASM)</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Runtime</dt>
+                  <dd>API 26+ <code>AndroidX JavaScriptSandbox</code> inside <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackService.kt" href="../android/app/src/main/java/dev/m14u/app/PlaybackService.kt">PlaybackService</a> (64 MiB heap, 512 KiB return, 12s timeout)</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Trust &amp; network</dt>
+                  <dd>ECDSA P-256 + SHA-256 pinned in <code>BuildConfig.RESOLVER_V2_PUBLIC_KEYS</code>; <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverEngine.kt" href="../android/app/src/main/java/dev/m14u/app/ResolverEngine.kt">ResolverHttpBroker</a> (public DNS, YT-only, 12 req / 12 MB)</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Promotion rule</dt>
+                  <dd>Candidate promotes to LKG only after <code>upstream.open()</code> succeeds; &gt;= 2 faults quarantine</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Deploy trigger</dt>
+                  <dd><a class="code-link inline-code-link" data-repo-path=".github/workflows/youtubei-sync.yml" href="../.github/workflows/youtubei-sync.yml">youtubei-sync.yml</a> signs &amp; publishes; APK polls async every &gt;= 15m off playback thread</dd>
+                </div>
+              </dl>
+            </article>
+
+            <article class="lane-card v1">
+              <div class="lane-head">
+                <h3>3. Legacy v1 Worker JS</h3>
+                <span class="badge badge-edge">Optional race</span>
+              </div>
+              <dl class="lane-rows">
+                <div class="lane-row">
+                  <dt>Loaded from</dt>
+                  <dd><code>VITE_RESOLVER_MANIFEST_URL</code> + <code>VITE_RESOLVER_PUBLIC_KEY</code> (cached in <code>localStorage</code>)</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Runtime</dt>
+                  <dd>Foreground browser <code>Web Worker</code> (<a class="code-link inline-code-link" data-repo-path="scripts/resolver-worker.ts" href="../scripts/resolver-worker.ts">scripts/resolver-worker.ts</a> via <a class="code-link inline-code-link" data-repo-path="src/lib/modules/liveResolver.ts" href="../src/lib/modules/liveResolver.ts">liveResolver.ts</a>, 8s timeout)</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>HTTP bounds</dt>
+                  <dd>WebView CORS-bound <code>fetch</code>; zero Capacitor bridge or native socket access</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Runs screen-off?</dt>
+                  <dd>No. WebView foreground only; disabled unless both <code>VITE_RESOLVER_*</code> vars are set.</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Deploy trigger</dt>
+                  <dd><code>node scripts/build-resolver.mjs &lt;VER&gt; key.pem resolver.json</code> (<a class="code-link inline-code-link" data-repo-path="scripts/build-resolver.mjs" href="../scripts/build-resolver.mjs">build-resolver.mjs</a>)</dd>
+                </div>
+              </dl>
+            </article>
+
+            <article class="lane-card native">
+              <div class="lane-head">
+                <h3>4. Native APK / Kotlin</h3>
+                <span class="badge badge-native">APK rebuild required</span>
+              </div>
+              <dl class="lane-rows">
+                <div class="lane-row">
+                  <dt>Owned files</dt>
+                  <dd><a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/MainActivity.java" href="../android/app/src/main/java/dev/m14u/app/MainActivity.java">MainActivity.java</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt" href="../android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt">NativePlaybackPlugin.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackService.kt" href="../android/app/src/main/java/dev/m14u/app/PlaybackService.kt">PlaybackService.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt" href="../android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt">PlaybackSourceRegistry.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverEngine.kt" href="../android/app/src/main/java/dev/m14u/app/ResolverEngine.kt">ResolverEngine.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt" href="../android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt">ResolverBundleRepository.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt" href="../android/app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt">StreamExtractorPlugin.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/AppUpdater.kt" href="../android/app/src/main/java/dev/m14u/app/AppUpdater.kt">AppUpdater.kt</a></dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Bundled assets</dt>
+                  <dd><a class="code-link inline-code-link" data-repo-path="public/offline.html" href="../public/offline.html">public/offline.html</a> (<code>file:///android_asset/public/offline.html</code>), NewPipe <code>v0.27.1</code>, Media3 <code>1.8.0</code>, <a class="code-link inline-code-link" data-repo-path="android/app/build.gradle" href="../android/app/build.gradle">BuildConfig</a> pins</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>State authority</dt>
+                  <dd>Owns Media3 ExoPlayer, lock-screen MediaSession, queue <code>generation</code>, unprimed <code>jiosaavn:</code> origin</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Runs screen-off?</dt>
+                  <dd>Yes. Foreground service + <code>WAKE_MODE_NETWORK</code>; Back calls <code>moveTaskToBack(true)</code>.</dd>
+                </div>
+                <div class="lane-row">
+                  <dt>Deploy trigger</dt>
+                  <dd>Tag <code>v*</code> triggers <a class="code-link inline-code-link" data-repo-path=".github/workflows/build-apk.yml" href="../.github/workflows/build-apk.yml">build-apk.yml</a> publishing <code>m14u.apk</code>; <code>AppUpdater.kt</code> prompts install.</dd>
+                </div>
+              </dl>
+            </article>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- SECTION 3: WEB VS APK & CATALOG VS STREAM (PROGRESSIVE DISCLOSURE) -->
+    <section id="platform-split" aria-labelledby="split-heading">
+      <details class="ref-panel" id="split-disclosure">
+        <summary class="ref-summary">
+          <div class="ref-summary-text">
+            <h2 id="split-heading">Catalog Metadata vs. Stream Resolution (Web vs. APK)</h2>
+            <p>The Cloudflare Worker returns JSON metadata only and never relays audio bytes. Open to switch between Android APK and Web Browser routing.</p>
+          </div>
+          <span class="ref-toggle-pill">
+            <span class="ref-toggle-label-closed">Compare Web vs APK</span>
+            <span class="ref-toggle-label-open">Hide comparison</span>
+          </span>
+        </summary>
+
+        <div class="ref-body">
+          <div class="split-panel">
+            <div class="split-bar">
+              <div class="seg-group" role="group" aria-label="Platform target">
+                <button type="button" class="seg-btn" id="mode-apk" aria-pressed="true">Android APK</button>
+                <button type="button" class="seg-btn" id="mode-web" aria-pressed="false">Web Browser</button>
+              </div>
+              <span class="split-note" id="split-note">Android forces catalog=youtube unless F3 opens; Media3 ExoPlayer owns audio &amp; lock-screen.</span>
+            </div>
+
+            <div class="split-columns" id="split-columns"></div>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- SECTION 4: WHERE TO EDIT MAP -->
+    <section id="where-to-edit" aria-labelledby="edit-heading">
+      <div class="section-head">
+        <div>
+          <h2 id="edit-heading">Practical Where-to-Edit Map and Rebuild Boundaries</h2>
+          <p>Pick a folder or filter by what you want to change to see exact files, deploy scope, and verification checks.</p>
+        </div>
+      </div>
+
+      <div class="edit-controls">
+        <div class="filter-row" role="group" aria-label="Filter by rebuild boundary" id="edit-filters"></div>
+        <input type="search" class="search-input" id="edit-search" placeholder="Filter by symptom, file, or layer..." aria-label="Filter edit targets" />
+      </div>
+
+      <div class="edit-layout">
+        <details class="repo-tree" id="folders-disclosure" open>
+          <summary class="repo-tree-summary">
+            <span>Top-Level Folders (8)</span>
+            <span class="copy-chip">Filter by path</span>
+          </summary>
+          <div id="folder-list"></div>
+        </details>
+
+        <div class="edit-cards" id="edit-cards"></div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: ACTIONABLE VERIFIED COMMANDS (PROGRESSIVE DISCLOSURE) -->
+    <section id="commands" aria-labelledby="commands-heading">
+      <details class="ref-panel" id="commands-disclosure">
+        <summary class="ref-summary">
+          <div class="ref-summary-text">
+            <h2 id="commands-heading">Actionable Verified Commands</h2>
+            <p>Web gates, Resolver v2 signing and smoke tests, Android Gradle/USB debug, and backend service deploys.</p>
+          </div>
+          <span class="ref-toggle-pill">
+            <span class="ref-toggle-label-closed">Show 16 commands</span>
+            <span class="ref-toggle-label-open">Hide commands</span>
+          </span>
+        </summary>
+
+        <div class="ref-body">
+          <div class="cmd-groups" id="cmd-groups"></div>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var CHANNEL_COLOR = {
+        pages: '#56b4e9',
+        resolver: '#36cfa0',
+        native: '#ffaf29',
+        edge: '#b99aff',
+        guard: '#ff6b6b',
+      };
+
+      var CHANNEL_BADGE = {
+        pages: { cls: 'badge-pages', label: 'Pages App JS' },
+        resolver: { cls: 'badge-resolver', label: 'Resolver v2 JS' },
+        native: { cls: 'badge-native', label: 'Native APK / Kotlin' },
+        edge: { cls: 'badge-edge', label: 'Cloud / Upstream' },
+        guard: { cls: 'badge-guard', label: 'Fallback / Offline' },
+      };
+
+      var ZONE_NAMES = {
+        col1: 'WebView / Client',
+        col2: 'APK Bridge & Registry',
+        col3: 'Native Service & Sandbox',
+        col4: 'Cloud & Upstreams',
+      };
+
+      var NODES = [
+        // Col 1: WebView / Client (x: 24, w: 202)
+        {
+          id: 'ui-pages', x: 24, y: 82, w: 202, h: 66, ch: 'pages', zone: 'col1',
+          title: 'Pages UI & Zustand', sub: 'playerStore / search', tag: 'Pages Live',
+          role: 'React 19 SPA loaded from https://m14u.pages.dev inside BrowserRouter. Owns queue generation, F1/F3 fallback state, and console m14u.* API.',
+          runtime: 'Browser or Android WebView (Pages origin)',
+          files: ['src/App.tsx', 'src/stores/playerStore.ts', 'src/lib/stores/search.ts', 'src/services/saavnFallback.ts'],
+        },
+        {
+          id: 'fg-resolver', x: 24, y: 180, w: 202, h: 66, ch: 'pages', zone: 'col1',
+          title: 'Foreground JS Resolver', sub: 'core + QuickJS + lookahead', tag: '6.5s Race',
+          role: 'Runs VISIONOS fast path (30m visitorData cache) then TV/TV_EMBEDDED/MWEB with QuickJS WASM deciphering. Pre-resolves next 2 queue rows.',
+          runtime: 'Pages WebView JS (VITE_YOUTUBE_JS_RESOLVER !== false)',
+          files: ['src/lib/modules/getStreamData.ts', 'src/lib/modules/resolver/core.ts', 'src/lib/modules/resolver/capacitorTransport.ts', 'src/lib/modules/resolver/lookahead.ts'],
+        },
+        {
+          id: 'v1-worker', x: 24, y: 278, w: 202, h: 64, ch: 'edge', zone: 'col1',
+          title: 'v1 Worker (Legacy)', sub: 'liveResolver (Web Worker)', tag: 'CORS Only',
+          role: 'Optional foreground Web Worker bundle (resolver.json) gated by VITE_RESOLVER_MANIFEST_URL and VITE_RESOLVER_PUBLIC_KEY. No CapacitorHttp access.',
+          runtime: 'Browser Web Worker (foreground only)',
+          files: ['src/lib/modules/liveResolver.ts', 'scripts/resolver-worker.ts'],
+        },
+        {
+          id: 'offline-shell', x: 24, y: 374, w: 202, h: 64, ch: 'guard', zone: 'col1',
+          title: 'Offline Shell (file://)', sub: 'asset/public/offline.html', tag: 'No Bridge',
+          role: 'Shown on main-frame network or 5xx error for server.url. Isolated origin with zero Capacitor bridge; Retry sanitizes target and clears history.',
+          runtime: 'APK packaged asset (file://)',
+          files: ['public/offline.html', 'android/app/src/main/java/dev/m14u/app/MainActivity.java'],
+        },
+        {
+          id: 'web-audio', x: 24, y: 470, w: 202, h: 62, ch: 'pages', zone: 'col1',
+          title: 'Browser HTMLAudio', sub: 'Web only (<audio> element)', tag: 'Web Playback',
+          role: 'Drives actual audio playback on desktop/mobile browsers via HTMLAudioElement DOM events. Never used for Android APK playback.',
+          runtime: 'Browser DOM Audio (isAndroid() === false)',
+          files: ['src/stores/playerStore.ts'],
+        },
+
+        // Col 2: APK Bridge & Registry (x: 278, w: 204)
+        {
+          id: 'main-activity', x: 278, y: 82, w: 204, h: 66, ch: 'native', zone: 'col2',
+          title: 'MainActivity & Client', sub: 'OfflineBridgeWebViewClient', tag: 'APK Java',
+          role: 'Registers StreamExtractor, NativePlayback, AppUpdater before super.onCreate. Enforces origin isolation and moveTaskToBack(true) on Back.',
+          runtime: 'Android Main UI Thread (APK)',
+          files: ['android/app/src/main/java/dev/m14u/app/MainActivity.java', 'capacitor.config.ts'],
+        },
+        {
+          id: 'cap-http', x: 278, y: 180, w: 204, h: 66, ch: 'native', zone: 'col2',
+          title: 'Capacitor Plugins & HTTP', sub: 'NativePlayback + Http', tag: 'ABI v2 Bridge',
+          role: 'Explicit CapacitorHttp.request (max 4, 5.5s, YT hosts) plus NativePlaybackPlugin v2 (loadQueue, updateQueue, setResolvedSources, getCapabilities).',
+          runtime: 'Capacitor Bridge / Kotlin (APK)',
+          files: ['android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt', 'src/plugins/NativePlayback.ts', 'src/lib/utils/platform.ts', 'android/app/src/main/java/dev/m14u/app/AppUpdater.kt'],
+        },
+        {
+          id: 'registry', x: 278, y: 278, w: 204, h: 64, ch: 'native', zone: 'col2',
+          title: 'PlaybackSourceRegistry', sub: 'queueId + gen + resolverKey', tag: '256 / 5m TTL',
+          role: 'Thread-safe session cache shared by plugin and Media3 service. Validates HTTPS public hosts, allowlisted headers, 1 retry/load, m14u-resolve:// URIs.',
+          runtime: 'Native Kotlin Singleton (APK)',
+          files: ['android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt'],
+        },
+        {
+          id: 'newpipe', x: 278, y: 374, w: 204, h: 64, ch: 'native', zone: 'col2',
+          title: 'StreamExtractor (NewPipe)', sub: 'NewPipeExtractor v0.27.1', tag: 'Transitional',
+          role: 'Transitional YouTube extractor fallback used both from foreground JS bridge and PlaybackService loader thread if headless v2 fails.',
+          runtime: 'Native Kotlin / OkHttpDownloader (APK)',
+          files: ['android/app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt', 'android/app/src/main/java/dev/m14u/app/DownloaderImpl.kt', 'src/plugins/StreamExtractor.ts'],
+        },
+
+        // Col 3: Media3 Service & Headless Sandbox (x: 536, w: 216)
+        {
+          id: 'playback-service', x: 536, y: 82, w: 216, h: 66, ch: 'native', zone: 'col3',
+          title: 'PlaybackService & Media3', sub: 'ExoPlayer + ResolvingSource', tag: 'Screen-Off OK',
+          role: 'Foreground service owning ExoPlayer, MediaSession, sleep timer, and loader-thread resolution (Registry -> JioSaavn origin -> Resolver v2 -> NewPipe -> proxy).',
+          runtime: 'Android MediaSessionService + Loader Thread',
+          files: ['android/app/src/main/java/dev/m14u/app/PlaybackService.kt', 'android/app/src/main/java/dev/m14u/app/MediaArtworkLoader.kt'],
+        },
+        {
+          id: 'bundle-repo', x: 536, y: 180, w: 216, h: 66, ch: 'resolver', zone: 'col3',
+          title: 'ResolverBundleRepository', sub: 'noBackupDir/resolver-v2', tag: 'P-256 Pinning',
+          role: 'Refreshes async every >=15m, verifies ECDSA P-256 + SHA-256, tracks monotonic high-water version, promotes candidate after upstream.open(), quarantines >=2 faults.',
+          runtime: 'Native Kotlin + APK-pinned SPKI keys',
+          files: ['android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt', 'android/app/build.gradle'],
+        },
+        {
+          id: 'js-sandbox', x: 536, y: 278, w: 216, h: 64, ch: 'resolver', zone: 'col3',
+          title: 'JavaScriptSandbox (v2)', sub: 'resolver-headless + QuickJS', tag: 'API 26+ Isolate',
+          role: 'Runs verified <3 MB resolver.js on dedicated m14u-resolver executor (64 MiB heap, 512 KiB return, 12s timeout). Inline QuickJS WASM deciphers sig/n.',
+          runtime: 'AndroidX JavaScriptSandbox (androidx-js-1)',
+          files: ['android/app/src/main/java/dev/m14u/app/ResolverEngine.kt', 'scripts/resolver-headless.ts', 'scripts/resolver-headless-runtime.ts', 'scripts/build-resolver.mjs'],
+        },
+        {
+          id: 'http-broker', x: 536, y: 374, w: 216, h: 64, ch: 'resolver', zone: 'col3',
+          title: 'ResolverHttpBroker', sub: 'Public DNS + YT allowlist', tag: '12 req / 12 MB',
+          role: 'Bridges m14uResolver.drain()/reply() over OkHttp without redirects or cookies. Allows only www.youtube.com (/iframe_api, base.js) & youtubei.googleapis.com.',
+          runtime: 'Native OkHttp Broker (No DOM/Bridge)',
+          files: ['android/app/src/main/java/dev/m14u/app/ResolverEngine.kt'],
+        },
+
+        // Col 4: Cloud & Upstreams (x: 806, w: 210)
+        {
+          id: 'pages-cdn', x: 806, y: 82, w: 210, h: 66, ch: 'edge', zone: 'col4',
+          title: 'Cloudflare Pages', sub: 'm14u.pages.dev + /v2', tag: 'Static + Signed',
+          role: 'Hosts SPA dist/ and v2 resolver artifacts: manifest.json (no-store) and immutable /resolvers/v2/<v>/resolver.js.',
+          runtime: 'Cloudflare Pages CDN',
+          files: ['public/_headers', 'public/_redirects', 'public/resolvers/v2/manifest.json', '.github/workflows/youtubei-sync.yml'],
+        },
+        {
+          id: 'cf-worker', x: 806, y: 180, w: 210, h: 66, ch: 'edge', zone: 'col4',
+          title: 'CF Metadata Worker', sub: 'm14u-api (JSON only)', tag: 'Metadata API',
+          role: 'Routes search, suggestions, up-next, recommendations, and /api/stream (open audio URL lookup). Never proxies audio bytes.',
+          runtime: 'Cloudflare Worker / Vite localAdapter',
+          files: ['src/backend/worker.ts', 'src/backend/localAdapter.ts', 'wrangler.toml', '.env.production'],
+        },
+        {
+          id: 'saavn-render', x: 806, y: 278, w: 210, h: 64, ch: 'edge', zone: 'col4',
+          title: 'Vercel & Render JioSaavn', sub: 'Search + /api/audio/:id', tag: 'Byte-Range',
+          role: 'Vercel handles primary web JioSaavn search; Render acts as search failover and byte-range /api/audio/:id relay (JIOSAAVN_AUDIO_ORIGIN).',
+          runtime: 'Vercel Serverless + Render Node 22',
+          files: ['jiosaavn-api/vercel.json', 'render/web.mjs', 'render.yaml', 'src/services/jiosaavn.ts'],
+        },
+        {
+          id: 'yt-upstream', x: 806, y: 374, w: 210, h: 64, ch: 'edge', zone: 'col4',
+          title: 'YouTube & googlevideo', sub: 'youtubei/v1 + base.js + CDN', tag: 'Audio Stream',
+          role: 'Upstream Innertube APIs, player base.js ciphers, and HTTPS .googlevideo.com media endpoints streamed by ExoPlayer.',
+          runtime: 'Google / YouTube CDN',
+          files: ['src/lib/modules/resolver/core.ts', 'scripts/resolver-smoke.mjs'],
+        },
+        {
+          id: 'invidious-open', x: 806, y: 470, w: 210, h: 62, ch: 'edge', zone: 'col4',
+          title: 'Open Audio & Invidious', sub: 'Audius, Jamendo, Invidious', tag: 'Direct / Pool',
+          role: 'Audius, Openverse/Jamendo, Free To Use, Archive direct MP3/Ogg URLs plus Invidious pool (and standalone netlify/fallback.ts).',
+          runtime: 'External Audio Hosts & Proxies',
+          files: ['src/lib/modules/getStreamData.ts', 'src/backend/openCatalog.ts', 'netlify/AGENTS.md'],
+        },
+      ];
+
+      // Explicit corridor-routed paths so wires travel through gaps and never slice across box text.
+      var EDGE_ROUTES = {
+        'main-activity->pages-cdn': [[380, 82], [380, 58], [911, 58], [911, 82]],
+        'pages-cdn->ui-pages': [[875, 148], [875, 170], [145, 170], [145, 148]],
+        'main-activity->offline-shell': [[278, 118], [254, 118], [254, 412], [226, 412]],
+        'offline-shell->playback-service': [[226, 392], [239, 392], [239, 156], [509, 156], [509, 115], [536, 115]],
+        'ui-pages->fg-resolver': [[120, 148], [120, 180]],
+        'fg-resolver->ui-pages': [[144, 180], [144, 148]],
+        'fg-resolver->cap-http': [[226, 213], [278, 213]],
+        'cap-http->yt-upstream': [[482, 224], [509, 224], [509, 358], [779, 358], [779, 406], [806, 406]],
+        'ui-pages->cap-http': [[226, 118], [242, 118], [242, 198], [278, 198]],
+        'cap-http->registry': [[380, 246], [380, 278]],
+        'registry->playback-service': [[482, 310], [509, 310], [509, 115], [536, 115]],
+        'fg-resolver->registry': [[226, 228], [260, 228], [260, 310], [278, 310]],
+        'playback-service->registry': [[536, 124], [504, 124], [504, 318], [482, 318]],
+        'playback-service->bundle-repo': [[634, 148], [634, 180]],
+        'bundle-repo->playback-service': [[658, 180], [658, 148]],
+        'bundle-repo->js-sandbox': [[644, 246], [644, 278]],
+        'js-sandbox->http-broker': [[644, 342], [644, 374]],
+        'http-broker->yt-upstream': [[752, 406], [806, 406]],
+        'playback-service->yt-upstream': [[752, 115], [782, 115], [782, 394], [806, 394]],
+        'playback-service->newpipe': [[536, 132], [516, 132], [516, 406], [482, 406]],
+        'bundle-repo->pages-cdn': [[752, 204], [773, 204], [773, 112], [806, 112]],
+        'pages-cdn->bundle-repo': [[806, 128], [786, 128], [786, 222], [752, 222]],
+        'playback-service->js-sandbox': [[536, 124], [514, 124], [514, 310], [536, 310]],
+        'ui-pages->saavn-render': [[226, 134], [252, 134], [252, 262], [779, 262], [779, 304], [806, 304]],
+        'ui-pages->registry': [[226, 124], [244, 124], [244, 302], [278, 302]],
+        'playback-service->saavn-render': [[752, 126], [779, 126], [779, 316], [806, 316]],
+        'ui-pages->yt-upstream': [[226, 136], [258, 136], [258, 358], [772, 358], [772, 418], [806, 418]],
+        'ui-pages->cf-worker': [[226, 136], [252, 136], [252, 164], [779, 164], [779, 213], [806, 213]],
+        'cf-worker->invidious-open': [[1016, 213], [1032, 213], [1032, 501], [1016, 501]],
+        'cf-worker->saavn-render': [[911, 246], [911, 278]],
+        'main-activity->playback-service': [[482, 115], [536, 115]],
+        'ui-pages->invidious-open': [[226, 138], [248, 138], [248, 454], [779, 454], [779, 501], [806, 501]],
+        'ui-pages->web-audio': [[24, 115], [8, 115], [8, 501], [24, 501]],
+      };
+
+      var SCENARIOS = [
+        {
+          id: 'cold-boot',
+          core: true,
+          nextActId: 'fg-play',
+          nextActLabel: 'Continue to Act 2: Foreground Play',
+          label: '1. APK Boot & Offline Split',
+          badge: 'pages',
+          summary: 'Act 1: APK loads UI live from Cloudflare Pages, or drops to bridge-less offline.html while keeping PlaybackService audio running.',
+          steps: [
+            {
+              from: 'main-activity', to: 'pages-cdn', ch: 'native',
+              title: 'MainActivity requests Pages origin',
+              detail: 'capacitor.config.ts sets server.url = https://m14u.pages.dev (or CAPACITOR_DEBUG_URL in debug). No live UI bundle is loaded from disk.',
+              contract: 'OfflineBridgeWebViewClient wraps BridgeWebViewClient before load().',
+              files: ['capacitor.config.ts', 'android/app/src/main/java/dev/m14u/app/MainActivity.java'],
+            },
+            {
+              from: 'pages-cdn', to: 'ui-pages', ch: 'pages',
+              title: 'WebView mounts live Pages App JS',
+              detail: 'Fresh React + Zustand + console API mount against https://m14u.pages.dev with Capacitor native bridge injected.',
+              contract: 'initializePlayerStore() attaches NativePlayback state listener + visibilitychange sync.',
+              files: ['src/main.tsx', 'src/App.tsx', 'src/stores/playerStore.ts'],
+            },
+            {
+              from: 'main-activity', to: 'offline-shell', ch: 'guard',
+              title: 'Main-frame error opens offline.html (no bridge)',
+              detail: 'Network or HTTP 5xx on main-frame server.url redirects to file:///android_asset/public/offline.html. Subresource errors never trigger it.',
+              contract: 'hasCapacitor === false; Retry navigates to sanitized origin and clears WebView history on recovery.',
+              files: ['public/offline.html', 'android/app/src/main/java/dev/m14u/app/MainActivity.java'],
+            },
+            {
+              from: 'offline-shell', to: 'playback-service', ch: 'native',
+              title: 'Audio service runs undisturbed',
+              detail: 'Because PlaybackService runs in its own foreground MediaSessionService, active playback continues across offline fallback and moveTaskToBack(true).',
+              contract: 'Separate file:// vs https:// storage origins leave NativePlayback snapshots authoritative.',
+              files: ['android/app/src/main/java/dev/m14u/app/PlaybackService.kt'],
+            },
+          ],
+        },
+        {
+          id: 'fg-play',
+          core: true,
+          nextActId: 'bg-headless',
+          nextActLabel: 'Continue to Act 3: Screen-Off Resolve',
+          label: '2. Foreground Play & Lookahead',
+          badge: 'pages',
+          summary: 'Act 2: WebView JS resolves the active YouTube track and next 2 rows via CapacitorHttp, handing URLs into PlaybackSourceRegistry for Media3.',
+          steps: [
+            {
+              from: 'ui-pages', to: 'fg-resolver', ch: 'pages',
+              title: 'getStreamData starts 6.5s JS-first race',
+              detail: 'playerStore calls getStreamData(id). Races Server JS (core.ts + capacitorTransport) against optional v1 liveResolver under 6500ms deadline.',
+              contract: 'Falls back to StreamExtractor (NewPipe) then Invidious if foreground JS misses.',
+              files: ['src/stores/playerStore.ts', 'src/lib/modules/getStreamData.ts'],
+            },
+            {
+              from: 'fg-resolver', to: 'cap-http', ch: 'pages',
+              title: 'Explicit CapacitorHttp (no global fetch patch)',
+              detail: 'capacitorTransport leaves global fetch/XHR patching disabled and calls CapacitorHttp.request with 4-slot cap, 5.5s timeout, 64 KiB / 4 MiB bounds.',
+              contract: 'Allowlists 4 YouTube HTTPS hosts; max 3 same-origin redirects.',
+              files: ['src/lib/modules/resolver/capacitorTransport.ts'],
+            },
+            {
+              from: 'cap-http', to: 'yt-upstream', ch: 'edge',
+              title: 'VISIONOS fast path or QuickJS decipher',
+              detail: 'Queries VISIONOS visitor_id + player; on unplayable, lazy-loads Player + QuickJS WASM (16 MiB / 150 ms) across TV, TV_EMBEDDED, MWEB.',
+              contract: 'Drops non-HTTPS, non-.googlevideo.com, sabr=1, and enhanced_except_ URLs.',
+              files: ['src/lib/modules/resolver/core.ts'],
+            },
+            {
+              from: 'ui-pages', to: 'cap-http', ch: 'native',
+              title: 'loadQueue sends generation + source',
+              detail: 'playerStore serializes NativePlayback.loadQueue({ queue, generation, resolverKey, source }) onto NativePlaybackPlugin.',
+              contract: 'Unresolved rows use m14u-resolve://track/<queueId>.',
+              files: ['src/stores/playerStore.ts', 'src/plugins/NativePlayback.ts', 'android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt'],
+            },
+            {
+              from: 'cap-http', to: 'registry', ch: 'native',
+              title: 'Registry caches validated active source',
+              detail: 'PlaybackSourceRegistry stores source keyed by queueId + generation + resolverKey, enforcing public HTTPS IP checks and 5m TTL.',
+              contract: 'Queue edits via updateQueue preserve active MediaItem and ExoPlayer buffer.',
+              files: ['android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt'],
+            },
+            {
+              from: 'registry', to: 'playback-service', ch: 'native',
+              title: 'ExoPlayer opens pre-resolved stream',
+              detail: 'PlaybackResolvingDataSource pulls valid preResolved source from registry and opens DefaultHttpDataSource with 1 bounded retry.',
+              contract: 'Range headers preserved from DataSpec; custom headers sanitized.',
+              files: ['android/app/src/main/java/dev/m14u/app/PlaybackService.kt'],
+            },
+            {
+              from: 'fg-resolver', to: 'registry', ch: 'pages',
+              title: 'Lookahead primes next 2 rows out-of-band',
+              detail: 'lookahead.ts pre-resolves up to 2 upcoming tracks (45s fresh margin) and calls setResolvedSources({ generation, entries }) without disturbing playback.',
+              contract: 'Out-of-date generations are rejected automatically by registry.',
+              files: ['src/lib/modules/resolver/lookahead.ts', 'android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt'],
+            },
+          ],
+        },
+        {
+          id: 'bg-headless',
+          core: true,
+          label: '3. Screen-Off Headless Resolve',
+          badge: 'resolver',
+          summary: 'Act 3: When screen-off auto-advance hits an unprimed or expired row, PlaybackService resolves it headlessly inside JavaScriptSandbox.',
+          steps: [
+            {
+              from: 'playback-service', to: 'registry', ch: 'native',
+              title: 'Loader thread hits expired or missing source',
+              detail: 'With WebView suspended, ExoPlayer advances to m14u-resolve://track/<queueId>. Registry returns target with source === null.',
+              contract: 'Runs on Media3 loader thread (never main/UI thread).',
+              files: ['android/app/src/main/java/dev/m14u/app/PlaybackService.kt', 'android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt'],
+            },
+            {
+              from: 'playback-service', to: 'bundle-repo', ch: 'resolver',
+              title: 'Load verified v2 bundle + async refresh',
+              detail: 'PlaybackService dispatches background refreshExecutor and loads candidate (or LKG good) bundle from noBackupFilesDir/resolver-v2.',
+              contract: 'Requires API 26+, JavaScriptSandbox.isSupported(), and pinned BuildConfig keys.',
+              files: ['android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt'],
+            },
+            {
+              from: 'bundle-repo', to: 'js-sandbox', ch: 'resolver',
+              title: 'Execute resolver.js in JavaScriptSandbox',
+              detail: 'ResolverEngine runs <3 MB IIFE on single m14u-resolver executor (64 MiB heap, 512 KiB return, 12s deadline) with inlined QuickJS WASM.',
+              contract: 'Calls m14uResolver.start(videoId) then pumps drain()/reply().',
+              files: ['android/app/src/main/java/dev/m14u/app/ResolverEngine.kt', 'scripts/resolver-headless.ts', 'scripts/resolver-headless-runtime.ts'],
+            },
+            {
+              from: 'js-sandbox', to: 'http-broker', ch: 'resolver',
+              title: 'Sandbox pumps HTTP via ResolverHttpBroker',
+              detail: 'Isolate emits queued HTTP ops (max 4 in-flight, max 12 total). Native provideNamedData feeds base64 replies back into isolate.',
+              contract: 'Zero DOM, zero cookies, zero Capacitor bridge inside sandbox.',
+              files: ['android/app/src/main/java/dev/m14u/app/ResolverEngine.kt'],
+            },
+            {
+              from: 'http-broker', to: 'yt-upstream', ch: 'edge',
+              title: 'Strict YouTube DNS & path allowlist',
+              detail: 'OkHttp broker verifies public IP DNS, blocks redirects, limits 4.5 MB/resp (12 MB total), allowing only youtubei/v1 and player base.js.',
+              contract: 'Deciphered .googlevideo.com URL passes isValidResolverOutputJson.',
+              files: ['android/app/src/main/java/dev/m14u/app/ResolverEngine.kt', 'src/lib/modules/resolver/core.ts'],
+            },
+            {
+              from: 'playback-service', to: 'yt-upstream', ch: 'native',
+              title: 'Open media bytes & promote candidate',
+              detail: 'PlaybackResolvingDataSource opens .googlevideo.com via DefaultHttpDataSource, caches URL in registry, and ONLY then calls repo.promote(version).',
+              contract: 'URL extraction alone never promotes a candidate bundle.',
+              files: ['android/app/src/main/java/dev/m14u/app/PlaybackService.kt'],
+            },
+            {
+              from: 'playback-service', to: 'newpipe', ch: 'guard',
+              title: 'Transitional NewPipe / proxy fallback',
+              detail: 'If API < 26, unpinned BuildConfig, sandbox error, or 401/403/404/410, service falls back to StreamExtractorPlugin (NewPipe) then legacy proxy.',
+              contract: 'Confirmed fallback success helps quarantine broken v2 candidates.',
+              files: ['android/app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt', 'android/app/src/main/java/dev/m14u/app/PlaybackService.kt'],
+            },
+          ],
+        },
+        {
+          id: 'v2-trust',
+          core: false,
+          label: '4. v2 Bundle Sign, Pin & Quarantine',
+          badge: 'resolver',
+          summary: 'How youtubei-sync.yml ships new YouTube decipher code to existing APKs with ECDSA P-256 verification and automatic rollback.',
+          steps: [
+            {
+              from: 'bundle-repo', to: 'pages-cdn', ch: 'resolver',
+              title: 'Fetch /resolvers/v2/manifest.json (no-store)',
+              detail: 'Async off-playback check enforces >= 15m interval with exponential backoff on errors, no redirects, 4096-byte strict JSON cap.',
+              contract: 'Requires monotonic version > high and abi === androidx-js-1.',
+              files: ['android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt', 'public/_headers'],
+            },
+            {
+              from: 'pages-cdn', to: 'bundle-repo', ch: 'resolver',
+              title: 'Verify ECDSA P-256 & atomic stage',
+              detail: 'Verifies IEEE-P1363 SHA256withECDSA signature against APK-pinned BuildConfig.RESOLVER_V2_PUBLIC_KEYS, downloads immutable resolver.js, checks SHA-256 + byteLength.',
+              contract: 'Writes atomically (fsync + ATOMIC_MOVE) to candidate in noBackupFilesDir/resolver-v2.',
+              files: ['scripts/build-resolver.mjs', 'android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt', 'android/app/build.gradle'],
+            },
+            {
+              from: 'bundle-repo', to: 'playback-service', ch: 'native',
+              title: 'Candidate trial promotes on media open',
+              detail: 'Next YouTube track tries candidate first. Only real upstream.open() promotes candidate -> good (LKG).',
+              contract: 'Transient/offline/timeout errors never count as candidate faults.',
+              files: ['android/app/src/main/java/dev/m14u/app/PlaybackService.kt'],
+            },
+            {
+              from: 'playback-service', to: 'js-sandbox', ch: 'guard',
+              title: 'Fault quarantine reverts to LKG',
+              detail: 'If candidate fails with genuine fault (JS crash, bad JSON, or 401/403/404/410 confirmed by fallback) >= 2 times, repo quarantines it back to good.',
+              contract: 'High-water version remains monotonic; rollbacks republish under higher version.',
+              files: ['android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt'],
+            },
+          ],
+        },
+        {
+          id: 'f1-f3',
+          core: false,
+          label: '5. F1 / F3 JioSaavn Fallback',
+          badge: 'guard',
+          summary: 'Guarded Android YouTube resiliency: strict per-track F1 failover and 3-failure F3 session circuit breaker with auto-recovery probes.',
+          steps: [
+            {
+              from: 'fg-resolver', to: 'ui-pages', ch: 'guard',
+              title: 'YouTube error triggers F1 once per queueId',
+              detail: 'Triggered on foreground getStreamData failure or native PlaybackService open error at position === 0 on an unstarted YouTube row.',
+              contract: 'Aborts, offline errors, and duplicate retries are ignored.',
+              files: ['src/stores/playerStore.ts', 'src/services/saavnFallback.ts'],
+            },
+            {
+              from: 'ui-pages', to: 'saavn-render', ch: 'guard',
+              title: 'Strict JioSaavn match (allowNative: true)',
+              detail: 'Searches JioSaavn under 8s timeout. findConfidentSaavnMatch requires normalized title, symmetric qualifiers (live/remix/lofi), non-generic artist overlap, and <= 15s duration diff.',
+              contract: 'jiosaavn.ts stays blocked on native unless { allowNative: true } is explicitly passed.',
+              files: ['src/services/saavnFallback.ts', 'src/services/jiosaavn.ts'],
+            },
+            {
+              from: 'ui-pages', to: 'registry', ch: 'native',
+              title: 'Reload queue with jiosaavn resolverKey',
+              detail: 'Reloads NativePlayback.loadQueue with bumped generation and resolverKey { provider: jiosaavn, trackId } while preserving favorites and song.id.',
+              contract: 'activeFailoverMatches preserves effective track ID across lookahead.',
+              files: ['src/stores/playerStore.ts', 'src/lib/modules/resolver/lookahead.ts'],
+            },
+            {
+              from: 'playback-service', to: 'saavn-render', ch: 'native',
+              title: 'Unprimed jiosaavn: direct to audio origin',
+              detail: 'PlaybackService resolveJioSaavnAndOpen validates BuildConfig.JIOSAAVN_AUDIO_ORIGIN and opens ${origin}/api/audio/<id> without falling through to YouTube.',
+              contract: 'saavnUnprimed: true advertised by NativePlayback.getCapabilities().',
+              files: ['android/app/src/main/java/dev/m14u/app/PlaybackService.kt', 'android/app/build.gradle'],
+            },
+            {
+              from: 'ui-pages', to: 'yt-upstream', ch: 'guard',
+              title: 'F3 circuit breaker & recovery probe',
+              detail: '3 distinct YouTube trackId failures within 5m open jiosaavn-fallback mode, routing Android search to JioSaavn. Single-flight probe tests resolveYouTubeStreams + googlevideo Range: bytes=0-0 (3m -> 6m -> 10m).',
+              contract: 'Persisted opt-out in localStorage key m14u-android-saavn-fallback; m14u.fallback.* API.',
+              files: ['src/services/saavnFallback.ts', 'src/lib/stores/search.ts', 'src/components/player/AndroidFallbackNotice.tsx'],
+            },
+          ],
+        },
+        {
+          id: 'catalog-split',
+          core: false,
+          label: '6. Catalog vs. Stream Boundary',
+          badge: 'edge',
+          summary: 'Cloudflare Worker returns metadata JSON only; stream resolution and audio bytes travel over completely separate paths.',
+          steps: [
+            {
+              from: 'ui-pages', to: 'cf-worker', ch: 'pages',
+              title: 'Android requests catalog=youtube',
+              detail: 'search.ts bypasses web catalogStore on native Android and sends GET /api/search?catalog=youtube to m14u-api Worker (unless F3 circuit breaker is open).',
+              contract: 'Vite dev uses src/backend/localAdapter.ts wrapping the exact same worker.ts handler.',
+              files: ['src/lib/stores/search.ts', 'src/backend/worker.ts', 'src/backend/localAdapter.ts'],
+            },
+            {
+              from: 'ui-pages', to: 'cf-worker', ch: 'edge',
+              title: 'Web Open Audio (MUSIC_CATALOG=open)',
+              detail: 'Worker merges Audius, Openverse/Jamendo, and Free To Use metadata. /api/stream?id=... resolves a direct external MP3/Ogg URL without proxying bytes.',
+              contract: 'Worker returns JSON only with s-maxage or no-store headers.',
+              files: ['src/backend/worker.ts', 'src/backend/openCatalog.ts', 'wrangler.toml'],
+            },
+            {
+              from: 'ui-pages', to: 'saavn-render', ch: 'edge',
+              title: 'Web default JioSaavn + Worker discovery',
+              detail: 'Web tries Vercel jiosaavn-api first, fails over to Render on search error, and optionally queries Worker /api/up-next and /api/saavn-recommendations.',
+              contract: 'Switching web catalog preserves active playback and queue.',
+              files: ['src/stores/catalogStore.ts', 'src/services/jiosaavn.ts', 'src/backend/saavnRecommendations.ts'],
+            },
+            {
+              from: 'cf-worker', to: 'invidious-open', ch: 'edge',
+              title: 'Audio bytes bypass Cloudflare Worker',
+              detail: 'Clients stream audio directly from Render /api/audio/:id, Open Audio hosts, .googlevideo.com, or Invidious — never through Cloudflare Worker.',
+              contract: 'Worker handles zero audio byte streaming.',
+              files: ['docs/ARCHITECTURE.md', 'src/lib/modules/getStreamData.ts'],
+            },
+          ],
+        },
+        {
+          id: 'web-playback',
+          core: false,
+          label: '7. Web Browser Playback',
+          badge: 'pages',
+          summary: 'How desktop and mobile web browsers play JioSaavn, Open Audio, and YouTube tracks using HTMLAudioElement.',
+          steps: [
+            {
+              from: 'pages-cdn', to: 'ui-pages', ch: 'pages',
+              title: 'Browser loads SPA (isNative() === false)',
+              detail: 'Standard BrowserRouter SPA with catalogStore defaulting to JioSaavn and listeningPreferences ranking tagged results.',
+              contract: 'Firebase messaging SW is emitted only when VITE_FIREBASE_API_KEY is set.',
+              files: ['vite.config.ts', 'src/stores/catalogStore.ts', 'src/stores/listeningPreferences.ts'],
+            },
+            {
+              from: 'ui-pages', to: 'saavn-render', ch: 'edge',
+              title: 'jiosaavn: uses Render /api/audio/:id',
+              detail: 'getStreamData returns direct Render byte-range relay URL regardless of currently selected web catalog tab.',
+              contract: 'Render validates IDs and allowed CDN; never relays arbitrary URLs.',
+              files: ['src/services/jiosaavn.ts', 'render/web.mjs'],
+            },
+            {
+              from: 'ui-pages', to: 'cf-worker', ch: 'edge',
+              title: 'Open Audio uses Worker /api/stream',
+              detail: 'Audius, Openverse, Free To Use, Archive, and Commons IDs resolve via /api/stream?id=... to direct HTTPS audio URLs.',
+              contract: 'Cached up to 5 minutes in getStreamData streamCache.',
+              files: ['src/lib/modules/getStreamData.ts', 'src/backend/worker.ts'],
+            },
+            {
+              from: 'ui-pages', to: 'invidious-open', ch: 'edge',
+              title: 'YouTube tracks use Invidious pool',
+              detail: 'Browser starts at VITE_INVIDIOUS_URL, saved proxy, or default Invidious pool (normal play tries fallback pool; prefetch skips it).',
+              contract: 'Web browser does not run Android CapacitorHttp or JavaScriptSandbox.',
+              files: ['src/lib/modules/getStreamData.ts'],
+            },
+            {
+              from: 'ui-pages', to: 'web-audio', ch: 'pages',
+              title: 'HTMLAudioElement drives playerStore',
+              detail: 'DOM events (timeupdate, loadedmetadata, ended, error) update Zustand store and trigger prefetchNextSong().',
+              contract: 'playerStore guards event handlers with if (androidPlayback) return.',
+              files: ['src/stores/playerStore.ts'],
+            },
+          ],
+        },
+        {
+          id: 'rebuild-boundaries',
+          core: false,
+          label: '8. Deploy & Rebuild Boundaries',
+          badge: 'native',
+          summary: 'Which edits ship immediately via Cloudflare, Render, or Vercel vs. which require rebuilding and installing a new APK.',
+          steps: [
+            {
+              from: 'pages-cdn', to: 'ui-pages', ch: 'pages',
+              title: 'Pages UI & Foreground JS: no APK rebuild',
+              detail: 'Changes in src/ (except src/plugins/ native signature changes) deploy on main -> Cloudflare Pages and appear on next APK launch.',
+              contract: 'Note: VITE_* vars baked at Pages build time require Pages rebuild.',
+              files: ['docs/SETUP.md', 'docs/CAPACITOR.md', '.env.production'],
+            },
+            {
+              from: 'pages-cdn', to: 'bundle-repo', ch: 'resolver',
+              title: 'Resolver v2 JS: no APK rebuild',
+              detail: 'Changes to scripts/resolver-headless* or resolver/core.ts are built & signed by youtubei-sync.yml into public/resolvers/v2/ and pulled by APKs.',
+              contract: 'Works as long as RESOLVER_V2_PUBLIC_KEYS & androidx-js-1 ABI remain compatible.',
+              files: ['.github/workflows/youtubei-sync.yml', 'scripts/build-resolver.mjs'],
+            },
+            {
+              from: 'cf-worker', to: 'saavn-render', ch: 'edge',
+              title: 'Backend APIs: independent cloud deploys',
+              detail: 'src/backend/ deploys to Cloudflare Worker (m14u-api); render/ deploys to Render Blueprint; jiosaavn-api/ syncs hourly to Vercel.',
+              contract: 'Build watch paths keep Android-only commits from redeploying Worker.',
+              files: ['wrangler.toml', 'render.yaml', '.github/workflows/jiosaavn.yml'],
+            },
+            {
+              from: 'main-activity', to: 'playback-service', ch: 'native',
+              title: 'Kotlin, offline.html, BuildConfig: APK rebuild',
+              detail: 'Any edit to android/, public/offline.html, capacitor.config.ts, Gradle deps, or pinned BuildConfig keys requires pnpm android:build or tag v*.',
+              contract: 'Bump versionCode & versionName in android/app/build.gradle for AppUpdater releases.',
+              files: ['android/app/build.gradle', '.github/workflows/build-apk.yml', 'scripts/android-update.sh'],
+            },
+          ],
+        },
+      ];
+
+      var SPLIT_DATA = {
+        apk: {
+          note: 'Android forces catalog=youtube unless F3 opens; Media3 ExoPlayer owns audio and lock-screen.',
+          cols: [
+            {
+              title: 'Catalog & Search',
+              badge: '<span class="badge badge-native">APK Policy</span>',
+              items: [
+                { k: 'Default search & suggestions', v: 'Bypasses web catalogStore. search.ts sends catalog=youtube to m14u-api CF Worker (src/backend/worker.ts).' },
+                { k: 'Outage F3 search override', v: 'After 3 distinct YT track failures in 5m, search.ts routes search & suggestions to searchJioSaavn(..., { allowNative: true }).' },
+                { k: 'API origin baked in Pages JS', v: 'VITE_API_URL in .env.production points WebView to https://m14u-api.sanpro.workers.dev.' },
+              ],
+            },
+            {
+              title: 'Stream Resolution',
+              badge: '<span class="badge badge-resolver">3-Tier JS + Native</span>',
+              items: [
+                { k: '1. Foreground JS (Pages)', v: 'getStreamData.ts (6.5s) runs core.ts + capacitorTransport.ts + QuickJS WASM (racing optional v1 liveResolver) + lookahead.ts (next 2 rows).' },
+                { k: '2. Headless v2 (Service)', v: 'PlaybackService + ResolverBundleRepository + ResolverEngine (API 26+ JavaScriptSandbox) resolves unprimed/expired YT rows screen-off.' },
+                { k: '3. Native & Fallback', v: 'Unprimed jiosaavn: hits BuildConfig.JIOSAAVN_AUDIO_ORIGIN directly; YT falls back to NewPipe -> legacy proxy -> F1 strict JioSaavn match.' },
+              ],
+            },
+            {
+              title: 'Audio Playback & Ownership',
+              badge: '<span class="badge badge-native">Media3 Service</span>',
+              items: [
+                { k: 'Player engine', v: 'ExoPlayer 1.8.0 inside PlaybackService.kt (foreground service, MediaSession, WAKE_MODE_NETWORK).' },
+                { k: 'Queue identity', v: 'NativePlayback v2 keys rows by queueId + generation + resolverKey; updateQueue preserves active MediaItem & buffer.' },
+                { k: 'Offline & Back resilience', v: 'Main-frame errors show bridge-less offline.html; Back calls moveTaskToBack(true) without stopping audio.' },
+              ],
+            },
+          ],
+        },
+        web: {
+          note: 'Web defaults to JioSaavn (catalogStore); HTMLAudioElement plays direct URLs or Render relay.',
+          cols: [
+            {
+              title: 'Catalog & Search',
+              badge: '<span class="badge badge-pages">Browser Store</span>',
+              items: [
+                { k: 'Default catalog (JioSaavn)', v: 'searchJioSaavn tries Vercel jiosaavn-api first, fails over to Render; parallel YT Music enrichment uses Worker /api/up-next.' },
+                { k: 'Open Audio mode', v: 'catalogStore switch routes to Worker (MUSIC_CATALOG=open), merging Audius, Openverse/Jamendo, and Free To Use.' },
+                { k: 'Local dev middleware', v: 'vite dev mounts src/backend/localAdapter.ts on /api/*; vite preview does NOT mount it.' },
+              ],
+            },
+            {
+              title: 'Stream Resolution',
+              badge: '<span class="badge badge-edge">Metadata vs Audio</span>',
+              items: [
+                { k: 'jiosaavn: tracks', v: 'jioSaavnAudioUrl resolves straight to Render /api/audio/:id byte-range relay regardless of active web catalog.' },
+                { k: 'Open Audio tracks', v: 'Calls Worker /api/stream?id=... which returns JSON with a direct MP3/Ogg URL (Worker never relays bytes).' },
+                { k: 'Legacy YouTube tracks', v: 'getStreamData skips native JS/NewPipe and queries Invidious pool (VITE_INVIDIOUS_URL -> saved proxy -> defaults).' },
+              ],
+            },
+            {
+              title: 'Audio Playback & Ownership',
+              badge: '<span class="badge badge-pages">DOM Audio</span>',
+              items: [
+                { k: 'Player engine', v: 'HTMLAudioElement inside playerStore.ts; DOM events update progress, duration, buffering, and auto-advance.' },
+                { k: 'Queue refills', v: 'Auto-appends /api/saavn-recommendations (<= 8 tracks when <= 3 left) or /api/open-recommendations (<= 5 tracks).' },
+                { k: 'Prefetch', v: 'prefetchNextSong() warms next song stream URL in streamCache (5m TTL) without Invidious fallback pool.' },
+              ],
+            },
+          ],
+        },
+      };
+
+      var FOLDERS = [
+        { path: 'src/', desc: 'React UI, Zustand stores, foreground resolver, backend Worker/localAdapter, TS plugins' },
+        { path: 'android/', desc: 'Capacitor 8 Android app, Kotlin plugins, PlaybackService, JavaScriptSandbox engine, Gradle' },
+        { path: 'scripts/', desc: 'Resolver v1/v2 builder (build-resolver.mjs), headless entry, smoke & unit tests, adb update' },
+        { path: 'public/', desc: 'Pages _headers / _redirects, packaged offline.html, signed resolvers/v2/manifest.json + bundle' },
+        { path: 'render/', desc: 'Render Node 22 JioSaavn search failover & byte-range /api/audio/:id relay' },
+        { path: 'jiosaavn-api/', desc: 'Standalone Vercel primary JioSaavn search project & upstream sync script' },
+        { path: 'netlify/', desc: 'Standalone Netlify Edge RapidAPI /api/v1/videos/:id Invidious-compatible fallback' },
+        { path: '.github/workflows/', desc: 'APK build/release (build-apk.yml), youtubei sync + v2 signing, JioSaavn Vercel sync' },
+      ];
+
+      var EDIT_TARGETS = [
+        {
+          title: 'UI screens, routes, queue UX, settings',
+          boundary: 'pages', boundaryLabel: 'Pages Deploy (No APK)',
+          why: 'APK loads https://m14u.pages.dev live; add console command in m14u.* for new UI actions.',
+          files: ['src/App.tsx', 'src/components/layout/AppShell.tsx', 'src/stores/playerStore.ts', 'src/stores/uiStore.ts'],
+          cmd: 'pnpm lint && pnpm typecheck && pnpm test:ui && pnpm build',
+        },
+        {
+          title: 'YouTube foreground extraction & lookahead',
+          boundary: 'pages', boundaryLabel: 'Pages + Smoke Gate',
+          why: 'Affects WebView JS-first extraction, CapacitorHttp bounds, and 2-row lookahead priming.',
+          files: ['src/lib/modules/getStreamData.ts', 'src/lib/modules/resolver/core.ts', 'src/lib/modules/resolver/capacitorTransport.ts', 'src/lib/modules/resolver/lookahead.ts'],
+          cmd: 'pnpm test:ui && pnpm test:resolver:smoke',
+        },
+        {
+          title: 'Screen-off YouTube resolver v2 bundle logic',
+          boundary: 'resolver', boundaryLabel: 'v2 Signed Bundle (No APK)',
+          why: 'Runs inside AndroidX JavaScriptSandbox. Must stay single IIFE < 3 MB with inlined QuickJS WASM.',
+          files: ['scripts/resolver-headless.ts', 'scripts/resolver-headless-runtime.ts', 'src/lib/modules/resolver/core.ts', 'scripts/build-resolver.mjs'],
+          cmd: 'pnpm test:resolver && pnpm test:resolver:smoke',
+        },
+        {
+          title: 'Android F1 / F3 JioSaavn fallback & recovery',
+          boundary: 'pages', boundaryLabel: 'Pages Deploy (No APK)',
+          why: 'Controls strict match threshold, 3-error circuit breaker, and m14u.fallback.* controls.',
+          files: ['src/services/saavnFallback.ts', 'src/lib/stores/search.ts', 'src/components/player/AndroidFallbackNotice.tsx', 'src/services/jiosaavn.ts'],
+          cmd: 'pnpm test:ui',
+        },
+        {
+          title: 'Native Media3 service, queue bridge, Sandbox host',
+          boundary: 'native', boundaryLabel: 'APK Rebuild Required',
+          why: 'Compiled Kotlin/Java inside APK. Keep src/plugins/*.ts contracts synced with Kotlin plugins.',
+          files: ['android/app/src/main/java/dev/m14u/app/PlaybackService.kt', 'android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt', 'android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt', 'android/app/src/main/java/dev/m14u/app/ResolverEngine.kt'],
+          cmd: 'pnpm android:build && (cd android && ./gradlew :app:test)',
+        },
+        {
+          title: 'Offline fallback shell or WebView origin policy',
+          boundary: 'native', boundaryLabel: 'APK Rebuild Required',
+          why: 'offline.html is packaged inside android_asset/public via cap sync android.',
+          files: ['public/offline.html', 'android/app/src/main/java/dev/m14u/app/MainActivity.java', 'capacitor.config.ts'],
+          cmd: 'pnpm android:build && (cd android && ./gradlew :app:test)',
+        },
+        {
+          title: 'Pinned v2 keys, manifest URL, JioSaavn APK origin',
+          boundary: 'native', boundaryLabel: 'APK Rebuild Required',
+          why: 'Baked into BuildConfig at Gradle build time. Leaving RESOLVER_V2_PUBLIC_KEYS empty disables headless v2.',
+          files: ['android/app/build.gradle', 'android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt', '.github/workflows/build-apk.yml'],
+          cmd: 'cd android && ./gradlew :app:test :app:assembleDebug',
+        },
+        {
+          title: 'Cloudflare metadata catalog API & recommendations',
+          boundary: 'edge', boundaryLabel: 'CF Worker Deploy',
+          why: 'Serves both Vite dev (localAdapter) and production m14u-api Worker. Metadata JSON only.',
+          files: ['src/backend/worker.ts', 'src/backend/localAdapter.ts', 'src/backend/openCatalog.ts', 'wrangler.toml'],
+          cmd: 'pnpm test:catalog',
+        },
+        {
+          title: 'JioSaavn search (Vercel) or audio relay (Render)',
+          boundary: 'edge', boundaryLabel: 'Vercel / Render Deploy',
+          why: 'Render relays /api/audio/:id with byte ranges; Vercel serves primary web JioSaavn search.',
+          files: ['render/web.mjs', 'render.yaml', 'jiosaavn-api/vercel.json', '.github/workflows/jiosaavn.yml'],
+          cmd: 'node --test render/web.test.mjs && node --test jiosaavn-api/search.test.mjs',
+        },
+        {
+          title: 'Iterate on Android WebView UI via USB loopback',
+          boundary: 'debug', boundaryLabel: 'Local USB Debug Lane',
+          why: 'Builds debug APK pointing to host Vite 127.0.0.1:5173 over adb reverse so Vite edits hot-reload.',
+          files: ['scripts/android-update.sh', 'capacitor.config.ts'],
+          cmd: 'pnpm dev --host 127.0.0.1 --port 5173 --strictPort',
+        },
+      ];
+
+      var COMMAND_GROUPS = [
+        {
+          title: 'Web & Verification Gates',
+          items: [
+            { label: 'Install & run dev (with localAdapter /api/*)', cmd: 'pnpm install --frozen-lockfile && pnpm dev' },
+            { label: 'Full static + UI + resolver smoke verification', cmd: 'pnpm lint && pnpm typecheck && pnpm test:ui && pnpm build' },
+            { label: 'Catalog Worker & Netlify fallback tests', cmd: 'pnpm test:catalog && pnpm test:netlify' },
+            { label: 'All tests across JS + Android JVM', cmd: 'pnpm test' },
+          ],
+        },
+        {
+          title: 'Resolver v2 Signing & Smoke Gates',
+          items: [
+            { label: 'Deterministic foreground + headless VM smoke', cmd: 'pnpm test:resolver && pnpm test:resolver:smoke' },
+            { label: 'Advisory live YouTube decipher + range probe', cmd: 'node scripts/resolver-smoke.mjs --live' },
+            { label: 'Build & sign v2 bundle (keep private PEM outside repo)', cmd: 'node scripts/build-resolver.mjs --v2 <VER> /private/path/key.pem public/resolvers/v2 <KEY_ID>' },
+            { label: 'Build & sign legacy v1 foreground resolver.json', cmd: 'node scripts/build-resolver.mjs <VER> /private/path/key.pem /output/path/resolver.json' },
+          ],
+        },
+        {
+          title: 'Android Build, JVM Tests & Local USB Debug',
+          items: [
+            { label: 'Build web assets, sync Capacitor, assemble debug APK', cmd: 'pnpm android:build' },
+            { label: 'Run Android JVM unit tests (registry, trust, policy)', cmd: 'cd android && ./gradlew :app:test' },
+            { label: 'Local USB debug lane (terminal 1 Vite, terminal 2 APK)', cmd: 'ANDROID_SERIAL=<SERIAL> bash scripts/android-update.sh --local 5173' },
+            { label: 'Restore production https://m14u.pages.dev Capacitor config', cmd: 'env -u CAPACITOR_DEBUG_URL pnpm exec cap sync android' },
+          ],
+        },
+        {
+          title: 'Backend Services & Releases',
+          items: [
+            { label: 'Run Render JioSaavn audio relay locally (Node 22.20)', cmd: 'bash render/build.sh && node --conditions=production render/start.mjs' },
+            { label: 'Test Render & Vercel JioSaavn adapters', cmd: 'node --test render/web.test.mjs && node --test jiosaavn-api/search.test.mjs' },
+            { label: 'Deploy Cloudflare metadata Worker manually', cmd: 'npx wrangler@4.54.0 deploy --env="" --keep-vars' },
+            { label: 'Publish release APK (after bumping build.gradle version)', cmd: 'git tag v1.3.1 && git push origin v1.3.1' },
+          ],
+        },
+      ];
+
+      var reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      var FALLBACK_REPO_ROOT = '/home/santhoshmk/EDUCATION CONTENT/Projects/M14U-workers-v4';
+      var EDITOR_LABELS = {
+        vscode: 'VS Code',
+        'vscode-insiders': 'VS Code Insiders',
+        cursor: 'Cursor',
+        browser: 'Browser tab',
+      };
+
+      function detectDefaultRepoRoot() {
+        if (window.location.protocol === 'file:') {
+          var decoded = decodeURIComponent(window.location.pathname || '');
+          if (/^\/[A-Za-z]:\//.test(decoded)) {
+            decoded = decoded.slice(1);
+          }
+          var docsIdx = decoded.lastIndexOf('/docs/');
+          if (docsIdx !== -1) {
+            return decoded.slice(0, docsIdx);
+          }
+          var slashIdx = decoded.lastIndexOf('/');
+          if (slashIdx > 0) {
+            return decoded.slice(0, slashIdx);
+          }
+        }
+        return FALLBACK_REPO_ROOT;
+      }
+
+      function readStoredPref(key) {
+        try {
+          return window.localStorage ? window.localStorage.getItem(key) : null;
+        } catch (_err) {
+          return null;
+        }
+      }
+
+      function writeStoredPref(key, val) {
+        try {
+          if (!window.localStorage) return;
+          if (val == null || val === '') window.localStorage.removeItem(key);
+          else window.localStorage.setItem(key, val);
+        } catch (_err) {
+          // Ignore storage blocks on restricted origins
+        }
+      }
+
+      var savedScheme = readStoredPref('m14u-doc-editor-scheme');
+      var savedRoot = readStoredPref('m14u-doc-repo-root');
+
+      var state = {
+        scenarioId: 'cold-boot',
+        stepIdx: 0,
+        selectedNodeId: 'pages-cdn',
+        playing: false,
+        moreScenariosOpen: false,
+        splitMode: 'apk',
+        editFilter: 'all',
+        editQuery: '',
+        editorScheme: EDITOR_LABELS[savedScheme] ? savedScheme : 'vscode',
+        repoRoot: savedRoot || detectDefaultRepoRoot(),
+      };
+
+      var nodeMap = Object.create(null);
+      NODES.forEach(function (n) { nodeMap[n.id] = n; });
+
+      var wiresLayer = document.getElementById('wires-layer');
+      var nodesLayer = document.getElementById('nodes-layer');
+      var badgesLayer = document.getElementById('badges-layer');
+      var packetHalo = document.getElementById('packet-halo');
+      var packetCore = document.getElementById('packet-core');
+      var arrivalRing = document.getElementById('arrival-ring');
+
+      var coreTabsEl = document.getElementById('core-tabs');
+      var secondaryTabsEl = document.getElementById('secondary-tabs');
+      var moreBtn = document.getElementById('btn-more-scenarios');
+      var summaryEl = document.getElementById('scenario-summary-text');
+      var continueActBtn = document.getElementById('btn-continue-act');
+
+      var stripEl = document.getElementById('step-strip');
+      var stepCounterEl = document.getElementById('step-counter');
+      var playBtn = document.getElementById('btn-play');
+      var toastEl = document.getElementById('toast');
+
+      var mActiveStepEl = document.getElementById('m-active-step');
+      var mHopRailEl = document.getElementById('m-hop-rail');
+      var mNodePickerEl = document.getElementById('m-node-picker');
+      var mNodeDetailEl = document.getElementById('m-node-detail');
+      var mSelectedBadgeEl = document.getElementById('m-selected-badge');
+
+      var timerId = null;
+      var animRaf = null;
+      var toastTimer = null;
+
+      function isReducedMotion() {
+        return reducedMotionQuery.matches;
+      }
+
+      function svgEl(tag, attrs) {
+        var el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        if (attrs) {
+          Object.keys(attrs).forEach(function (k) {
+            el.setAttribute(k, String(attrs[k]));
+          });
+        }
+        return el;
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          toastEl.classList.remove('show');
+        }, 1800);
+      }
+
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            showToast('Copied: ' + text);
+          }).catch(function () {
+            showToast('Copy failed — select manually');
+          });
+        } else {
+          showToast(text);
+        }
+      }
+
+      function buildFileHref(repoPath) {
+        var cleanRel = String(repoPath || '').replace(/^\/+/, '');
+        if (state.editorScheme === 'browser') {
+          return '../' + cleanRel;
+        }
+        var root = (state.repoRoot || detectDefaultRepoRoot()).replace(/\\/g, '/').replace(/\/+$/, '');
+        var full = cleanRel ? (root + '/' + cleanRel) : root;
+        if (!full.startsWith('/')) {
+          full = '/' + full;
+        }
+        var encoded = full.split('/').map(function (seg, idx) {
+          if (idx === 1 && /^[A-Za-z]:$/.test(seg)) return seg;
+          return encodeURIComponent(seg);
+        }).join('/');
+        return state.editorScheme + '://file' + encoded;
+      }
+
+      function linkHtml(repoPath) {
+        var safe = escapeHtml(repoPath);
+        var href = escapeHtml(buildFileHref(repoPath));
+        var display = safe.replace(/\//g, '/<wbr>');
+        var label = EDITOR_LABELS[state.editorScheme] || 'VS Code';
+        var extra = state.editorScheme === 'browser' ? ' target="_blank" rel="noopener"' : '';
+        return '<a class="code-link" data-repo-path="' + safe + '" href="' + href + '"' + extra + ' title="Open ' + safe + ' in ' + label + '">' + display + '</a>';
+      }
+
+      function refreshAllCodeLinks() {
+        var label = EDITOR_LABELS[state.editorScheme] || 'VS Code';
+        var btn = document.getElementById('btn-editor-config');
+        var schemeSel = document.getElementById('editor-scheme');
+        var rootInput = document.getElementById('editor-root');
+        var previewEl = document.getElementById('editor-preview');
+
+        if (btn) btn.textContent = 'Open in: ' + label;
+        if (schemeSel) schemeSel.value = state.editorScheme;
+        if (rootInput) rootInput.value = state.repoRoot;
+        if (previewEl) previewEl.textContent = buildFileHref('src/App.tsx');
+
+        document.querySelectorAll('a[data-repo-path]').forEach(function (a) {
+          var p = a.getAttribute('data-repo-path');
+          a.setAttribute('href', buildFileHref(p));
+          a.setAttribute('title', 'Open ' + p + ' in ' + label);
+          if (state.editorScheme === 'browser') {
+            a.setAttribute('target', '_blank');
+            a.setAttribute('rel', 'noopener');
+          } else {
+            a.removeAttribute('target');
+            a.removeAttribute('rel');
+          }
+        });
+      }
+
+      function roundedPolyPath(pts, radius) {
+        if (!pts || pts.length < 2) return '';
+        if (pts.length === 2) {
+          return 'M ' + pts[0][0] + ' ' + pts[0][1] + ' L ' + pts[1][0] + ' ' + pts[1][1];
+        }
+        var r = radius || 10;
+        var d = 'M ' + pts[0][0] + ' ' + pts[0][1];
+        for (var i = 1; i < pts.length - 1; i++) {
+          var prev = pts[i - 1];
+          var curr = pts[i];
+          var next = pts[i + 1];
+          var dx1 = curr[0] - prev[0];
+          var dy1 = curr[1] - prev[1];
+          var dx2 = next[0] - curr[0];
+          var dy2 = next[1] - curr[1];
+          var len1 = Math.hypot(dx1, dy1);
+          var len2 = Math.hypot(dx2, dy2);
+          var cut = Math.min(r, len1 / 2, len2 / 2);
+          var x1 = curr[0] - (dx1 / len1) * cut;
+          var y1 = curr[1] - (dy1 / len1) * cut;
+          var x2 = curr[0] + (dx2 / len2) * cut;
+          var y2 = curr[1] + (dy2 / len2) * cut;
+          d += ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+               ' Q ' + curr[0] + ' ' + curr[1] + ' ' + x2.toFixed(1) + ' ' + y2.toFixed(1);
+        }
+        var last = pts[pts.length - 1];
+        d += ' L ' + last[0] + ' ' + last[1];
+        return d;
+      }
+
+      function fallbackEdgePath(fromId, toId) {
+        var a = nodeMap[fromId];
+        var b = nodeMap[toId];
+        var fx = a.x + a.w / 2;
+        var fy = a.y + a.h / 2;
+        var tx = b.x + b.w / 2;
+        var ty = b.y + b.h / 2;
+        if (Math.abs(a.x - b.x) < 20) {
+          return roundedPolyPath([[fx, a.y < b.y ? a.y + a.h : a.y], [tx, a.y < b.y ? b.y : b.y + b.h]], 8);
+        }
+        var x1 = a.x < b.x ? a.x + a.w : a.x;
+        var x2 = a.x < b.x ? b.x : b.x + b.w;
+        var midX = (x1 + x2) / 2;
+        return roundedPolyPath([[x1, fy], [midX, fy], [midX, ty], [x2, ty]], 10);
+      }
+
+      function edgePath(fromId, toId) {
+        var key = fromId + '->' + toId;
+        if (EDGE_ROUTES[key]) {
+          return roundedPolyPath(EDGE_ROUTES[key], 10);
+        }
+        return fallbackEdgePath(fromId, toId);
+      }
+
+      function renderStaticNodes() {
+        NODES.forEach(function (node) {
+          var color = CHANNEL_COLOR[node.ch];
+          var g = svgEl('g', {
+            class: 'node-group',
+            'data-node': node.id,
+            role: 'button',
+            tabindex: '0',
+            'aria-label': node.title + ', ' + node.sub,
+          });
+
+          g.appendChild(svgEl('rect', {
+            class: 'node-box',
+            x: node.x,
+            y: node.y,
+            width: node.w,
+            height: node.h,
+          }));
+
+          g.appendChild(svgEl('rect', {
+            class: 'node-bar',
+            x: node.x + 8,
+            y: node.y + 8,
+            width: 3.5,
+            height: node.h - 16,
+            fill: color,
+          }));
+
+          var titleEl = svgEl('text', {
+            class: 'node-title',
+            x: node.x + 18,
+            y: node.y + 23,
+          });
+          titleEl.textContent = node.title;
+          g.appendChild(titleEl);
+
+          var subEl = svgEl('text', {
+            class: 'node-sub',
+            x: node.x + 18,
+            y: node.y + 39,
+          });
+          subEl.textContent = node.sub;
+          g.appendChild(subEl);
+
+          var tagEl = svgEl('text', {
+            class: 'node-tag',
+            x: node.x + 18,
+            y: node.y + 54,
+            fill: color,
+          });
+          tagEl.textContent = node.tag;
+          g.appendChild(tagEl);
+
+          var rolePill = svgEl('text', {
+            class: 'node-role-pill',
+            x: node.x + node.w - 10,
+            y: node.y + 54,
+            fill: color,
+          });
+          g.appendChild(rolePill);
+
+          g.addEventListener('click', function () {
+            state.selectedNodeId = node.id;
+            renderNodeInspector();
+            renderMobileNodeDetail();
+            highlightNodes();
+          });
+
+          g.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              state.selectedNodeId = node.id;
+              renderNodeInspector();
+              renderMobileNodeDetail();
+              highlightNodes();
+            }
+          });
+
+          nodesLayer.appendChild(g);
+        });
+      }
+
+      function currentScenario() {
+        return SCENARIOS.find(function (s) { return s.id === state.scenarioId; }) || SCENARIOS[0];
+      }
+
+      function selectScenario(id) {
+        var sc = SCENARIOS.find(function (s) { return s.id === id; }) || SCENARIOS[0];
+        state.scenarioId = sc.id;
+        state.stepIdx = 0;
+        state.selectedNodeId = sc.steps[0].to;
+        if (!sc.core) {
+          state.moreScenariosOpen = true;
+        }
+        updateExhibit();
+      }
+
+      function makeTabButton(sc) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'scenario-btn';
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('data-scenario', sc.id);
+        btn.setAttribute('aria-selected', sc.id === state.scenarioId ? 'true' : 'false');
+        btn.innerHTML = '<span class="ch-dot dot-' + sc.badge + '"></span>' + escapeHtml(sc.label);
+        btn.addEventListener('click', function () {
+          state.playing = false;
+          syncAutoplay();
+          selectScenario(sc.id);
+        });
+        return btn;
+      }
+
+      function initTabs() {
+        coreTabsEl.innerHTML = '';
+        secondaryTabsEl.innerHTML = '';
+        var coreList = SCENARIOS.filter(function (s) { return s.core; });
+        var secList = SCENARIOS.filter(function (s) { return !s.core; });
+
+        coreList.forEach(function (sc, idx) {
+          coreTabsEl.appendChild(makeTabButton(sc));
+          if (idx < coreList.length - 1) {
+            var arrow = document.createElement('span');
+            arrow.className = 'act-connector';
+            arrow.setAttribute('aria-hidden', 'true');
+            arrow.textContent = '>';
+            coreTabsEl.appendChild(arrow);
+          }
+        });
+
+        secList.forEach(function (sc) {
+          secondaryTabsEl.appendChild(makeTabButton(sc));
+        });
+      }
+
+      function syncTabsSelection() {
+        var allBtns = document.querySelectorAll('.scenario-btn');
+        allBtns.forEach(function (btn) {
+          btn.setAttribute('aria-selected', btn.getAttribute('data-scenario') === state.scenarioId ? 'true' : 'false');
+        });
+        secondaryTabsEl.hidden = !state.moreScenariosOpen;
+        moreBtn.setAttribute('aria-expanded', state.moreScenariosOpen ? 'true' : 'false');
+        moreBtn.textContent = state.moreScenariosOpen ? 'Hide extra scenarios' : 'More scenarios (5)';
+      }
+
+      moreBtn.addEventListener('click', function () {
+        state.moreScenariosOpen = !state.moreScenariosOpen;
+        syncTabsSelection();
+      });
+
+      function renderScenarioBrief() {
+        var sc = currentScenario();
+        summaryEl.textContent = sc.summary;
+        if (sc.nextActId && state.stepIdx === sc.steps.length - 1) {
+          continueActBtn.textContent = sc.nextActLabel || 'Continue to next act';
+          continueActBtn.hidden = false;
+        } else {
+          continueActBtn.hidden = true;
+        }
+      }
+
+      continueActBtn.addEventListener('click', function () {
+        var sc = currentScenario();
+        if (sc.nextActId) {
+          state.playing = false;
+          syncAutoplay();
+          selectScenario(sc.nextActId);
+        }
+      });
+
+      function renderStepStrip() {
+        var sc = currentScenario();
+        stripEl.innerHTML = '';
+        sc.steps.forEach(function (st, idx) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'step-chip';
+          if (idx === state.stepIdx) btn.setAttribute('aria-current', 'step');
+          btn.innerHTML =
+            '<span class="step-num">Step ' + (idx + 1) + '</span>' +
+            '<span class="step-label">' + escapeHtml(st.title) + '</span>';
+          btn.addEventListener('click', function () {
+            state.playing = false;
+            syncAutoplay();
+            state.stepIdx = idx;
+            state.selectedNodeId = st.to;
+            updateExhibit();
+          });
+          stripEl.appendChild(btn);
+        });
+      }
+
+      function triggerArrivalHalo(nodeId, color) {
+        var node = nodeMap[nodeId];
+        if (!node || isReducedMotion()) {
+          arrivalRing.classList.remove('pulse');
+          arrivalRing.setAttribute('width', '0');
+          return;
+        }
+        arrivalRing.setAttribute('x', node.x - 4);
+        arrivalRing.setAttribute('y', node.y - 4);
+        arrivalRing.setAttribute('width', node.w + 8);
+        arrivalRing.setAttribute('height', node.h + 8);
+        arrivalRing.setAttribute('stroke', color);
+        arrivalRing.style.transformOrigin = (node.x + node.w / 2) + 'px ' + (node.y + node.h / 2) + 'px';
+        arrivalRing.classList.remove('pulse');
+        // Force reflow to restart animation on step change
+        void arrivalRing.getBoundingClientRect();
+        arrivalRing.classList.add('pulse');
+      }
+
+      function animatePacketAlong(pathEl, color, targetNodeId) {
+        if (animRaf) {
+          cancelAnimationFrame(animRaf);
+          animRaf = null;
+        }
+        var totalLen = pathEl.getTotalLength();
+        packetHalo.setAttribute('fill', color);
+        packetHalo.setAttribute('fill-opacity', '0.28');
+        packetCore.setAttribute('fill', color);
+        packetHalo.classList.add('visible');
+        packetCore.classList.add('visible');
+
+        if (isReducedMotion()) {
+          var mid = pathEl.getPointAtLength(totalLen * 0.55);
+          packetHalo.setAttribute('cx', mid.x);
+          packetHalo.setAttribute('cy', mid.y);
+          packetCore.setAttribute('cx', mid.x);
+          packetCore.setAttribute('cy', mid.y);
+          return;
+        }
+
+        triggerArrivalHalo(targetNodeId, color);
+
+        var start = performance.now();
+        var duration = 1250;
+        function tick(now) {
+          if (isReducedMotion()) {
+            var staticPt = pathEl.getPointAtLength(totalLen * 0.55);
+            packetHalo.setAttribute('cx', staticPt.x);
+            packetHalo.setAttribute('cy', staticPt.y);
+            packetCore.setAttribute('cx', staticPt.x);
+            packetCore.setAttribute('cy', staticPt.y);
+            animRaf = null;
+            return;
+          }
+          var t = ((now - start) % duration) / duration;
+          var pt = pathEl.getPointAtLength(t * totalLen);
+          packetHalo.setAttribute('cx', pt.x);
+          packetHalo.setAttribute('cy', pt.y);
+          packetCore.setAttribute('cx', pt.x);
+          packetCore.setAttribute('cy', pt.y);
+          animRaf = requestAnimationFrame(tick);
+        }
+        animRaf = requestAnimationFrame(tick);
+      }
+
+      function renderActiveWires() {
+        wiresLayer.innerHTML = '';
+        badgesLayer.innerHTML = '';
+
+        var sc = currentScenario();
+        var activePathEl = null;
+        var activeStep = sc.steps[state.stepIdx];
+        var activeColor = CHANNEL_COLOR[activeStep.ch];
+
+        var edgeCounts = Object.create(null);
+        sc.steps.forEach(function (st) {
+          var k = st.from + '->' + st.to;
+          edgeCounts[k] = (edgeCounts[k] || 0) + 1;
+        });
+        var edgeSeen = Object.create(null);
+
+        // Draw non-active steps first, current step on top
+        var order = [];
+        sc.steps.forEach(function (st, idx) {
+          if (idx !== state.stepIdx) order.push({ st: st, idx: idx });
+        });
+        order.push({ st: activeStep, idx: state.stepIdx });
+
+        order.forEach(function (entry) {
+          var st = entry.st;
+          var idx = entry.idx;
+          var color = CHANNEL_COLOR[st.ch];
+          var cls = 'wire-active';
+          if (idx === state.stepIdx) cls += ' is-current';
+          else if (idx < state.stepIdx) cls += ' is-visited';
+
+          var p = svgEl('path', {
+            class: cls,
+            d: edgePath(st.from, st.to),
+            stroke: color,
+            'marker-end': 'url(#arr-' + st.ch + ')',
+          });
+          wiresLayer.appendChild(p);
+          if (idx === state.stepIdx) activePathEl = p;
+
+          var k = st.from + '->' + st.to;
+          var totalOnEdge = edgeCounts[k];
+          var posIdx = edgeSeen[k] || 0;
+          edgeSeen[k] = posIdx + 1;
+          var t = totalOnEdge > 1 ? (0.36 + posIdx * 0.24) : 0.48;
+          var pt = p.getPointAtLength(p.getTotalLength() * t);
+
+          var bg = svgEl('g', {
+            class: 'wire-step-badge' + (idx === state.stepIdx ? ' is-current' : ''),
+          });
+          bg.appendChild(svgEl('rect', {
+            x: pt.x - 9,
+            y: pt.y - 9,
+            width: 18,
+            height: 18,
+            rx: 9,
+            ry: 9,
+            stroke: color,
+          }));
+          var txt = svgEl('text', {
+            x: pt.x,
+            y: pt.y,
+            fill: idx === state.stepIdx ? color : '#cfc6b6',
+          });
+          txt.textContent = String(idx + 1);
+          bg.appendChild(txt);
+          badgesLayer.appendChild(bg);
+        });
+
+        if (activePathEl) {
+          animatePacketAlong(activePathEl, activeColor, activeStep.to);
+        }
+      }
+
+      function highlightNodes() {
+        var sc = currentScenario();
+        var inScenario = Object.create(null);
+        sc.steps.forEach(function (st) {
+          inScenario[st.from] = true;
+          inScenario[st.to] = true;
+        });
+        var cur = sc.steps[state.stepIdx];
+
+        nodesLayer.querySelectorAll('.node-group').forEach(function (g) {
+          var id = g.getAttribute('data-node');
+          var node = nodeMap[id];
+          var box = g.querySelector('.node-box');
+          var rolePill = g.querySelector('.node-role-pill');
+          var isFrom = id === cur.from;
+          var isTo = id === cur.to;
+
+          g.classList.toggle('is-dimmed', !inScenario[id]);
+          g.classList.toggle('is-in-scenario', Boolean(inScenario[id]));
+          g.classList.toggle('is-active', isFrom || isTo);
+          g.classList.toggle('is-selected', id === state.selectedNodeId);
+
+          if (isFrom && isTo) rolePill.textContent = 'SELF';
+          else if (isFrom) rolePill.textContent = 'FROM';
+          else if (isTo) rolePill.textContent = 'TO';
+          else rolePill.textContent = '';
+
+          if (isFrom || isTo) {
+            box.style.stroke = CHANNEL_COLOR[cur.ch];
+            rolePill.setAttribute('fill', CHANNEL_COLOR[cur.ch]);
+          } else if (id === state.selectedNodeId) {
+            box.style.stroke = CHANNEL_COLOR[node.ch];
+          } else {
+            box.style.stroke = '';
+          }
+        });
+      }
+
+      function renderStepInspector() {
+        var sc = currentScenario();
+        var st = sc.steps[state.stepIdx];
+        var chInfo = CHANNEL_BADGE[st.ch];
+        var fromNode = nodeMap[st.from];
+        var toNode = nodeMap[st.to];
+
+        stepCounterEl.textContent = 'Step ' + (state.stepIdx + 1) + ' / ' + sc.steps.length;
+
+        document.getElementById('step-inspector').innerHTML =
+          '<div class="inspector-kicker">' +
+            '<span>Active handoff step</span>' +
+            '<span class="badge ' + chInfo.cls + '">' + escapeHtml(chInfo.label) + '</span>' +
+          '</div>' +
+          '<h3 class="inspector-title">' + escapeHtml(st.title) + '</h3>' +
+          '<p class="inspector-summary">' + escapeHtml(st.detail) + '</p>' +
+          '<dl class="kv-list">' +
+            '<div class="kv-row"><dt>Signal hop</dt><dd><strong>' + escapeHtml(fromNode.title) + '</strong> to <strong>' + escapeHtml(toNode.title) + '</strong></dd></div>' +
+            '<div class="kv-row"><dt>Contract</dt><dd>' + escapeHtml(st.contract) + '</dd></div>' +
+            '<div class="kv-row"><dt>Code</dt><dd><div class="link-list">' + st.files.map(linkHtml).join('') + '</div></dd></div>' +
+          '</dl>';
+      }
+
+      function renderNodeInspectorHtml(node) {
+        var chInfo = CHANNEL_BADGE[node.ch];
+        return '<div class="inspector-kicker">' +
+            '<span>Selected component</span>' +
+            '<span class="badge ' + chInfo.cls + '">' + escapeHtml(chInfo.label) + '</span>' +
+          '</div>' +
+          '<h3 class="inspector-title">' + escapeHtml(node.title) + '</h3>' +
+          '<p class="inspector-summary">' + escapeHtml(node.role) + '</p>' +
+          '<dl class="kv-list">' +
+            '<div class="kv-row"><dt>Runtime</dt><dd>' + escapeHtml(node.runtime) + '</dd></div>' +
+            '<div class="kv-row"><dt>Sources</dt><dd><div class="link-list">' + node.files.map(linkHtml).join('') + '</div></dd></div>' +
+          '</dl>';
+      }
+
+      function renderNodeInspector() {
+        var node = nodeMap[state.selectedNodeId] || NODES[0];
+        document.getElementById('node-inspector').innerHTML = renderNodeInspectorHtml(node);
+      }
+
+      function renderMobileNodeDetail() {
+        var node = nodeMap[state.selectedNodeId] || NODES[0];
+        mNodePickerEl.value = node.id;
+        mSelectedBadgeEl.textContent = node.title;
+        mSelectedBadgeEl.className = 'badge ' + CHANNEL_BADGE[node.ch].cls;
+        mNodeDetailEl.innerHTML =
+          '<p class="inspector-summary">' + escapeHtml(node.role) + '</p>' +
+          '<dl class="kv-list">' +
+            '<div class="kv-row"><dt>Runtime</dt><dd>' + escapeHtml(node.runtime) + '</dd></div>' +
+            '<div class="kv-row"><dt>Sources</dt><dd><div class="link-list">' + node.files.map(linkHtml).join('') + '</div></dd></div>' +
+          '</dl>';
+      }
+
+      function renderMobileFlow() {
+        var sc = currentScenario();
+        var st = sc.steps[state.stepIdx];
+        var chInfo = CHANNEL_BADGE[st.ch];
+        var color = CHANNEL_COLOR[st.ch];
+        var fromNode = nodeMap[st.from];
+        var toNode = nodeMap[st.to];
+
+        var nextActCta = '';
+        if (sc.nextActId && state.stepIdx === sc.steps.length - 1) {
+          nextActCta = '<button type="button" class="act-continue-btn" id="m-continue-act">' + escapeHtml(sc.nextActLabel || 'Continue to next act') + '</button>';
+        }
+
+        mActiveStepEl.innerHTML =
+          '<div class="inspector-kicker">' +
+            '<span>Step ' + (state.stepIdx + 1) + ' of ' + sc.steps.length + '</span>' +
+            '<span class="badge ' + chInfo.cls + '">' + escapeHtml(chInfo.label) + '</span>' +
+          '</div>' +
+          '<h3 class="inspector-title">' + escapeHtml(st.title) + '</h3>' +
+          '<div class="m-handoff-rail">' +
+            '<button type="button" class="m-endpoint" data-pick-node="' + escapeHtml(fromNode.id) + '">' +
+              '<span class="m-endpoint-zone">' + escapeHtml(ZONE_NAMES[fromNode.zone]) + '</span>' +
+              '<span class="m-endpoint-name">' + escapeHtml(fromNode.title) + '</span>' +
+            '</button>' +
+            '<div class="m-rail-track" aria-hidden="true">' +
+              '<div class="m-rail-line" style="background:' + color + ';border-color:' + color + '"></div>' +
+              '<span class="m-rail-pulse"></span>' +
+            '</div>' +
+            '<button type="button" class="m-endpoint is-target" data-pick-node="' + escapeHtml(toNode.id) + '" style="border-color:' + color + '">' +
+              '<span class="m-endpoint-zone">' + escapeHtml(ZONE_NAMES[toNode.zone]) + '</span>' +
+              '<span class="m-endpoint-name">' + escapeHtml(toNode.title) + '</span>' +
+            '</button>' +
+          '</div>' +
+          '<p class="inspector-summary">' + escapeHtml(st.detail) + '</p>' +
+          '<dl class="kv-list">' +
+            '<div class="kv-row"><dt>Contract</dt><dd>' + escapeHtml(st.contract) + '</dd></div>' +
+            '<div class="kv-row"><dt>Code</dt><dd><div class="link-list">' + st.files.map(linkHtml).join('') + '</div></dd></div>' +
+          '</dl>' +
+          nextActCta;
+
+        var mContBtn = document.getElementById('m-continue-act');
+        if (mContBtn && sc.nextActId) {
+          mContBtn.addEventListener('click', function () {
+            state.playing = false;
+            syncAutoplay();
+            selectScenario(sc.nextActId);
+          });
+        }
+
+        mActiveStepEl.querySelectorAll('[data-pick-node]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            state.selectedNodeId = btn.getAttribute('data-pick-node');
+            renderNodeInspector();
+            renderMobileNodeDetail();
+            highlightNodes();
+            document.getElementById('m-node-drawer').open = true;
+          });
+        });
+
+        mHopRailEl.innerHTML = '';
+        sc.steps.forEach(function (step, idx) {
+          var fN = nodeMap[step.from];
+          var tN = nodeMap[step.to];
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'm-hop-row';
+          if (idx === state.stepIdx) btn.setAttribute('aria-current', 'step');
+          btn.innerHTML =
+            '<span class="m-hop-num">' + (idx + 1) + '</span>' +
+            '<span class="m-hop-main">' +
+              '<strong>' + escapeHtml(step.title) + '</strong>' +
+              '<span>' + escapeHtml(fN.title) + ' -> ' + escapeHtml(tN.title) + '</span>' +
+            '</span>' +
+            '<span class="ch-dot dot-' + step.ch + '"></span>';
+          btn.addEventListener('click', function () {
+            state.playing = false;
+            syncAutoplay();
+            state.stepIdx = idx;
+            state.selectedNodeId = step.to;
+            updateExhibit();
+          });
+          mHopRailEl.appendChild(btn);
+        });
+
+        renderMobileNodeDetail();
+      }
+
+      function initMobileNodePicker() {
+        mNodePickerEl.innerHTML = '';
+        NODES.forEach(function (n) {
+          var opt = document.createElement('option');
+          opt.value = n.id;
+          opt.textContent = n.title + ' (' + ZONE_NAMES[n.zone] + ')';
+          mNodePickerEl.appendChild(opt);
+        });
+        mNodePickerEl.addEventListener('change', function () {
+          state.selectedNodeId = mNodePickerEl.value;
+          renderNodeInspector();
+          renderMobileNodeDetail();
+          highlightNodes();
+        });
+      }
+
+      function updateExhibit() {
+        syncTabsSelection();
+        renderScenarioBrief();
+        renderStepStrip();
+        renderActiveWires();
+        highlightNodes();
+        renderStepInspector();
+        renderNodeInspector();
+        renderMobileFlow();
+      }
+
+      function stepBy(delta) {
+        var sc = currentScenario();
+        state.stepIdx = (state.stepIdx + delta + sc.steps.length) % sc.steps.length;
+        state.selectedNodeId = sc.steps[state.stepIdx].to;
+        updateExhibit();
+      }
+
+      function syncAutoplay() {
+        clearInterval(timerId);
+        playBtn.setAttribute('aria-pressed', state.playing ? 'true' : 'false');
+        playBtn.textContent = state.playing ? 'Playing' : 'Play trace';
+        if (state.playing) {
+          timerId = setInterval(function () {
+            stepBy(1);
+          }, 3200);
+        }
+      }
+
+      document.getElementById('btn-prev').addEventListener('click', function () {
+        state.playing = false;
+        syncAutoplay();
+        stepBy(-1);
+      });
+      document.getElementById('btn-next').addEventListener('click', function () {
+        state.playing = false;
+        syncAutoplay();
+        stepBy(1);
+      });
+      playBtn.addEventListener('click', function () {
+        state.playing = !state.playing;
+        syncAutoplay();
+      });
+
+      document.addEventListener('keydown', function (ev) {
+        var tag = ev.target && ev.target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (ev.key === 'ArrowRight') {
+          ev.preventDefault();
+          state.playing = false;
+          syncAutoplay();
+          stepBy(1);
+        } else if (ev.key === 'ArrowLeft') {
+          ev.preventDefault();
+          state.playing = false;
+          syncAutoplay();
+          stepBy(-1);
+        } else if (ev.key === ' ' && tag !== 'BUTTON' && tag !== 'A' && tag !== 'SUMMARY' && !ev.target.closest('.node-group')) {
+          ev.preventDefault();
+          state.playing = !state.playing;
+          syncAutoplay();
+        }
+      });
+
+      if (reducedMotionQuery.addEventListener) {
+        reducedMotionQuery.addEventListener('change', function () {
+          if (isReducedMotion() && state.playing) {
+            state.playing = false;
+            syncAutoplay();
+          }
+          renderActiveWires();
+        });
+      }
+
+      // Auto-open progressively disclosed reference panels when targeted by topnav or hash
+      function openPanelForHash(hash) {
+        if (hash === '#boundaries') {
+          document.getElementById('boundaries-disclosure').open = true;
+        } else if (hash === '#platform-split') {
+          document.getElementById('split-disclosure').open = true;
+        } else if (hash === '#commands') {
+          document.getElementById('commands-disclosure').open = true;
+        }
+      }
+
+      document.querySelectorAll('.topnav a').forEach(function (a) {
+        a.addEventListener('click', function () {
+          openPanelForHash(a.getAttribute('href'));
+        });
+      });
+      window.addEventListener('hashchange', function () {
+        openPanelForHash(window.location.hash);
+      });
+
+      var INLINE_REPO_MAP = {
+        'src/backend/worker.ts': 'src/backend/worker.ts',
+        'src/backend/localAdapter.ts': 'src/backend/localAdapter.ts',
+        '.env.production': '.env.production',
+        'getStreamData.ts': 'src/lib/modules/getStreamData.ts',
+        'core.ts': 'src/lib/modules/resolver/core.ts',
+        'capacitorTransport.ts': 'src/lib/modules/resolver/capacitorTransport.ts',
+        'lookahead.ts': 'src/lib/modules/resolver/lookahead.ts',
+        'PlaybackService.kt': 'android/app/src/main/java/dev/m14u/app/PlaybackService.kt',
+        'offline.html': 'public/offline.html',
+        'playerStore.ts': 'src/stores/playerStore.ts',
+        'search.ts': 'src/lib/stores/search.ts',
+        'jiosaavn.ts': 'src/services/jiosaavn.ts',
+        'catalogStore': 'src/stores/catalogStore.ts',
+      };
+
+      function formatInlineTextWithLinks(text) {
+        var keys = Object.keys(INLINE_REPO_MAP).sort(function (a, b) { return b.length - a.length; });
+        var pattern = new RegExp('(' + keys.map(function (k) {
+          return k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        }).join('|') + ')', 'g');
+        var out = '';
+        var last = 0;
+        var match;
+        while ((match = pattern.exec(text)) !== null) {
+          if (match.index > last) {
+            out += escapeHtml(text.slice(last, match.index));
+          }
+          var token = match[0];
+          var repoPath = INLINE_REPO_MAP[token];
+          out += '<a class="inline-code-link" data-repo-path="' + escapeHtml(repoPath) + '" href="' + escapeHtml(buildFileHref(repoPath)) + '">' + escapeHtml(token) + '</a>';
+          last = pattern.lastIndex;
+        }
+        if (last < text.length) {
+          out += escapeHtml(text.slice(last));
+        }
+        return out;
+      }
+
+      // Section 3: Web vs APK split
+      function renderSplit() {
+        var data = SPLIT_DATA[state.splitMode];
+        document.getElementById('mode-apk').setAttribute('aria-pressed', state.splitMode === 'apk' ? 'true' : 'false');
+        document.getElementById('mode-web').setAttribute('aria-pressed', state.splitMode === 'web' ? 'true' : 'false');
+        document.getElementById('split-note').textContent = data.note;
+
+        var colsEl = document.getElementById('split-columns');
+        colsEl.innerHTML = data.cols.map(function (col) {
+          return '<div class="split-col">' +
+            '<h3>' + escapeHtml(col.title) + col.badge + '</h3>' +
+            '<ul class="route-list">' +
+            col.items.map(function (item) {
+              return '<li class="route-item">' +
+                '<strong>' + escapeHtml(item.k) + '</strong>' +
+                '<span>' + formatInlineTextWithLinks(item.v) + '</span>' +
+              '</li>';
+            }).join('') +
+            '</ul></div>';
+        }).join('');
+      }
+
+      document.getElementById('mode-apk').addEventListener('click', function () {
+        state.splitMode = 'apk';
+        renderSplit();
+      });
+      document.getElementById('mode-web').addEventListener('click', function () {
+        state.splitMode = 'web';
+        renderSplit();
+      });
+
+      // Section 4: Where to edit map
+      var FILTER_OPTS = [
+        { id: 'all', label: 'All Layers' },
+        { id: 'pages', label: 'Pages JS (No APK)' },
+        { id: 'resolver', label: 'Resolver v2 (No APK)' },
+        { id: 'native', label: 'APK Rebuild' },
+        { id: 'edge', label: 'Cloud APIs' },
+        { id: 'debug', label: 'Android Debug' },
+      ];
+
+      function renderFolderTree() {
+        var el = document.getElementById('folder-list');
+        el.innerHTML = '';
+        FOLDERS.forEach(function (f) {
+          var term = f.path.replace(/\/$/, '');
+          var row = document.createElement('div');
+          row.className = 'dir-item' + (state.editQuery.trim().toLowerCase() === term.toLowerCase() ? ' is-active' : '');
+
+          var filterBtn = document.createElement('button');
+          filterBtn.type = 'button';
+          filterBtn.className = 'dir-filter-btn';
+          filterBtn.innerHTML = '<code>' + escapeHtml(f.path) + '</code><span>' + escapeHtml(f.desc) + '</span>';
+          filterBtn.addEventListener('click', function () {
+            var input = document.getElementById('edit-search');
+            state.editQuery = state.editQuery === term ? '' : term;
+            input.value = state.editQuery;
+            renderFolderTree();
+            renderEditCards();
+          });
+
+          var openLink = document.createElement('a');
+          openLink.className = 'dir-open-link';
+          openLink.setAttribute('data-repo-path', f.path);
+          openLink.setAttribute('href', buildFileHref(f.path));
+          openLink.setAttribute('title', 'Open ' + f.path + ' in ' + (EDITOR_LABELS[state.editorScheme] || 'VS Code'));
+          openLink.textContent = 'Open';
+
+          row.appendChild(filterBtn);
+          row.appendChild(openLink);
+          el.appendChild(row);
+        });
+      }
+
+      function renderEditFilters() {
+        var el = document.getElementById('edit-filters');
+        el.innerHTML = '';
+        FILTER_OPTS.forEach(function (opt) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'filter-btn';
+          btn.setAttribute('aria-pressed', state.editFilter === opt.id ? 'true' : 'false');
+          btn.textContent = opt.label;
+          btn.addEventListener('click', function () {
+            state.editFilter = opt.id;
+            renderEditFilters();
+            renderEditCards();
+          });
+          el.appendChild(btn);
+        });
+      }
+
+      function boundaryBadgeClass(b) {
+        if (b === 'pages') return 'badge-pages';
+        if (b === 'resolver') return 'badge-resolver';
+        if (b === 'native') return 'badge-native';
+        if (b === 'debug') return 'badge-guard';
+        return 'badge-edge';
+      }
+
+      function renderEditCards() {
+        var q = state.editQuery.trim().toLowerCase();
+        var filtered = EDIT_TARGETS.filter(function (item) {
+          if (state.editFilter !== 'all' && item.boundary !== state.editFilter) return false;
+          if (!q) return true;
+          return (
+            item.title.toLowerCase().includes(q) ||
+            item.why.toLowerCase().includes(q) ||
+            item.cmd.toLowerCase().includes(q) ||
+            item.files.some(function (f) { return f.toLowerCase().includes(q); })
+          );
+        });
+
+        var container = document.getElementById('edit-cards');
+        if (!filtered.length) {
+          container.innerHTML = '<div class="edit-card"><p>No matching edit targets. Clear search or switch boundary filter.</p></div>';
+          return;
+        }
+        container.innerHTML = filtered.map(function (item) {
+          return '<article class="edit-card">' +
+            '<div class="edit-card-top">' +
+              '<h3>' + escapeHtml(item.title) + '</h3>' +
+              '<span class="badge ' + boundaryBadgeClass(item.boundary) + '">' + escapeHtml(item.boundaryLabel) + '</span>' +
+            '</div>' +
+            '<p>' + escapeHtml(item.why) + '</p>' +
+            '<div class="link-list">' + item.files.map(linkHtml).join('') + '</div>' +
+            '<div class="cmd-line"><code>' + escapeHtml(item.cmd) + '</code>' +
+              '<button type="button" class="copy-chip" data-copy="' + escapeHtml(item.cmd) + '">Copy</button>' +
+            '</div>' +
+          '</article>';
+        }).join('');
+      }
+
+      document.getElementById('edit-search').addEventListener('input', function (ev) {
+        state.editQuery = ev.target.value;
+        renderFolderTree();
+        renderEditCards();
+      });
+
+      // Section 5: Commands
+      function renderCommands() {
+        var el = document.getElementById('cmd-groups');
+        el.innerHTML = COMMAND_GROUPS.map(function (group) {
+          return '<article class="cmd-group">' +
+            '<h3>' + escapeHtml(group.title) + '</h3>' +
+            group.items.map(function (item) {
+              return '<div class="cmd-row">' +
+                '<div class="cmd-label"><span>' + escapeHtml(item.label) + '</span></div>' +
+                '<div class="cmd-line"><code>' + escapeHtml(item.cmd) + '</code>' +
+                  '<button type="button" class="copy-chip" data-copy="' + escapeHtml(item.cmd) + '">Copy</button>' +
+                '</div>' +
+              '</div>';
+            }).join('') +
+          '</article>';
+        }).join('');
+      }
+
+      // Editor link launcher controls
+      var editorConfigBtn = document.getElementById('btn-editor-config');
+      var editorDrawer = document.getElementById('editor-drawer');
+      var editorSchemeSel = document.getElementById('editor-scheme');
+      var editorRootInput = document.getElementById('editor-root');
+      var editorResetBtn = document.getElementById('btn-editor-reset');
+
+      editorConfigBtn.addEventListener('click', function () {
+        var nextOpen = editorDrawer.hidden;
+        editorDrawer.hidden = !nextOpen;
+        editorConfigBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      });
+
+      editorSchemeSel.addEventListener('change', function () {
+        state.editorScheme = editorSchemeSel.value;
+        writeStoredPref('m14u-doc-editor-scheme', state.editorScheme);
+        refreshAllCodeLinks();
+      });
+
+      editorRootInput.addEventListener('input', function () {
+        var val = editorRootInput.value.trim();
+        state.repoRoot = val || detectDefaultRepoRoot();
+        writeStoredPref('m14u-doc-repo-root', val);
+        refreshAllCodeLinks();
+      });
+
+      editorResetBtn.addEventListener('click', function () {
+        state.editorScheme = 'vscode';
+        state.repoRoot = detectDefaultRepoRoot();
+        writeStoredPref('m14u-doc-editor-scheme', '');
+        writeStoredPref('m14u-doc-repo-root', '');
+        refreshAllCodeLinks();
+        showToast('Editor links reset to ' + state.repoRoot);
+      });
+
+      document.body.addEventListener('click', function (ev) {
+        var copyBtn = ev.target.closest('[data-copy]');
+        if (copyBtn) {
+          copyText(copyBtn.getAttribute('data-copy'));
+          return;
+        }
+        var repoLink = ev.target.closest('a[data-repo-path]');
+        if (repoLink && state.editorScheme !== 'browser') {
+          showToast('Opening ' + repoLink.getAttribute('data-repo-path') + ' in ' + (EDITOR_LABELS[state.editorScheme] || 'VS Code'));
+        }
+      });
+
+      // Initialize responsive disclosure defaults & UI
+      document.getElementById('folders-disclosure').open = window.innerWidth >= 920;
+      if (window.location.hash) openPanelForHash(window.location.hash);
+
+      renderStaticNodes();
+      initMobileNodePicker();
+      initTabs();
+      updateExhibit();
+      syncAutoplay();
+      renderSplit();
+      renderFolderTree();
+      renderEditFilters();
+      renderEditCards();
+      renderCommands();
+      refreshAllCodeLinks();
+    })();
+  </script>
+</body>
+</html>
