@@ -24,7 +24,6 @@ Both `/api/<route>` and `/<route>` map to `CATALOG_ROUTES`:
 - **Browse and compatibility routes** (a handler's presence does not imply an active UI screen for every route):
   - `album`, `artist`, `channel`, `gallery`, `playlist` (`?id=...`, `all=true`) -> Innertube browse handlers used by [`web/src/lib/stores/list.ts`](../lib/stores/list.ts) and legacy links.
   - `similar` (`?title=...&artist=...&limit=...`, optional `LASTFM_API_KEY`) and `subfeed` (`?id=...`) -> compatibility handlers ([`getSimilar.ts`](getSimilar.ts), [`getSubFeed.ts`](getSubFeed.ts)).
-  - Outside this Worker, [`netlify/edge-functions/search-suggestions.ts`](../../../netlify/edge-functions/search-suggestions.ts) still serves `/search-suggestions` for Netlify edge compatibility.
 
 ## Verify and docs
 

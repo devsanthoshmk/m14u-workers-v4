@@ -17,7 +17,6 @@ Start here to find the code that owns a screen, an API request, or playback. Rea
 - [Android guide](CAPACITOR.md) and [signed resolver guide](LIVE-RESOLVER-SETUP.md): APKs, device checks, signing, and resolver updates.
 - [Console API](CONSOLE-API.md) and [console internals](CONSOLE-API-INTERNALS.md): Use or change the `window.m14u` testing commands.
 - [Scripts](../scripts/README.md) and [workflows](../../.github/workflows/): Local checks and release automation.
-- [Netlify](../netlify/AGENTS.md): Separate search-suggestions compatibility endpoint, outside the Pages and Worker setup.
 - [Maintenance](MAINTENANCE.md) and [agent guide](../AGENTS.md): Cross-layer changes, credentials, and verification rules. [Agent tooling](../../.agents/README.md) lives at the repository root.
 
 ## Historical notes
