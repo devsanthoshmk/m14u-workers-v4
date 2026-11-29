@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'jiosaavn-api/**'
+      - 'm14u/jiosaavn-api/**'
       - '.github/workflows/jiosaavn.yml'
 
 concurrency:
@@ -22,6 +22,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: m14u
     env:
       VERCEL_ORG_ID: team_77ILB8M64NwJoweSmdODHF4j
       VERCEL_PROJECT_ID: prj_hiUfWODFRDUHdoq8geEVrAYflrNy

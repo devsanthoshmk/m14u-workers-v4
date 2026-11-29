@@ -7,9 +7,9 @@ on:
   push:
     branches: [main]
     paths:
-      - 'package.json'
-      - 'src/lib/modules/resolver/**'
-      - 'scripts/resolver-*'
+      - 'm14u/package.json'
+      - 'm14u/web/src/lib/modules/resolver/**'
+      - 'm14u/scripts/resolver-*'
       - '.github/workflows/youtubei-sync.yml'
 
 concurrency:
@@ -23,6 +23,9 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: m14u
     # contents: write is required for peter-evans/create-pull-request to push the chore/youtubei-sync PR branch;
     # this job never pushes to main and never receives signing secrets.
     permissions:
@@ -39,12 +42,14 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           version: 10.28.1
+          package_json_file: m14u/package.json
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: pnpm
+          cache-dependency-path: m14u/pnpm-lock.yaml
 
       - name: Check npm for newer youtubei.js release
         id: check-version
@@ -148,8 +153,8 @@ jobs:
           base: main
           delete-branch: true
           add-paths: |
-            package.json
-            pnpm-lock.yaml
+            m14u/package.json
+            m14u/pnpm-lock.yaml
           commit-message: ${{ steps.check-version.outputs.pr_title }}
           title: ${{ steps.check-version.outputs.pr_title }}
           body: |
@@ -175,12 +180,16 @@ jobs:
       vars.RESOLVER_V2_KEY_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: m14u
     permissions:
       contents: write
 
     steps:
       - name: Check signing key configuration
         id: signing-config
+        working-directory: .
         env:
           RESOLVER_V2_KEY_ID: ${{ vars.RESOLVER_V2_KEY_ID }}
           RESOLVER_V2_PRIVATE_KEY: ${{ secrets.RESOLVER_V2_PRIVATE_KEY }}
@@ -203,6 +212,7 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           version: 10.28.1
+          package_json_file: m14u/package.json
 
       - name: Set up Node.js
         if: steps.signing-config.outputs.enabled == 'true'
@@ -210,6 +220,7 @@ jobs:
         with:
           node-version: '22'
           cache: pnpm
+          cache-dependency-path: m14u/pnpm-lock.yaml
 
       - name: Install dependencies
         if: steps.signing-config.outputs.enabled == 'true'
@@ -316,6 +327,7 @@ jobs:
 
       - name: Clean up temporary signing key
         if: always() && steps.signing-config.outputs.enabled == 'true'
+        working-directory: .
         run: rm -rf "${RUNNER_TEMP}"/m14u-v2-key-*
 
       - name: Verify v2 bundle SHA-256 and pinned signature
@@ -411,7 +423,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: resolvers-v2-bundle
-          path: dist-resolver/resolvers/v2
+          path: m14u/dist-resolver/resolvers/v2
           if-no-files-found: error
 
       - name: Publish signed resolver source for Workers Builds and the Pages compatibility mirror

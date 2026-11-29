@@ -1,0 +1,23 @@
+# Stream resolver (`web/src/lib/modules/resolver/`)
+
+This module owns environment-agnostic YouTube stream extraction, isolated QuickJS player-script evaluation, legacy foreground Android transport, and bounded lookahead pre-resolution. See [`lib/modules/AGENTS.md`](../AGENTS.md) for resolver invariants and [`playback/`](../playback/README.md) for queue/bridge coordination.
+
+## Entry points and ownership
+
+- [`core.ts`](core.ts) — `resolveYouTubeStreams` and `configureYouTubeEvaluator`. Runs `youtubei.js/web` with a `VISIONOS` Innertube fast path (30-minute per-`fetch` `visitorData` cache) and lazy `Player` fallback (`TV`, `TV_EMBEDDED`, `MWEB`), suppressing `youtubei.js` logs (`Log.Level.NONE`) and rejecting non-HTTPS, non-`.googlevideo.com`, `sabr=1`, and `enhanced_except_` URLs.
+- [`playerEvaluator.ts`](playerEvaluator.ts) — `createPlayerEvaluator`, running upstream player signature/n-transform scripts inside an isolated QuickJS WASM VM (`16 MiB` memory, `512 KiB` stack, `150 ms` deadline) with no host or bridge APIs exposed.
+- [`capacitorTransport.ts`](capacitorTransport.ts) — `createCapacitorFetch`, `capacitorFetch`, and `evaluatePlayerScript` for the legacy foreground Android path. Routes explicit `CapacitorHttp.request` calls (without patching global `fetch` or XHR) under strict YouTube HTTPS host, safe-header, payload-size, concurrency (`4`), and same-origin redirect (`max 3`) limits.
+- [`lookahead.ts`](lookahead.ts) — `createLookaheadManager`, `buildResolverKey`, and `computeSourceExpiryMs`. Pre-resolves up to 2 upcoming rows (`repeatMode`-aware, `45 s` freshness margin) and pushes `setResolvedSources` updates scoped to active `generation`.
+- [`abortSignal.ts`](abortSignal.ts) — `anyAbortSignal` and `timeoutAbortSignal` helpers with cleanup for older WebView runtimes.
+
+## Native v2 vs. legacy foreground paths
+
+- **Native headless v2 (capable Android APKs):** [`scripts/resolver-headless.ts`](../../../../../scripts/resolver-headless.ts) compiles `core.ts` and `playerEvaluator.ts` into the signed `androidx-js-1` bundle executed inside `JavaScriptSandbox` by [`ResolverEngine.kt`](../../../../../android/app/src/main/java/dev/m14u/app/ResolverEngine.kt). When `nativeYouTube` is advertised, [`resolveTrack.ts`](../resolveTrack.ts) returns `{ kind: 'native' }` and WebView `lookahead.ts` skips YouTube rows (`shouldResolve`), while still priming `jiosaavn:` rows if `saavnUnprimed` is `false`.
+- **Legacy foreground Android compatibility:** Older APKs without `nativeYouTube` run [`getStreamData.ts`](../getStreamData.ts) -> `capacitorTransport.ts` + `core.ts`, raced against the optional v1 Web Worker ([`liveResolver.ts`](../liveResolver.ts)), before falling back to `StreamExtractor` (`NewPipe`).
+- **Web browsers:** Do not resolve YouTube playback; web uses JioSaavn or Open Audio through [`getStreamData.ts`](../getStreamData.ts). There is no iOS app in this repo ([iOS readiness](../../../../../docs/IOS-READINESS.md)).
+
+## Canonical docs
+
+- [Architecture](../../../../../docs/ARCHITECTURE.md) — playback paths, v2 bridge contracts, and lookahead rules.
+- [Live resolver setup](../../../../../docs/LIVE-RESOLVER-SETUP.md) — v2 bundle signing, v1 legacy worker, and `pnpm test:resolver:smoke`.
+- [Android guide](../../../../../docs/CAPACITOR.md) and [`android/`](../../../../../android/README.md) — native `ResolverEngine` and `PlaybackService`.

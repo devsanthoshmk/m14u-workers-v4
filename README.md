@@ -1,35 +1,50 @@
 # M14U
 
-M14U is a personal project that shows how a music player comes together, from catalog search to web and Android playback. The website defaults to the unofficial JioSaavn catalog and can switch to Open Audio in Settings. Both use the same player and pages. The Android app uses YouTube search and native Media3 playback, with no catalog switch.
+M14U is a personal music player for the web and Android. You can search for tracks, build a playback queue, and revisit favorites and recently played songs. Both versions share the same React interface, but each plays audio in a way that fits its platform.
 
-This repository contains the React app, Cloudflare catalog Worker, and the JioSaavn service deployed from [`render/`](render/).
+**[Open the web player](https://m14u.pages.dev)** · **[Download the Android APK](https://github.com/devsanthoshmk/m14u-workers-v4/releases/latest/download/m14u.apk)**
+
+## Web and Android
+
+- **Web:** JioSaavn is the default catalog. Switch to Open Audio in Settings to browse music from sources such as Audius and Openverse. The website does not play YouTube tracks.
+- **Android:** The app searches YouTube by default. Its native player keeps playing and can advance the queue when the screen is off. JioSaavn is available as a fallback when YouTube playback fails. There is no iOS app yet.
+
+## How M14U works
+
+Cloudflare Pages hosts the shared React interface. The website opens it directly, and the Android app loads it through Capacitor. The Cloudflare Worker handles catalog requests and hosts the signed code Android uses to find playable YouTube audio. The Worker does not run that code or relay YouTube audio. Android does the work on the phone and plays audio through Media3.
+
+JioSaavn has two services. Vercel handles primary search. Render delivers audio and handles search if Vercel fails. The [JioSaavn guide](m14u/docs/jiosaavn/README.md) shows where each service lives and which parts of M14U use it.
+
+Keeping the interface and Android resolver separate from the native player means screen changes and signed resolver fixes can ship without a new APK. Changes to the native player or its interface with React still need an APK release.
+
+## Find your way around
+
+The project lives in [`m14u/`](m14u/README.md). Start with the [system guide](m14u/docs/README.md), or go straight to the [shared app](m14u/web/src/README.md), [catalog Worker](m14u/web/src/backend/README.md), or [Android code](m14u/android/README.md). The [architecture guide](m14u/docs/ARCHITECTURE.md) traces a search and a playback request across those parts.
 
 ## Run locally
 
+Use Node.js 22.12 or later and pnpm. From the repository root:
+
 ```bash
+cd m14u
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Vite serves the UI and mounts the Worker catalog API under `/api`. JioSaavn uses the hosted Render service by default. Search and playback still need network access.
+Vite serves the UI and mounts the Worker catalog API under `/api`. JioSaavn uses hosted services for search and audio. Search and playback still need network access.
 
 ## Build and test
+
+Run these from `m14u/`:
 
 ```bash
 pnpm build          # Static web build in dist/
 pnpm typecheck
 pnpm test:ui
 pnpm test:catalog
-node --test render/web.test.mjs
+node --test render/web.test.mjs jiosaavn-api/search.test.mjs
 pnpm lint
 pnpm android:build  # Requires the Android SDK and JDK
 ```
 
-## Documentation
-
-- [Setup and environment](docs/SETUP.md) — local development, hosting, and build configuration.
-- [Architecture](docs/ARCHITECTURE.md) — UI and state ownership, catalog requests, and playback on both platforms.
-- [Android](docs/CAPACITOR.md) — native plugins, APK builds, updates, and device checks.
-- [Live resolver setup](docs/LIVE-RESOLVER-SETUP.md) — optional signed updates to Android stream resolution.
-- [Console API](docs/CONSOLE-API.md) — browser testing through `window.m14u`.
-- [Agent guide](AGENTS.md) — code entry points and change checks.
+See the [setup guide](m14u/docs/SETUP.md) for environment variables and hosting, the [Android build guide](m14u/docs/CAPACITOR.md) for APKs and device checks, and the [project's AGENTS.md](m14u/AGENTS.md) for editing and verification rules.

@@ -5,7 +5,7 @@ services:
     plan: free
     branch: main
     autoDeployTrigger: commit
-    rootDir: render
+    rootDir: m14u/render
     buildCommand: bash build.sh
     startCommand: node --conditions=production start.mjs
     healthCheckPath: /healthz

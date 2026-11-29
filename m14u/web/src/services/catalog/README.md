@@ -1,0 +1,24 @@
+# Shared catalog client
+
+This folder owns catalog requests and search routing for the browser and Android WebView. The [catalog Worker](../../backend/README.md) handles those requests. The [JioSaavn adapter](../jiosaavn/README.md) talks to its own services for search and audio.
+
+## Worker client vs direct JioSaavn calls
+
+- [`apiClient.ts`](apiClient.ts) (`catalogApi`, `requestCatalogJson`, `buildCatalogApiUrl`) is the shared HTTP client for the Cloudflare Worker's `/api/*` endpoints. It prefixes paths with `API_BASE_URL` (`VITE_API_URL` in [`web/src/utils/constants.ts`](../../utils/constants.ts)), defaulting to relative `/api/*` for Vite dev middleware or same-origin hosting.
+- **What goes through `catalogApi`:** Open Audio and YouTube `search` / `search-suggestions`, `search-discovery`, `open-recommendations`, `stream`, `up-next`, `saavn-recommendations`, and list endpoints (`album`, `artist`, `playlist`, `channel`, `gallery`) called by [`web/src/lib/stores/list.ts`](../../lib/stores/list.ts).
+- JioSaavn search and audio use the [Vercel and Render services](../../../../docs/jiosaavn/README.md) directly. JioSaavn discovery can call the Worker for YouTube Music enrichment, and queue refills call `/api/saavn-recommendations`.
+
+## Modules
+
+- [`policy.ts`](policy.ts) (`resolveCatalogSearchRoute`): Chooses one of four search routes:
+  - `android-jiosaavn-fallback` — native F3 outage fallback (`useSaavnFallbackStore`) routes to `searchJioSaavn(..., { allowNative: true })` and triggers a recovery probe.
+  - `android-youtube` — Android default routes to `catalogApi` with `catalog=youtube`.
+  - `web-jiosaavn` — web default (`useCatalogStore`) searches JioSaavn directly and runs optional parallel discovery.
+  - `web-open-audio` — web Open Audio (`useCatalogStore`) searches the Worker's `MUSIC_CATALOG=open` catalog.
+- [`search.ts`](search.ts) (`searchCatalog`, `suggestCatalog`, `catalogSearchClient`): Executes the selected route, applies `rankSongsByLanguage`, and starts non-blocking `enrichSaavnSearch` (`saavnDiscovery.ts`) on `web-jiosaavn`.
+- [`types.ts`](types.ts) & [`index.ts`](index.ts): Shared search client types and barrel exports.
+
+## Main callers and docs
+
+- Start at the [search store](../../lib/stores/search.ts), [list store](../../lib/stores/list.ts), or [JioSaavn app modules](../jiosaavn/README.md) to trace callers.
+- Canonical docs: [Catalog metadata](../../../../docs/ARCHITECTURE.md#catalog-metadata), [System guide](../../../../docs/README.md).

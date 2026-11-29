@@ -25,11 +25,13 @@ dist-ssr
 
 .env
 /cookies-youtube-com.txt
+/m14u/cookies-youtube-com.txt
 /m14u.apk
+/m14u/m14u.apk
+/m14u/artifacts/
 .openchamber
 .agent
-/.vercel/
-/jiosaavn-api/.vercel/
+.vercel/
 dist-worker-assets/
 dist-worker-assets-*/
 .wrangler/

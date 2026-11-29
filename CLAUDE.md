@@ -1,3 +1,4 @@
-# M14U project instructions
+# Repository instructions
 
 @AGENTS.md
+@m14u/AGENTS.md
