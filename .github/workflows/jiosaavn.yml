@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'm14u/jiosaavn-api/**'
+      - 'm14u/jiosaavn/jiosaavn-api/**'
       - '.github/workflows/jiosaavn.yml'
 
 concurrency:
@@ -26,6 +26,7 @@ jobs:
       run:
         working-directory: m14u
     env:
+      JIOSAAVN_DIR: jiosaavn/jiosaavn-api
       VERCEL_ORG_ID: team_77ILB8M64NwJoweSmdODHF4j
       VERCEL_PROJECT_ID: prj_hiUfWODFRDUHdoq8geEVrAYflrNy
     steps:
@@ -38,20 +39,20 @@ jobs:
       - name: Check upstream main
         id: sync
         run: |
-          bash jiosaavn-api/sync-upstream.sh
-          if ! git diff --quiet -- jiosaavn-api/upstream; then
+          bash "$JIOSAAVN_DIR/sync-upstream.sh"
+          if ! git diff --quiet -- "$JIOSAAVN_DIR/upstream"; then
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Test adapter
         if: steps.sync.outputs.changed == 'true' || github.event_name != 'schedule'
-        run: docker run --rm --network none --read-only -v "$PWD/jiosaavn-api:/app:ro" -w /app node:24 node --test search.test.mjs audio.test.mjs
+        run: docker run --rm --network none --read-only -v "$PWD/$JIOSAAVN_DIR:/app:ro" -w /app node:24 node --test search.test.mjs audio.test.mjs
       - name: Deploy to Vercel
         if: steps.sync.outputs.changed == 'true' || github.event_name != 'schedule'
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           : "${VERCEL_TOKEN:?Set the VERCEL_TOKEN Actions secret}"
-          npx --yes vercel@54.4.1 deploy --cwd jiosaavn-api --scope devsanthoshmks-projects --prod --yes --token "$VERCEL_TOKEN"
+          npx --yes vercel@54.4.1 deploy --cwd "$JIOSAAVN_DIR" --scope devsanthoshmks-projects --prod --yes --token "$VERCEL_TOKEN"
           search_json=$(curl --retry 3 --retry-all-errors --max-time 20 -fsS "https://m14u-jiosaavn.vercel.app/api/search/songs?query=hello&limit=1&verify=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
           echo "$search_json" | jq -e '.success == true and (.data.results | length == 1)'
           song_id=$(echo "$search_json" | jq -r '.data.results[0].id')
@@ -69,6 +70,6 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- jiosaavn-api/upstream
-          git commit -m "chore(jiosaavn): sync upstream $(cut -c1-12 jiosaavn-api/upstream/REVISION)"
+          git add -- "$JIOSAAVN_DIR/upstream"
+          git commit -m "chore(jiosaavn): sync upstream $(cut -c1-12 "$JIOSAAVN_DIR/upstream/REVISION")"
           git push origin HEAD:main

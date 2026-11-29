@@ -1937,17 +1937,17 @@
         <article class="chain-stage stage-origin">
           <span class="stage-question">1. Where Android JS comes from</span>
           <h3>Live from Cloudflare Pages</h3>
-          <p><a class="code-link inline-code-link" data-repo-path="capacitor.config.ts" href="../capacitor.config.ts">capacitor.config.ts</a> points the APK WebView to <code>https://m14u.pages.dev</code> (or <code>CAPACITOR_DEBUG_URL</code> in dev). Only bridge-less <a class="code-link inline-code-link" data-repo-path="public/offline.html" href="../public/offline.html">offline.html</a> is stored on disk inside the APK.</p>
+          <p><a class="code-link inline-code-link" data-repo-path="capacitor.config.ts" href="../m14u/capacitor.config.ts">capacitor.config.ts</a> points the APK WebView to <code>https://m14u.pages.dev</code> (or <code>CAPACITOR_DEBUG_URL</code> in dev). Only bridge-less <a class="code-link inline-code-link" data-repo-path="public/offline.html" href="../m14u/public/offline.html">offline.html</a> is stored on disk inside the APK.</p>
         </article>
         <article class="chain-stage stage-run">
           <span class="stage-question">2. Where JS actually runs</span>
           <h3>WebView on screen, Sandbox off screen</h3>
-          <p>Foreground UI and the 6.5s YouTube resolver run in WebView JS. When screen-off suspends WebView, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackService.kt" href="../android/app/src/main/java/dev/m14u/app/PlaybackService.kt">PlaybackService</a> runs signed <strong>Resolver v2 JS</strong> inside API 26+ <code>JavaScriptSandbox</code>.</p>
+          <p>Foreground UI and the 6.5s YouTube resolver run in WebView JS. When screen-off suspends WebView, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackService.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/PlaybackService.kt">PlaybackService</a> runs signed <strong>Resolver v2 JS</strong> inside API 26+ <code>JavaScriptSandbox</code>.</p>
         </article>
         <article class="chain-stage stage-native">
           <span class="stage-question">3. Where JS hands off to native</span>
           <h3>NativePlayback into Media3 ExoPlayer</h3>
-          <p>WebView primes URLs through <a class="code-link inline-code-link" data-repo-path="src/plugins/NativePlayback.ts" href="../src/plugins/NativePlayback.ts">NativePlayback.loadQueue</a> and <code>setResolvedSources</code> into <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt" href="../android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt">PlaybackSourceRegistry</a>. Media3 ExoPlayer streams audio and owns lock-screen controls.</p>
+          <p>WebView primes URLs through <a class="code-link inline-code-link" data-repo-path="src/plugins/NativePlayback.ts" href="../m14u/web/src/plugins/NativePlayback.ts">NativePlayback.loadQueue</a> and <code>setResolvedSources</code> into <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt">PlaybackSourceRegistry</a>. Media3 ExoPlayer streams audio and owns lock-screen controls.</p>
         </article>
       </div>
     </section>
@@ -2099,11 +2099,11 @@
               <dl class="lane-rows">
                 <div class="lane-row">
                   <dt>Loaded from</dt>
-                  <dd><code>https://m14u.pages.dev</code> (via <a class="code-link inline-code-link" data-repo-path="capacitor.config.ts" href="../capacitor.config.ts">capacitor.config.ts</a>; dev uses <code>CAPACITOR_DEBUG_URL</code>)</dd>
+                  <dd><code>https://m14u.pages.dev</code> (via <a class="code-link inline-code-link" data-repo-path="capacitor.config.ts" href="../m14u/capacitor.config.ts">capacitor.config.ts</a>; dev uses <code>CAPACITOR_DEBUG_URL</code>)</dd>
                 </div>
                 <div class="lane-row">
                   <dt>Responsibilities</dt>
-                  <dd>React UI, Zustand stores, <a class="code-link inline-code-link" data-repo-path="src/lib/modules/getStreamData.ts" href="../src/lib/modules/getStreamData.ts">getStreamData.ts</a> (6.5s race), <a class="code-link inline-code-link" data-repo-path="src/lib/modules/resolver/core.ts" href="../src/lib/modules/resolver/core.ts">core.ts</a> + <a class="code-link inline-code-link" data-repo-path="src/lib/modules/resolver/capacitorTransport.ts" href="../src/lib/modules/resolver/capacitorTransport.ts">capacitorTransport.ts</a> + QuickJS WASM, <a class="code-link inline-code-link" data-repo-path="src/lib/modules/resolver/lookahead.ts" href="../src/lib/modules/resolver/lookahead.ts">lookahead.ts</a>, F1/F3 fallback</dd>
+                  <dd>React UI, Zustand stores, <a class="code-link inline-code-link" data-repo-path="src/lib/modules/getStreamData.ts" href="../m14u/web/src/lib/modules/getStreamData.ts">getStreamData.ts</a> (6.5s race), <a class="code-link inline-code-link" data-repo-path="src/lib/modules/resolver/core.ts" href="../m14u/web/src/lib/modules/resolver/core.ts">core.ts</a> + <a class="code-link inline-code-link" data-repo-path="src/lib/modules/resolver/capacitorTransport.ts" href="../m14u/web/src/lib/modules/resolver/capacitorTransport.ts">capacitorTransport.ts</a> + QuickJS WASM, <a class="code-link inline-code-link" data-repo-path="src/lib/modules/resolver/lookahead.ts" href="../m14u/web/src/lib/modules/resolver/lookahead.ts">lookahead.ts</a>, F1/F3 fallback</dd>
                 </div>
                 <div class="lane-row">
                   <dt>HTTP &amp; JS bounds</dt>
@@ -2128,15 +2128,15 @@
               <dl class="lane-rows">
                 <div class="lane-row">
                   <dt>Loaded from</dt>
-                  <dd>Pages <a class="code-link inline-code-link" data-repo-path="public/resolvers/v2/manifest.json" href="../public/resolvers/v2/manifest.json">/resolvers/v2/manifest.json</a> (<code>no-store</code>) + immutable <code>resolver.js</code> (&lt; 3 MB IIFE + inline QuickJS WASM)</dd>
+                  <dd>Pages <a class="code-link inline-code-link" data-repo-path="public/resolvers/v2/manifest.json" href="../m14u/public/resolvers/v2/manifest.json">/resolvers/v2/manifest.json</a> (<code>no-store</code>) + immutable <code>resolver.js</code> (&lt; 3 MB IIFE + inline QuickJS WASM)</dd>
                 </div>
                 <div class="lane-row">
                   <dt>Runtime</dt>
-                  <dd>API 26+ <code>AndroidX JavaScriptSandbox</code> inside <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackService.kt" href="../android/app/src/main/java/dev/m14u/app/PlaybackService.kt">PlaybackService</a> (64 MiB heap, 512 KiB return, 12s timeout)</dd>
+                  <dd>API 26+ <code>AndroidX JavaScriptSandbox</code> inside <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackService.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/PlaybackService.kt">PlaybackService</a> (64 MiB heap, 512 KiB return, 12s timeout)</dd>
                 </div>
                 <div class="lane-row">
                   <dt>Trust &amp; network</dt>
-                  <dd>ECDSA P-256 + SHA-256 pinned in <code>BuildConfig.RESOLVER_V2_PUBLIC_KEYS</code>; <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverEngine.kt" href="../android/app/src/main/java/dev/m14u/app/ResolverEngine.kt">ResolverHttpBroker</a> (public DNS, YT-only, 12 req / 12 MB)</dd>
+                  <dd>ECDSA P-256 + SHA-256 pinned in <code>BuildConfig.RESOLVER_V2_PUBLIC_KEYS</code>; <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverEngine.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/ResolverEngine.kt">ResolverHttpBroker</a> (public DNS, YT-only, 12 req / 12 MB)</dd>
                 </div>
                 <div class="lane-row">
                   <dt>Promotion rule</dt>
@@ -2161,7 +2161,7 @@
                 </div>
                 <div class="lane-row">
                   <dt>Runtime</dt>
-                  <dd>Foreground browser <code>Web Worker</code> (<a class="code-link inline-code-link" data-repo-path="scripts/resolver-worker.ts" href="../scripts/resolver-worker.ts">scripts/resolver-worker.ts</a> via <a class="code-link inline-code-link" data-repo-path="src/lib/modules/liveResolver.ts" href="../src/lib/modules/liveResolver.ts">liveResolver.ts</a>, 8s timeout)</dd>
+                  <dd>Foreground browser <code>Web Worker</code> (<a class="code-link inline-code-link" data-repo-path="scripts/resolver-worker.ts" href="../m14u/scripts/resolver-worker.ts">scripts/resolver-worker.ts</a> via <a class="code-link inline-code-link" data-repo-path="src/lib/modules/liveResolver.ts" href="../m14u/web/src/lib/modules/liveResolver.ts">liveResolver.ts</a>, 8s timeout)</dd>
                 </div>
                 <div class="lane-row">
                   <dt>HTTP bounds</dt>
@@ -2173,7 +2173,7 @@
                 </div>
                 <div class="lane-row">
                   <dt>Deploy trigger</dt>
-                  <dd><code>node scripts/build-resolver.mjs &lt;VER&gt; key.pem resolver.json</code> (<a class="code-link inline-code-link" data-repo-path="scripts/build-resolver.mjs" href="../scripts/build-resolver.mjs">build-resolver.mjs</a>)</dd>
+                  <dd><code>node scripts/build-resolver.mjs &lt;VER&gt; key.pem resolver.json</code> (<a class="code-link inline-code-link" data-repo-path="scripts/build-resolver.mjs" href="../m14u/scripts/build-resolver.mjs">build-resolver.mjs</a>)</dd>
                 </div>
               </dl>
             </article>
@@ -2186,11 +2186,11 @@
               <dl class="lane-rows">
                 <div class="lane-row">
                   <dt>Owned files</dt>
-                  <dd><a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/MainActivity.java" href="../android/app/src/main/java/dev/m14u/app/MainActivity.java">MainActivity.java</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt" href="../android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt">NativePlaybackPlugin.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackService.kt" href="../android/app/src/main/java/dev/m14u/app/PlaybackService.kt">PlaybackService.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt" href="../android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt">PlaybackSourceRegistry.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverEngine.kt" href="../android/app/src/main/java/dev/m14u/app/ResolverEngine.kt">ResolverEngine.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt" href="../android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt">ResolverBundleRepository.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt" href="../android/app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt">StreamExtractorPlugin.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/AppUpdater.kt" href="../android/app/src/main/java/dev/m14u/app/AppUpdater.kt">AppUpdater.kt</a></dd>
+                  <dd><a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/MainActivity.java" href="../m14u/android/app/src/main/java/dev/m14u/app/MainActivity.java">MainActivity.java</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt">NativePlaybackPlugin.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackService.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/PlaybackService.kt">PlaybackService.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt">PlaybackSourceRegistry.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverEngine.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/ResolverEngine.kt">ResolverEngine.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt">ResolverBundleRepository.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt">StreamExtractorPlugin.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/AppUpdater.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/AppUpdater.kt">AppUpdater.kt</a></dd>
                 </div>
                 <div class="lane-row">
                   <dt>Bundled assets</dt>
-                  <dd><a class="code-link inline-code-link" data-repo-path="public/offline.html" href="../public/offline.html">public/offline.html</a> (<code>file:///android_asset/public/offline.html</code>), NewPipe <code>v0.27.1</code>, Media3 <code>1.8.0</code>, <a class="code-link inline-code-link" data-repo-path="android/app/build.gradle" href="../android/app/build.gradle">BuildConfig</a> pins</dd>
+                  <dd><a class="code-link inline-code-link" data-repo-path="public/offline.html" href="../m14u/public/offline.html">public/offline.html</a> (<code>file:///android_asset/public/offline.html</code>), NewPipe <code>v0.27.1</code>, Media3 <code>1.8.0</code>, <a class="code-link inline-code-link" data-repo-path="android/app/build.gradle" href="../m14u/android/app/build.gradle">BuildConfig</a> pins</dd>
                 </div>
                 <div class="lane-row">
                   <dt>State authority</dt>
@@ -2436,7 +2436,7 @@
           title: 'Vercel & Render JioSaavn', sub: 'Search + /api/audio/:id', tag: 'Byte-Range',
           role: 'Vercel handles primary web JioSaavn search; Render acts as search failover and byte-range /api/audio/:id relay (JIOSAAVN_AUDIO_ORIGIN).',
           runtime: 'Vercel Serverless + Render Node 22',
-          files: ['jiosaavn-api/vercel.json', 'render/web.mjs', 'render.yaml', 'src/services/jiosaavn.ts'],
+          files: ['jiosaavn/jiosaavn-api/vercel.json', 'jiosaavn/render/web.mjs', 'render.yaml', 'src/services/jiosaavn.ts'],
         },
         {
           id: 'yt-upstream', x: 806, y: 374, w: 210, h: 64, ch: 'edge', zone: 'col4',
@@ -2786,7 +2786,7 @@
               title: 'jiosaavn: uses Render /api/audio/:id',
               detail: 'getStreamData returns direct Render byte-range relay URL regardless of currently selected web catalog tab.',
               contract: 'Render validates IDs and allowed CDN; never relays arbitrary URLs.',
-              files: ['src/services/jiosaavn.ts', 'render/web.mjs'],
+              files: ['src/services/jiosaavn.ts', 'jiosaavn/render/web.mjs'],
             },
             {
               from: 'ui-pages', to: 'cf-worker', ch: 'edge',
@@ -2835,7 +2835,7 @@
             {
               from: 'cf-worker', to: 'saavn-render', ch: 'edge',
               title: 'Backend APIs: independent cloud deploys',
-              detail: 'src/backend/ deploys to Cloudflare Worker (m14u-api); render/ deploys to Render Blueprint; jiosaavn-api/ syncs hourly to Vercel.',
+              detail: 'src/backend/ deploys to Cloudflare Worker (m14u-api); jiosaavn/render/ deploys to Render Blueprint; jiosaavn/jiosaavn-api/ syncs hourly to Vercel.',
               contract: 'Build watch paths keep Android-only commits from redeploying Worker.',
               files: ['wrangler.toml', 'render.yaml', '.github/workflows/jiosaavn.yml'],
             },
@@ -2922,8 +2922,8 @@
         { path: 'android/', desc: 'Capacitor 8 Android app, Kotlin plugins, PlaybackService, JavaScriptSandbox engine, Gradle' },
         { path: 'scripts/', desc: 'Resolver v1/v2 builder (build-resolver.mjs), headless entry, smoke & unit tests, adb update' },
         { path: 'public/', desc: 'Pages _headers / _redirects, packaged offline.html, signed resolvers/v2/manifest.json + bundle' },
-        { path: 'render/', desc: 'Render Node 22 JioSaavn search failover & byte-range /api/audio/:id relay' },
-        { path: 'jiosaavn-api/', desc: 'Standalone Vercel primary JioSaavn search project & upstream sync script' },
+        { path: 'jiosaavn/render/', desc: 'Render Node 22 JioSaavn search failover & byte-range /api/audio/:id relay' },
+        { path: 'jiosaavn/jiosaavn-api/', desc: 'Standalone Vercel primary JioSaavn search project & upstream sync script' },
         { path: 'netlify/', desc: 'Standalone Netlify Edge RapidAPI /api/v1/videos/:id Invidious-compatible fallback' },
         { path: '.github/workflows/', desc: 'APK build/release (build-apk.yml), youtubei sync + v2 signing, JioSaavn Vercel sync' },
       ];
@@ -2989,8 +2989,8 @@
           title: 'JioSaavn search (Vercel) or audio relay (Render)',
           boundary: 'edge', boundaryLabel: 'Vercel / Render Deploy',
           why: 'Render relays /api/audio/:id with byte ranges; Vercel serves primary web JioSaavn search.',
-          files: ['render/web.mjs', 'render.yaml', 'jiosaavn-api/vercel.json', '.github/workflows/jiosaavn.yml'],
-          cmd: 'node --test render/web.test.mjs && node --test jiosaavn-api/search.test.mjs',
+          files: ['jiosaavn/render/web.mjs', 'render.yaml', 'jiosaavn/jiosaavn-api/vercel.json', '.github/workflows/jiosaavn.yml'],
+          cmd: 'node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/{search,audio}.test.mjs',
         },
         {
           title: 'Iterate on Android WebView UI via USB loopback',
@@ -3032,8 +3032,8 @@
         {
           title: 'Backend Services & Releases',
           items: [
-            { label: 'Run Render JioSaavn audio relay locally (Node 22.20)', cmd: 'bash render/build.sh && node --conditions=production render/start.mjs' },
-            { label: 'Test Render & Vercel JioSaavn adapters', cmd: 'node --test render/web.test.mjs && node --test jiosaavn-api/search.test.mjs' },
+            { label: 'Run Render JioSaavn audio relay locally (Node 22.20)', cmd: 'bash jiosaavn/render/build.sh && node --conditions=production jiosaavn/render/start.mjs' },
+            { label: 'Test Render & Vercel JioSaavn adapters', cmd: 'node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/{search,audio}.test.mjs' },
             { label: 'Deploy Cloudflare metadata Worker manually', cmd: 'npx wrangler@4.54.0 deploy --env="" --keep-vars' },
             { label: 'Publish release APK (after bumping build.gradle version)', cmd: 'git tag v1.3.1 && git push origin v1.3.1' },
           ],
@@ -3178,6 +3178,12 @@
 
       function buildFileHref(repoPath) {
         var cleanRel = String(repoPath || '').replace(/^\/+/, '');
+        if (cleanRel.startsWith('src/')) {
+          cleanRel = 'web/' + cleanRel;
+        }
+        if (cleanRel && !/^(?:docs\/|\.github\/|m14u\/|render\.yaml$)/.test(cleanRel)) {
+          cleanRel = 'm14u/' + cleanRel;
+        }
         if (state.editorScheme === 'browser') {
           return '../' + cleanRel;
         }

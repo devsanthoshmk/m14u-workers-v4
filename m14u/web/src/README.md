@@ -2,7 +2,7 @@
 
 `web/src/` contains the shared React client used by Cloudflare Pages and Android's Capacitor WebView, plus the Cloudflare catalog Worker in [`backend/`](backend/README.md) (deployed separately from the static UI build).
 
-There is no iOS app in this repository; see [iOS readiness](../../docs/IOS-READINESS.md) for future platform boundaries and [the system guide](../../docs/README.md) for the repository-wide map.
+There is no iOS app in this repository; see [iOS readiness](../../../docs/IOS-READINESS.md) for future platform boundaries and [the system guide](../../../docs/README.md) for the repository-wide map.
 
 ## Entry points and ownership
 
@@ -22,8 +22,8 @@ There is no iOS app in this repository; see [iOS readiness](../../docs/IOS-READI
 
 ## Canonical docs
 
-- [Architecture](../../docs/ARCHITECTURE.md) — state ownership, catalog metadata, and end-to-end playback flow.
-- [Android guide](../../docs/CAPACITOR.md) — Capacitor setup, native plugins, offline fallback, and device checks.
-- [Live resolver setup](../../docs/LIVE-RESOLVER-SETUP.md) — v2 headless and legacy v1 signed resolver bundles.
-- [Console API](../../docs/CONSOLE-API.md) — browser and WebView inspection via `window.m14u`.
-- [Setup](../../docs/SETUP.md) — environment variables, local dev routing, and hosting.
+- [Architecture](../../../docs/ARCHITECTURE.md) — state ownership, catalog metadata, and end-to-end playback flow.
+- [Android guide](../../../docs/CAPACITOR.md) — Capacitor setup, native plugins, offline fallback, and device checks.
+- [Live resolver setup](../../../docs/LIVE-RESOLVER-SETUP.md) — v2 headless and legacy v1 signed resolver bundles.
+- [Console API](../../../docs/CONSOLE-API.md) — browser and WebView inspection via `window.m14u`.
+- [Setup](../../../docs/SETUP.md) — environment variables, local dev routing, and hosting.

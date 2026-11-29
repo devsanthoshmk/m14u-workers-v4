@@ -12,4 +12,4 @@ This folder holds the browser and guarded Android fallback modules for JioSaavn 
 ## Related docs and callers
 
 - Callers: [`catalog/search.ts`](../catalog/search.ts), [`catalog/policy.ts`](../catalog/policy.ts), [`catalogPlayback.ts`](../catalogPlayback.ts), [`homeDiscovery.ts`](../homeDiscovery.ts), [`getStreamData.ts`](../../lib/modules/getStreamData.ts), [`playerStore.ts`](../../stores/playerStore.ts), [`AndroidFallbackNotice.tsx`](../../components/player/AndroidFallbackNotice.tsx).
-- Canonical docs: [JioSaavn guide](../../../../docs/jiosaavn/README.md), [Architecture](../../../../docs/ARCHITECTURE.md), and [Android guide](../../../../docs/CAPACITOR.md).
+- Canonical docs: [JioSaavn guide](../../../../../docs/jiosaavn/README.md), [Architecture](../../../../../docs/ARCHITECTURE.md), and [Android guide](../../../../../docs/CAPACITOR.md).

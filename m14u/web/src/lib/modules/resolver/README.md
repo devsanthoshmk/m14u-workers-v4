@@ -14,10 +14,10 @@ This module owns environment-agnostic YouTube stream extraction, isolated QuickJ
 
 - **Native headless v2 (capable Android APKs):** [`scripts/resolver-headless.ts`](../../../../../scripts/resolver-headless.ts) compiles `core.ts` and `playerEvaluator.ts` into the signed `androidx-js-1` bundle executed inside `JavaScriptSandbox` by [`ResolverEngine.kt`](../../../../../android/app/src/main/java/dev/m14u/app/ResolverEngine.kt). When `nativeYouTube` is advertised, [`resolveTrack.ts`](../resolveTrack.ts) returns `{ kind: 'native' }` and WebView `lookahead.ts` skips YouTube rows (`shouldResolve`), while still priming `jiosaavn:` rows if `saavnUnprimed` is `false`.
 - **Legacy foreground Android compatibility:** Older APKs without `nativeYouTube` run [`getStreamData.ts`](../getStreamData.ts) -> `capacitorTransport.ts` + `core.ts`, raced against the optional v1 Web Worker ([`liveResolver.ts`](../liveResolver.ts)), before falling back to `StreamExtractor` (`NewPipe`).
-- **Web browsers:** Do not resolve YouTube playback; web uses JioSaavn or Open Audio through [`getStreamData.ts`](../getStreamData.ts). There is no iOS app in this repo ([iOS readiness](../../../../../docs/IOS-READINESS.md)).
+- **Web browsers:** Do not resolve YouTube playback; web uses JioSaavn or Open Audio through [`getStreamData.ts`](../getStreamData.ts). There is no iOS app in this repo ([iOS readiness](../../../../../../docs/IOS-READINESS.md)).
 
 ## Canonical docs
 
-- [Architecture](../../../../../docs/ARCHITECTURE.md) — playback paths, v2 bridge contracts, and lookahead rules.
-- [Live resolver setup](../../../../../docs/LIVE-RESOLVER-SETUP.md) — v2 bundle signing, v1 legacy worker, and `pnpm test:resolver:smoke`.
-- [Android guide](../../../../../docs/CAPACITOR.md) and [`android/`](../../../../../android/README.md) — native `ResolverEngine` and `PlaybackService`.
+- [Architecture](../../../../../../docs/ARCHITECTURE.md) — playback paths, v2 bridge contracts, and lookahead rules.
+- [Live resolver setup](../../../../../../docs/LIVE-RESOLVER-SETUP.md) — v2 bundle signing, v1 legacy worker, and `pnpm test:resolver:smoke`.
+- [Android guide](../../../../../../docs/CAPACITOR.md) and [`android/`](../../../../../android/README.md) — native `ResolverEngine` and `PlaybackService`.

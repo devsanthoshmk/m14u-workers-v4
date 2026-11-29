@@ -6,23 +6,23 @@ Test audible playback (including progressive and byte-range media opens) on an A
 
 ## v2 headless service resolver (API 26+)
 
-The v2 resolver runs inside `PlaybackService` on Android API 26+ using `AndroidX JavaScriptSandbox` ([`ResolverEngine.kt`](../android/app/src/main/java/dev/m14u/app/ResolverEngine.kt)), executing [`scripts/resolver-headless.ts`](../scripts/resolver-headless.ts) (`VISIONOS` primary + inlined QuickJS WASM `Player` fallback) with a bounded HTTPS `ResolverHttpBroker` (`www.youtube.com` and `youtubei.googleapis.com` only, public DNS checks, no redirects, no DOM/Capacitor bridge/credentials).
+The v2 resolver runs inside `PlaybackService` on Android API 26+ using `AndroidX JavaScriptSandbox` ([`ResolverEngine.kt`](../m14u/android/app/src/main/java/dev/m14u/app/ResolverEngine.kt)), executing [`scripts/resolver-headless.ts`](../m14u/scripts/resolver-headless.ts) (`VISIONOS` primary + inlined QuickJS WASM `Player` fallback) with a bounded HTTPS `ResolverHttpBroker` (`www.youtube.com` and `youtubei.googleapis.com` only, public DNS checks, no redirects, no DOM/Capacitor bridge/credentials).
 
 ### Hosting layout and cache headers
 
-New APKs default to `https://m14u-api.sanpro.workers.dev`. Workers Static Assets serves the signed files staged by [`stage-resolver-assets.mjs`](../scripts/stage-resolver-assets.mjs); Pages mirrors the same files for installed APKs pinned to `m14u.pages.dev`. Neither host executes the Android bundle.
+New APKs default to `https://m14u-api.sanpro.workers.dev`. Workers Static Assets serves the signed files staged by [`stage-resolver-assets.mjs`](../m14u/scripts/stage-resolver-assets.mjs); Pages mirrors the same files for installed APKs pinned to `m14u.pages.dev`. Neither host executes the Android bundle.
 
 - Manifest: `/resolvers/v2/manifest.json` (`Cache-Control: no-store, no-cache`)
 - Artifact: `/resolvers/v2/<version>/resolver.js` (`Cache-Control: public, max-age=31536000, immutable`)
 
 ### Pinning public keys in the APK
 
-Configure Gradle properties or environment variables (see [`android/app/build.gradle`](../android/app/build.gradle)):
+Configure Gradle properties or environment variables (see [`android/app/build.gradle`](../m14u/android/app/build.gradle)):
 
 - `RESOLVER_V2_PUBLIC_KEYS`: Pinned key map in JSON (`{"key-1":"<base64-SPKI-DER>"}`) or `key=value` list (`key-1=<base64-SPKI-DER>, key-2=<base64-SPKI-DER>`). Key IDs match `[A-Za-z0-9_-]{1,48}`, and values are base64-encoded X.509 DER SPKI EC P-256 public keys. Leaving this empty disables headless v2 (falling back to transitional NewPipe).
 - `RESOLVER_V2_MANIFEST_URL`: Optional HTTPS manifest URL (defaults to `https://m14u-api.sanpro.workers.dev/resolvers/v2/manifest.json`; must use `https://` on port 443 with path `/resolvers/v2/manifest.json` and no query, fragment, or userinfo).
 
-[GitHub Actions](../../.github/workflows/build-apk.yml) forwards `RESOLVER_V2_PUBLIC_KEYS` and `RESOLVER_V2_MANIFEST_URL` from repository `vars` or `secrets` via `ORG_GRADLE_PROJECT_*`.
+[GitHub Actions](../.github/workflows/build-apk.yml) forwards `RESOLVER_V2_PUBLIC_KEYS` and `RESOLVER_V2_MANIFEST_URL` from repository `vars` or `secrets` via `ORG_GRADLE_PROJECT_*`.
 
 ### Building and signing v2
 
@@ -30,19 +30,19 @@ Configure Gradle properties or environment variables (see [`android/app/build.gr
 node scripts/build-resolver.mjs --v2 <VERSION> /private/path/key.pem /output/dir/resolvers/v2 <KEY_ID>
 ```
 
-[`scripts/build-resolver.mjs`](../scripts/build-resolver.mjs) compiles `scripts/resolver-headless.ts` into a single self-contained IIFE bundle (at most `3,000,000` bytes with inline QuickJS WASM), writes `/output/dir/resolvers/v2/<VERSION>/resolver.js`, and atomically writes `/output/dir/resolvers/v2/manifest.json`. The ECDSA-SHA256 IEEE-P1363 signature covers:
+[`scripts/build-resolver.mjs`](../m14u/scripts/build-resolver.mjs) compiles `scripts/resolver-headless.ts` into a single self-contained IIFE bundle (at most `3,000,000` bytes with inline QuickJS WASM), writes `/output/dir/resolvers/v2/<VERSION>/resolver.js`, and atomically writes `/output/dir/resolvers/v2/manifest.json`. The ECDSA-SHA256 IEEE-P1363 signature covers:
 
 ```text
 m14u-resolver-v2\n<version>\nandroidx-js-1\n<keyId>\n/resolvers/v2/<version>/resolver.js\n<byteLength>\n<sha256Hex>
 ```
 
-[`ResolverBundleRepository.kt`](../android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt) refreshes asynchronously off the playback path (15-minute minimum interval with exponential backoff), verifies the pinned signature and SHA-256 on download and disk read in `noBackupFilesDir/resolver-v2`, enforces a monotonic high-water version mark, promotes a candidate only after a real `upstream.open()` succeeds, and quarantines repeated faults back to the last-known-good bundle. To roll back, publish known-good bytes under a higher integer `<VERSION>`.
+[`ResolverBundleRepository.kt`](../m14u/android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt) refreshes asynchronously off the playback path (15-minute minimum interval with exponential backoff), verifies the pinned signature and SHA-256 on download and disk read in `noBackupFilesDir/resolver-v2`, enforces a monotonic high-water version mark, promotes a candidate only after a real `upstream.open()` succeeds, and quarantines repeated faults back to the last-known-good bundle. To roll back, publish known-good bytes under a higher integer `<VERSION>`.
 
 ### Smoke testing and automated CI sync/signing
 
-- **Deterministic smoke gate (`pnpm test:resolver:smoke`):** [`scripts/resolver-smoke.mjs`](../scripts/resolver-smoke.mjs) (tested via [`scripts/resolver-smoke.test.mjs`](../scripts/resolver-smoke.test.mjs) and run in [`build-apk.yml`](../../.github/workflows/build-apk.yml) and [`youtubei-sync.yml`](../../.github/workflows/youtubei-sync.yml)) validates both the foreground [`resolver/core.ts`](../web/src/lib/modules/resolver/core.ts) + QuickJS WASM path and the compiled `< 3,000,000` byte [`scripts/resolver-headless.ts`](../scripts/resolver-headless.ts) IIFE inside a bare `node:vm` named-data HTTP isolate against `VISIONOS` happy paths, `VISIONOS` fallback to `Player.create` (`sigFunction`/`nFunction` deciphering), and `sabr=1` / non-`.googlevideo.com` / `enhanced_except_` rejections.
+- **Deterministic smoke gate (`pnpm test:resolver:smoke`):** [`scripts/resolver-smoke.mjs`](../m14u/scripts/resolver-smoke.mjs) (tested via [`scripts/resolver-smoke.test.mjs`](../m14u/scripts/resolver-smoke.test.mjs) and run in [`build-apk.yml`](../.github/workflows/build-apk.yml) and [`youtubei-sync.yml`](../.github/workflows/youtubei-sync.yml)) validates both the foreground [`resolver/core.ts`](../m14u/web/src/lib/modules/resolver/core.ts) + QuickJS WASM path and the compiled `< 3,000,000` byte [`scripts/resolver-headless.ts`](../m14u/scripts/resolver-headless.ts) IIFE inside a bare `node:vm` named-data HTTP isolate against `VISIONOS` happy paths, `VISIONOS` fallback to `Player.create` (`sigFunction`/`nFunction` deciphering), and `sabr=1` / non-`.googlevideo.com` / `enhanced_except_` rejections.
 - **Advisory live probe (`node scripts/resolver-smoke.mjs --live`):** Fetches `/iframe_api` and live player JS, exercises QuickJS WASM cipher extraction, resolves controlled tracks (`pIWaVJPl0-c`, `60ItHLz5WEA`), and sends a `Range: bytes=0-1023` `.googlevideo.com` reachability request while redacting signed URLs and distinguishing `bot_check_ip` runner blocks from `decipher_regression` or `schema_error`.
-- **Two-job CI workflow ([`youtubei-sync.yml`](../../.github/workflows/youtubei-sync.yml)):**
+- **Two-job CI workflow ([`youtubei-sync.yml`](../.github/workflows/youtubei-sync.yml)):**
   - `sync-and-test` runs on a daily schedule, `workflow_dispatch`, and `main` resolver/dependency pushes. When npm `youtubei.js` (`dist-tags.latest`) advances beyond `package.json`, it updates `package.json` and `pnpm-lock.yaml`, runs `pnpm lint`, `pnpm typecheck`, `pnpm test:ui`, `pnpm test:catalog`, `pnpm test:resolver`, `pnpm test:resolver:smoke`, and `pnpm build`, and opens/updates a PR (`chore/youtubei-sync`, flagged `[MAJOR]` on major bumps) without touching `main` or holding signing keys. On `schedule` and `workflow_dispatch`, it also runs the advisory `--live` smoke probe (`continue-on-error: true`, reporting redacted results in `$GITHUB_STEP_SUMMARY`).
   - `sign-v2-bundle` runs after the checks pass on `main` pushes or manual runs when the signing key and key ID are configured. It checks the remote and checked-in manifest versions, signs using a temporary key file under `$RUNNER_TEMP`, verifies the result, and uploads the signed workflow artifact. When the digest or key changes, it commits the signed files under `public/resolvers/v2/` for Workers Builds and the Pages compatibility mirror. It does not deploy directly. Keep `RESOLVER_V2_PRIVATE_KEY` strictly in GitHub Actions secrets; never commit it or pass it into Vite or APK `BuildConfig`.
 
@@ -52,7 +52,7 @@ Before releasing an APK that points to Workers, verify that the Worker build wat
 
 Only APKs that do not advertise `nativeYouTube` use the foreground resolver path. On capable APKs the native service owns both active playback and the recovery probe, without exposing resolver code or resolved URLs to the WebView.
 
-The legacy v1 resolver runs a signed JavaScript bundle ([`scripts/resolver-worker.ts`](../scripts/resolver-worker.ts)) in a foreground browser `Web Worker` ([`web/src/lib/modules/liveResolver.ts`](../web/src/lib/modules/liveResolver.ts)) without Capacitor bridge access. On native Android, it races `Server JS` extraction before NewPipe and Invidious fallbacks, checking at most once every 15 minutes and caching the last-working bundle in `localStorage`. It does not run as an Android background service.
+The legacy v1 resolver runs a signed JavaScript bundle ([`scripts/resolver-worker.ts`](../m14u/scripts/resolver-worker.ts)) in a foreground browser `Web Worker` ([`web/src/lib/modules/liveResolver.ts`](../m14u/web/src/lib/modules/liveResolver.ts)) without Capacitor bridge access. On native Android, it races `Server JS` extraction before NewPipe and Invidious fallbacks, checking at most once every 15 minutes and caching the last-working bundle in `localStorage`. It does not run as an Android background service.
 
 1. Keep the P-256 private key outside the repository and hosting directory.
 2. Set `VITE_RESOLVER_PUBLIC_KEY` to the base64-encoded DER SPKI public key and `VITE_RESOLVER_MANIFEST_URL` to the HTTPS URL serving `resolver.json`. The host must allow CORS from the loaded WebView origin (`https://m14u.pages.dev` in production). Without both variables, the v1 live worker is disabled.

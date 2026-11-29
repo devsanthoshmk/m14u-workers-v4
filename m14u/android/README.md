@@ -2,7 +2,7 @@
 
 This directory holds the Capacitor Android shell, Gradle configuration, Media3 playback service, Capacitor plugins, and headless v2 resolver runtime for `dev.m14u.app`.
 
-There is no iOS app in this repository; see [iOS readiness](../docs/IOS-READINESS.md) for what a future iOS target could reuse versus what requires a new native adapter.
+There is no iOS app in this repository; see [iOS readiness](../../docs/IOS-READINESS.md) for what a future iOS target could reuse versus what requires a new native adapter.
 
 ## Entry points and ownership
 
@@ -24,8 +24,8 @@ There is no iOS app in this repository; see [iOS readiness](../docs/IOS-READINES
 
 ## Canonical docs
 
-- [Android guide](../docs/CAPACITOR.md) — builds, local debug lane, offline isolation, release signing, and device checks.
-- [Live resolver setup](../docs/LIVE-RESOLVER-SETUP.md) — v2 bundle signing, key pinning, and CI sync/signing.
-- [Architecture](../docs/ARCHITECTURE.md) — client/native playback v2 contracts and F1/F3 JioSaavn fallback.
-- [Setup](../docs/SETUP.md) — SDK, JDK 21, and build variables.
+- [Android guide](../../docs/CAPACITOR.md) — builds, local debug lane, offline isolation, release signing, and device checks.
+- [Live resolver setup](../../docs/LIVE-RESOLVER-SETUP.md) — v2 bundle signing, key pinning, and CI sync/signing.
+- [Architecture](../../docs/ARCHITECTURE.md) — client/native playback v2 contracts and F1/F3 JioSaavn fallback.
+- [Setup](../../docs/SETUP.md) — SDK, JDK 21, and build variables.
 - [Android AGENTS](AGENTS.md) and [Bridge contracts AGENTS](../web/src/plugins/AGENTS.md).

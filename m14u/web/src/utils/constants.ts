@@ -6,7 +6,7 @@
 export const API_BASE_URL =  import.meta.env.VITE_API_URL || "";
 export const LRCLIB_BASE_URL = 'https://lrclib.net';
 export const MOBILE_APP_URL = 'https://github.com/devsanthoshmk/m14u-workers-v4/releases/latest';
-export const MOBILE_APP_WHY_URL = 'https://github.com/devsanthoshmk/m14u-workers-v4/blob/main/m14u/docs/WHY-MOBILE-APP.md';
+export const MOBILE_APP_WHY_URL = 'https://github.com/devsanthoshmk/m14u-workers-v4/blob/main/docs/WHY-MOBILE-APP.md';
 
 /** LocalStorage keys — centralized to prevent collisions */
 export const STORAGE_KEYS = {

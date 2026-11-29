@@ -13,13 +13,13 @@ M14U is a personal music player for the web and Android. You can search for trac
 
 Cloudflare Pages hosts the shared React interface. The website opens it directly, and the Android app loads it through Capacitor. The Cloudflare Worker handles catalog requests and hosts the signed code Android uses to find playable YouTube audio. The Worker does not run that code or relay YouTube audio. Android does the work on the phone and plays audio through Media3.
 
-JioSaavn has two services. Vercel handles primary search. Render delivers audio and handles search if Vercel fails. The [JioSaavn guide](m14u/docs/jiosaavn/README.md) shows where each service lives and which parts of M14U use it.
+JioSaavn has two services. Vercel handles primary search. Render delivers audio and handles search if Vercel fails. The [JioSaavn guide](docs/jiosaavn/README.md) shows where each service lives and which parts of M14U use it.
 
 Keeping the interface and Android resolver separate from the native player means screen changes and signed resolver fixes can ship without a new APK. Changes to the native player or its interface with React still need an APK release.
 
 ## Find your way around
 
-The project lives in [`m14u/`](m14u/README.md). Start with the [system guide](m14u/docs/README.md), or go straight to the [shared app](m14u/web/src/README.md), [catalog Worker](m14u/web/src/backend/README.md), or [Android code](m14u/android/README.md). The [architecture guide](m14u/docs/ARCHITECTURE.md) traces a search and a playback request across those parts.
+The project lives in [`m14u/`](m14u/README.md). Start with the [system guide](docs/README.md), or go straight to the [shared app](m14u/web/src/README.md), [catalog Worker](m14u/web/src/backend/README.md), or [Android code](m14u/android/README.md). The [architecture guide](docs/ARCHITECTURE.md) traces a search and a playback request across those parts.
 
 ## Run locally
 
@@ -42,9 +42,9 @@ pnpm build          # Static web build in dist/
 pnpm typecheck
 pnpm test:ui
 pnpm test:catalog
-node --test render/web.test.mjs jiosaavn-api/search.test.mjs
+node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/{search,audio}.test.mjs
 pnpm lint
 pnpm android:build  # Requires the Android SDK and JDK
 ```
 
-See the [setup guide](m14u/docs/SETUP.md) for environment variables and hosting, the [Android build guide](m14u/docs/CAPACITOR.md) for APKs and device checks, and the [project's AGENTS.md](m14u/AGENTS.md) for editing and verification rules.
+See the [setup guide](docs/SETUP.md) for environment variables and hosting, the [Android build guide](docs/CAPACITOR.md) for APKs and device checks, and the [project's AGENTS.md](m14u/AGENTS.md) for editing and verification rules.

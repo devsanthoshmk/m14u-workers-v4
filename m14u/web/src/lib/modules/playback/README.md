@@ -2,7 +2,7 @@
 
 This module owns queue transformations, Android bridge command/state serialization, and per-row YouTube-to-JioSaavn failover tracking. [`playerStore.ts`](../../../stores/playerStore.ts) owns the React store state and browser `HTMLAudioElement` playback, and wires this folder for queue edits and native Android coordination.
 
-There is no iOS app in this repository; native bridge behavior here targets Android (`NativePlayback` in [`web/src/plugins/`](../../../plugins/AGENTS.md) and [`android/`](../../../../../android/README.md)). See [iOS readiness](../../../../../docs/IOS-READINESS.md) for future platform boundaries.
+There is no iOS app in this repository; native bridge behavior here targets Android (`NativePlayback` in [`web/src/plugins/`](../../../plugins/AGENTS.md) and [`android/`](../../../../../android/README.md)). See [iOS readiness](../../../../../../docs/IOS-READINESS.md) for future platform boundaries.
 
 ## Entry points and ownership
 
@@ -19,7 +19,7 @@ There is no iOS app in this repository; native bridge behavior here targets Andr
 
 ## Canonical docs
 
-- [Architecture](../../../../../docs/ARCHITECTURE.md) — `playerStore`, queue lifecycle, v2 contracts, and F1/F3 fallback.
-- [Android guide](../../../../../docs/CAPACITOR.md) — `NativePlayback` v2 bridge and device verification.
+- [Architecture](../../../../../../docs/ARCHITECTURE.md) — `playerStore`, queue lifecycle, v2 contracts, and F1/F3 fallback.
+- [Android guide](../../../../../../docs/CAPACITOR.md) — `NativePlayback` v2 bridge and device verification.
 - [Resolver code](../resolver/README.md) — YouTube stream resolution and lookahead pre-resolution.
 - [Playback adapters AGENTS](../AGENTS.md), [App stores AGENTS](../../../stores/AGENTS.md), and [Bridge contracts AGENTS](../../../plugins/AGENTS.md).

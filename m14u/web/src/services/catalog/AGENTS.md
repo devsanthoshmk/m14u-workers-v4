@@ -3,4 +3,4 @@
 - Use [`apiClient.ts`](apiClient.ts) for Worker requests. Keep direct JioSaavn search and audio in [the provider adapter](../jiosaavn/jiosaavn.ts).
 - Keep provider selection in [`policy.ts`](policy.ts): Android always sends `catalog=youtube` and ignores the browser `useCatalogStore` setting, routing to JioSaavn only when `useSaavnFallbackStore` (`F3`) is active (`{ allowNative: true }`).
 - Keep [`search.ts`](search.ts) cancellation-safe (`signal.throwIfAborted()` after async steps) and ensure `web-jiosaavn` enrichment never blocks or replaces primary search results.
-- Read [Catalog metadata](../../../../docs/ARCHITECTURE.md#catalog-metadata) before changing route contracts or fallback policy. Verify changes with `pnpm typecheck`, `pnpm lint`, and `pnpm test:ui`.
+- Read [Catalog metadata](../../../../../docs/ARCHITECTURE.md#catalog-metadata) before changing route contracts or fallback policy. Verify changes with `pnpm typecheck`, `pnpm lint`, and `pnpm test:ui`.
