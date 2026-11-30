@@ -1,6 +1,6 @@
 import { Innertube, UniversalCache, YTNodes, type Helpers, Log } from 'youtubei.js';
 import type { YTItem, YTListItem } from '@/types/music';
-import type { ProviderBudget } from './providerBudget.js';
+import type { ProviderBudget } from '../providerBudget.js';
 
 // Suppress youtubei.js warning logs (set to ERROR level to hide warnings)
 Log.setLevel(Log.Level.ERROR);

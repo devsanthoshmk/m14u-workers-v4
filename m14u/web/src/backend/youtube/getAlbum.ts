@@ -9,7 +9,7 @@ function runBrowseId(run?: { text: string } | { text: string; endpoint?: YTNodes
   return run && 'endpoint' in run ? browseId(run.endpoint) : undefined;
 }
 
-import type { ProviderBudget } from './providerBudget.js';
+import type { ProviderBudget } from '../providerBudget.js';
 
 export default async function(budget: ProviderBudget, id: string) {
   const yt = await getClient(budget);

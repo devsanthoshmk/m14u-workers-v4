@@ -2450,7 +2450,7 @@
           title: 'Open Audio & Invidious', sub: 'Audius, Jamendo, Invidious', tag: 'Direct / Pool',
           role: 'Audius, Openverse/Jamendo, Free To Use, Archive direct MP3/Ogg URLs plus Invidious pool (and standalone netlify/fallback.ts).',
           runtime: 'External Audio Hosts & Proxies',
-          files: ['src/lib/modules/getStreamData.ts', 'src/backend/openCatalog.ts', 'netlify/AGENTS.md'],
+          files: ['src/lib/modules/getStreamData.ts', 'src/backend/open/openCatalog.ts', 'netlify/AGENTS.md'],
         },
       ];
 
@@ -2749,14 +2749,14 @@
               title: 'Web Open Audio (MUSIC_CATALOG=open)',
               detail: 'Worker merges Audius, Openverse/Jamendo, and Free To Use metadata. /api/stream?id=... resolves a direct external MP3/Ogg URL without proxying bytes.',
               contract: 'Worker returns JSON only with s-maxage or no-store headers.',
-              files: ['src/backend/worker.ts', 'src/backend/openCatalog.ts', 'wrangler.toml'],
+              files: ['src/backend/worker.ts', 'src/backend/open/openCatalog.ts', 'wrangler.toml'],
             },
             {
               from: 'ui-pages', to: 'saavn-render', ch: 'edge',
               title: 'Web default JioSaavn + Worker discovery',
-              detail: 'Web tries Vercel jiosaavn-api first, fails over to Render on search error, and optionally queries Worker /api/up-next and /api/saavn-recommendations.',
+              detail: 'Web tries Vercel jiosaavn-api first, fails over to Render on search error, runs queue refills in client service (saavnQueue.ts + saavnDiscovery.ts), and optionally queries Worker /api/search and /api/up-next.',
               contract: 'Switching web catalog preserves active playback and queue.',
-              files: ['src/stores/catalogStore.ts', 'src/services/jiosaavn.ts', 'src/backend/saavnRecommendations.ts'],
+              files: ['src/stores/catalogStore.ts', 'src/services/jiosaavn/jiosaavn.ts', 'src/services/jiosaavn/saavnDiscovery.ts'],
             },
             {
               from: 'cf-worker', to: 'invidious-open', ch: 'edge',
@@ -2909,7 +2909,7 @@
               badge: '<span class="badge badge-pages">DOM Audio</span>',
               items: [
                 { k: 'Player engine', v: 'HTMLAudioElement inside playerStore.ts; DOM events update progress, duration, buffering, and auto-advance.' },
-                { k: 'Queue refills', v: 'Auto-appends /api/saavn-recommendations (<= 8 tracks when <= 3 left) or /api/open-recommendations (<= 5 tracks).' },
+                { k: 'Queue refills', v: 'Auto-appends client service recommendSaavnTracks (<= 8 tracks when <= 3 left) or /api/open-recommendations (<= 5 tracks).' },
                 { k: 'Prefetch', v: 'prefetchNextSong() warms next song stream URL in streamCache (5m TTL) without Invidious fallback pool.' },
               ],
             },
@@ -2982,7 +2982,7 @@
           title: 'Cloudflare metadata catalog API & recommendations',
           boundary: 'edge', boundaryLabel: 'CF Worker Deploy',
           why: 'Serves both Vite dev (localAdapter) and production m14u-api Worker. Metadata JSON only.',
-          files: ['src/backend/worker.ts', 'src/backend/localAdapter.ts', 'src/backend/openCatalog.ts', 'wrangler.toml'],
+          files: ['src/backend/worker.ts', 'src/backend/localAdapter.ts', 'src/backend/open/openCatalog.ts', 'wrangler.toml'],
           cmd: 'pnpm test:catalog',
         },
         {

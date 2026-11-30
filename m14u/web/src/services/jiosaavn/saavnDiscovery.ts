@@ -1,9 +1,11 @@
 import type { TrackItem } from '@/types/music';
-import { normalizeSongText } from '@/lib/utils/songIdentity';
+import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
+import { canonicalSongTitle, normalizeSongText, songIdentityKeys } from '@/lib/utils/songIdentity';
 import { catalogApi } from '@/services/catalog/apiClient';
 import { searchJioSaavn, type JioSaavnAccessOptions } from './jiosaavn';
 
 type SongIdentity = Pick<TrackItem, 'id' | 'title' | 'author'>;
+const RECOMMENDATION_BATCH_SIZE = 8;
 
 export const cleanArtistName = (name: string) => name.replace(/\s+-\s+Topic$/i, '').trim();
 export const splitArtists = (name: string) =>
@@ -12,6 +14,8 @@ export const splitArtists = (name: string) =>
 const normalize = normalizeSongText;
 const cleanArtist = cleanArtistName;
 const artists = splitArtists;
+const creditArtists = (author: string) =>
+    author.split(',').map(part => normalize(cleanArtist(part))).filter(Boolean);
 
 function sameSong(a: SongIdentity, b: SongIdentity) {
     const title = normalize(a.title);
@@ -23,6 +27,118 @@ function validSongIdentities(data: unknown, signal: AbortSignal): SongIdentity[]
     signal.throwIfAborted();
     return Array.isArray(data) ? data.filter(song => typeof song?.id === 'string' &&
         typeof song.title === 'string' && typeof song.author === 'string' && song.title && song.author) : [];
+}
+
+export interface SaavnRecommendationSeed {
+    id: string;
+    title: string;
+    artist: string;
+    exclude?: readonly string[];
+    excludeIds?: readonly string[];
+}
+
+export async function recommendSaavnTracks(
+    seedInput: SaavnRecommendationSeed,
+    signal: AbortSignal,
+): Promise<TrackItem[]> {
+    const primaryArtist = cleanArtist(seedInput.artist.split(',')[0] ?? '');
+    const artistKey = normalize(primaryArtist);
+    const seedTitle = canonicalSongTitle(seedInput.title);
+    if (!artistKey || !seedTitle) return [];
+
+    const excluded = new Set(seedInput.exclude ?? []);
+    const rawSeedId = seedInput.id.startsWith('jiosaavn:') ? seedInput.id.slice('jiosaavn:'.length) : seedInput.id;
+    const excludedIds = new Set([seedInput.id, `jiosaavn:${rawSeedId}`, ...(seedInput.excludeIds ?? [])]);
+
+    const dedupeBatch = (tracks: TrackItem[]) => {
+        const seen = new Set(excluded);
+        const seenIds = new Set(excludedIds);
+        return tracks.filter(track => {
+            if (seenIds.has(track.id)) return false;
+            const keys = songIdentityKeys(track.title, track.author);
+            if (keys.some(key => seen.has(key))) return false;
+            seenIds.add(track.id);
+            keys.forEach(key => seen.add(key));
+            return true;
+        }).slice(0, RECOMMENDATION_BATCH_SIZE);
+    };
+
+    const lookup = async (
+        query: string,
+        targetArtistKey: string,
+        lookupSignal: AbortSignal,
+        exactTitle?: string,
+    ): Promise<TrackItem[]> => {
+        const candidates = await searchJioSaavn(query, lookupSignal, exactTitle ? 5 : 20);
+        lookupSignal.throwIfAborted();
+        const seen = new Set([seedTitle]);
+        const matches: TrackItem[] = [];
+        for (const song of candidates) {
+            const rawId = song.id.startsWith('jiosaavn:') ? song.id.slice('jiosaavn:'.length) : song.id;
+            const key = canonicalSongTitle(song.title);
+            if (!rawId || rawId === rawSeedId || excludedIds.has(song.id) || !key || seen.has(key)) continue;
+            if (songIdentityKeys(song.title, song.author).some(identity => excluded.has(identity))) continue;
+            if (exactTitle && key !== exactTitle) continue;
+            if (!creditArtists(song.author).includes(targetArtistKey)) continue;
+            seen.add(key);
+            matches.push(song);
+            if (matches.length >= RECOMMENDATION_BATCH_SIZE) break;
+        }
+        return matches;
+    };
+
+    let artistTracks: TrackItem[] = [];
+    try {
+        artistTracks = dedupeBatch(await lookup(primaryArtist, artistKey, signal));
+    } catch {
+        signal.throwIfAborted();
+    }
+    if (artistTracks.length >= RECOMMENDATION_BATCH_SIZE) return artistTracks;
+
+    let tracks: TrackItem[] = artistTracks;
+    const enrichTimeout = timeoutAbortSignal(15_000);
+    const enrichCombined = anyAbortSignal([signal, enrichTimeout.signal]);
+    const enrichSignal = enrichCombined.signal;
+    try {
+        // A generic artist search can return only compilation copies of the seed.
+        const ytSongs = await catalogApi.search(
+            { query: `${seedInput.title} ${primaryArtist}`, catalog: 'youtube', filter: 'song' },
+            enrichSignal,
+        );
+        enrichSignal.throwIfAborted();
+        const ytSeed = ytSongs.find(track =>
+            track.type === 'song' &&
+            canonicalSongTitle(track.title) === seedTitle &&
+            creditArtists(track.author).includes(artistKey),
+        );
+        if (!ytSeed) return tracks;
+
+        const related = validSongIdentities(await catalogApi.upNext(ytSeed.id, enrichSignal), enrichSignal).filter(track =>
+            canonicalSongTitle(track.title) !== seedTitle &&
+            !songIdentityKeys(track.title, track.author).some(key => excluded.has(key)),
+        );
+
+        for (let i = 0; i < related.length && tracks.length < RECOMMENDATION_BATCH_SIZE; i += 3) {
+            signal.throwIfAborted();
+            if (enrichSignal.aborted) break;
+            const batch = await Promise.allSettled(related.slice(i, i + 3).map(track => {
+                const relArtistKey = creditArtists(track.author)[0] ?? '';
+                if (!relArtistKey) return Promise.resolve([] as TrackItem[]);
+                return lookup(`${track.title} ${cleanArtist(track.author)}`, relArtistKey, enrichSignal, canonicalSongTitle(track.title));
+            }));
+            signal.throwIfAborted();
+            const matched = batch.flatMap(result => (result.status === 'fulfilled' ? result.value : []));
+            tracks = dedupeBatch([...tracks, ...matched]);
+            if (enrichSignal.aborted) break;
+        }
+        return tracks;
+    } catch {
+        signal.throwIfAborted();
+        return tracks;
+    } finally {
+        enrichCombined.cleanup();
+        enrichTimeout.cleanup();
+    }
 }
 
 export async function findYouTubeSong(query: string, signal: AbortSignal) {

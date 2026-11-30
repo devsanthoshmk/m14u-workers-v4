@@ -22,13 +22,6 @@ export interface WorkerSuggestionsParams {
   catalog?: 'youtube';
 }
 
-export interface WorkerSaavnRecommendationsParams {
-  id: string;
-  title: string;
-  artist: string;
-  exclude?: readonly string[];
-}
-
 export function getCatalogApiBaseUrl(): string {
   return `${API_BASE_URL.replace(/\/+$/, '')}/api`;
 }
@@ -121,23 +114,6 @@ export const catalogApi = {
       params: { id },
       signal,
       errorMessage: 'Open recommendations failed',
-    });
-    return Array.isArray(data) ? (data as TrackItem[]) : [];
-  },
-
-  async saavnRecommendations(params: WorkerSaavnRecommendationsParams, signal: AbortSignal): Promise<TrackItem[]> {
-    const queryParams: CatalogQueryParams = {
-      id: params.id,
-      title: params.title,
-      artist: params.artist,
-    };
-    if (params.exclude?.length) {
-      queryParams.exclude = params.exclude;
-    }
-    const data = await requestCatalogJson<unknown>('saavn-recommendations', {
-      params: queryParams,
-      signal,
-      errorMessage: 'Saavn recommendations failed',
     });
     return Array.isArray(data) ? (data as TrackItem[]) : [];
   },

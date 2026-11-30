@@ -12,7 +12,6 @@ Start in [`jiosaavn/render/`](../../m14u/jiosaavn/render/README.md) for the fall
 
 ## App and Worker callers
 
-- The [JioSaavn app modules](../../m14u/web/src/services/jiosaavn/README.md) call Vercel first and fail over to Render for both search and audio playback, and handle discovery, queue refills, and Android fallback.
-- [`saavnRecommendations.ts`](../../m14u/web/src/backend/saavnRecommendations.ts) implements the catalog Worker's JioSaavn recommendations using search metadata. It does not deliver audio.
+- The [JioSaavn app modules](../../m14u/web/src/services/jiosaavn/README.md) call Vercel first and fail over to Render for both search and audio playback, and handle discovery, queue refills (`recommendSaavnTracks` + `startSaavnQueue`), and Android fallback without any JioSaavn code in the catalog Worker.
 
 Keep the service roots separate unless the Vercel workflow, Render service, and deployment settings can move together. See [Setup](../SETUP.md) for origin variables.

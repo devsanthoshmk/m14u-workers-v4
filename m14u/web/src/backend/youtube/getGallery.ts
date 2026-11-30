@@ -1,7 +1,7 @@
 import { Helpers, YTNodes, type Innertube } from 'youtubei.js';
 import { getClient, getThumbnail } from './utils.js';
 import type { YTListItem } from '@/types/music';
-import { MAX_BATCH_IDS, type ProviderBudget } from './providerBudget.js';
+import { MAX_BATCH_IDS, type ProviderBudget } from '../providerBudget.js';
 
 async function fetchFullArtistData(budget: ProviderBudget, yt: Innertube, id: string) {
   try {

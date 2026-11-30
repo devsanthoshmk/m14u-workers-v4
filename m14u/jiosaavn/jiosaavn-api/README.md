@@ -11,7 +11,7 @@ This folder is the standalone Vercel deployment (`https://m14u-jiosaavn.vercel.a
 | Upstream source | `ODSkyler/jiosaavn-api` (`api/songs.js`) + `song.getDetails` DES audio resolver | `sumitkolhe/jiosaavn-api` (`dist/server.js`) |
 | Audio / compatibility | Redirects validated IDs (`302`) to `https://aac.saavncdn.com/...` | Relays `aac.saavncdn.com` audio; forwards upstream `/api/*` routes |
 
-Callers handle failover. The [app adapter](../../web/src/services/jiosaavn/jiosaavn.ts), [player store](../../web/src/stores/playerStore.ts), Android [`PlaybackService`](../../android/app/src/main/java/dev/m14u/app/PlaybackService.kt), and [Worker recommendations](../../web/src/backend/saavnRecommendations.ts) try Vercel first and fall back to Render on errors or timeouts.
+Callers handle failover. The [app adapter](../../web/src/services/jiosaavn/jiosaavn.ts) (used by search, discovery, queue refills, and Android fallback), [player store](../../web/src/stores/playerStore.ts), and Android [`PlaybackService`](../../android/app/src/main/java/dev/m14u/app/PlaybackService.kt) try Vercel first and fall back to Render on errors or timeouts.
 
 ## Files and sync
 

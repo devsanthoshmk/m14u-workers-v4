@@ -5,8 +5,8 @@ This folder holds the browser and guarded Android fallback modules for JioSaavn 
 ## Modules
 
 - [`jiosaavn.ts`](jiosaavn.ts): Primary search and audio client (`searchJioSaavn` tries Vercel `VITE_JIOSAAVN_API_URL` first and fails over to Render `VITE_JIOSAAVN_FALLBACK_URL`; `jioSaavnAudioUrl` returns the primary Vercel `/api/audio/:id` URL and `jioSaavnFallbackAudioUrl` returns the Render `/api/audio/:id` fallback). All stay blocked on `isNative()` unless `{ allowNative: true }` is passed.
-- [`saavnDiscovery.ts`](saavnDiscovery.ts): Shared artist/title normalization (`cleanArtistName`, `splitArtists`) plus parallel YouTube Music seed matching, up-next cross-matching, and same-artist JioSaavn discovery for web search.
-- [`saavnQueue.ts`](saavnQueue.ts): Queue-row-scoped web JioSaavn refill session (`startSaavnQueue`) calling `/api/saavn-recommendations` via [`catalogApi`](../catalog/apiClient.ts) and deduplicating by track ID and normalized song identity.
+- [`saavnDiscovery.ts`](saavnDiscovery.ts): Shared artist/title normalization (`cleanArtistName`, `splitArtists`), parallel YouTube Music seed matching, up-next cross-matching, same-artist JioSaavn discovery for web search, and `recommendSaavnTracks` for queue refills (direct JioSaavn artist search first, falling back to Worker `/api/search` + `/api/up-next` + batched `searchJioSaavn` when fewer than 8 tracks match).
+- [`saavnQueue.ts`](saavnQueue.ts): Queue-row-scoped web JioSaavn refill session (`startSaavnQueue`) calling `recommendSaavnTracks` ([`saavnDiscovery.ts`](saavnDiscovery.ts)) and deduplicating by track ID and normalized song identity.
 - [`saavnFallback.ts`](saavnFallback.ts): `useSaavnFallbackStore` (F1 per-track strict matcher `findConfidentSaavnMatch` and F3 session circuit breaker / single-flight YouTube recovery probing) for Android resiliency.
 
 ## Related docs and callers

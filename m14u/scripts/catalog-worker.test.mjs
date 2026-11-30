@@ -34,25 +34,36 @@ test('up-next validates the seed and returns only distinct recommendation identi
   assert.deepEqual(await response.json(), [{ id: '12345678901', title: 'Similar', author: 'Singer' }]);
 });
 
-test('JioSaavn recommendations exclude other releases of the seed and duplicate songs', async t => {
-  const song = (id, name, artist = 'Sabrina Carpenter') => ({ id, name, artists: { primary: [{ name: artist }] } });
-  t.mock.method(globalThis, 'fetch', async input => {
-    assert.equal(new URL(input).searchParams.get('query'), 'Sabrina Carpenter');
-    return Response.json({ success: true, data: { results: [song('copy', 'Espresso (From “Soundtrack”)'), song('one', 'Taste (From "Soundtrack")'),
-      song('copy2', 'TASTE'), song('localized', 'Taste (From "Soundtrack (Telugu)")'), song('quotes', "Taste (From ''Soundtrack'')"),
-      song('other', 'Unrelated', 'Another Artist'),
-      song('two', 'Please Please Please'), song('live', 'Taste (Live)')] } });
-  });
-  const response = await request('saavn-recommendations?id=seed&title=Espresso&artist=Sabrina+Carpenter');
-  assert.deepEqual((await response.json()).map(song => song.id), ['jiosaavn:one', 'jiosaavn:two', 'jiosaavn:live']);
-  const refill = await request('saavn-recommendations?id=seed&title=Espresso&artist=Sabrina+Carpenter&exclude=taste%7Csabrina+carpenter');
-  assert.deepEqual((await refill.json()).map(song => song.id), ['jiosaavn:two', 'jiosaavn:live']);
-});
-
-test('YouTube mode skips open discovery on an Open Audio deployment', async () => {
+test('YouTube mode skips open discovery and serves YouTube song search on an Open Audio deployment', async (t) => {
   const result = await request('search-discovery?catalog=youtube', 'GET', { MUSIC_CATALOG: 'open' });
   assert.equal(result.status, 200);
   assert.deepEqual(await result.json(), { openCatalog: false, tracks: [] });
+
+  const item = Object.assign(Object.create(YTNodes.MusicResponsiveListItem.prototype), {
+    type: YTNodes.MusicResponsiveListItem.type,
+    id: 'pIWaVJPl0-c',
+    title: 'Faded',
+    artists: [{ name: 'Alan Walker', channel_id: 'UC123' }],
+    duration: { text: '3:32' },
+  });
+  t.mock.method(Innertube, 'create', async () => ({
+    music: {
+      async search(query, opts) {
+        assert.equal(query, 'faded');
+        assert.deepEqual(opts, { type: 'song' });
+        return { songs: { contents: [item] } };
+      },
+    },
+  }));
+  const ytSearch = await request('search?q=faded&catalog=youtube&f=song', 'GET', { MUSIC_CATALOG: 'open' });
+  assert.equal(ytSearch.status, 200);
+  const songs = await ytSearch.json();
+  assert.equal(songs.length, 1);
+  assert.equal(songs[0].id, 'pIWaVJPl0-c');
+  assert.equal(songs[0].author, 'Alan Walker - Topic');
+
+  const retired = await request('saavn-recommendations?id=seed&title=Song&artist=Artist');
+  assert.equal(retired.status, 404);
 });
 
 test('Open Audio queues only relevant, eligible tracks and tolerates a provider failure', async t => {

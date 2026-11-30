@@ -1,6 +1,6 @@
-import type { TrackItem } from '../types/music.js';
+import type { TrackItem } from '../../types/music.js';
 import { resolveArchive } from './archiveCatalog.js';
-import { ProviderBudget } from './providerBudget.js';
+import { ProviderBudget } from '../providerBudget.js';
 import { nonSong } from './musicSearchFilter.js';
 
 const commons = 'https://commons.wikimedia.org';

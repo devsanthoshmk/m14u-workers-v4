@@ -5,8 +5,8 @@ This folder owns catalog requests and search routing for the browser and Android
 ## Worker client vs direct JioSaavn calls
 
 - [`apiClient.ts`](apiClient.ts) (`catalogApi`, `requestCatalogJson`, `buildCatalogApiUrl`) is the shared HTTP client for the Cloudflare Worker's `/api/*` endpoints. It prefixes paths with `API_BASE_URL` (`VITE_API_URL` in [`web/src/utils/constants.ts`](../../utils/constants.ts)), defaulting to relative `/api/*` for Vite dev middleware or same-origin hosting.
-- **What goes through `catalogApi`:** Open Audio and YouTube `search` / `search-suggestions`, `search-discovery`, `open-recommendations`, `stream`, `up-next`, `saavn-recommendations`, and list endpoints (`album`, `artist`, `playlist`, `channel`, `gallery`) called by [`web/src/lib/stores/list.ts`](../../lib/stores/list.ts).
-- JioSaavn search and audio use the [Vercel and Render services](../../../../../docs/jiosaavn/README.md) directly. JioSaavn discovery can call the Worker for YouTube Music enrichment, and queue refills call `/api/saavn-recommendations`.
+- **What goes through `catalogApi`:** Open Audio and YouTube `search` / `search-suggestions`, `search-discovery`, `open-recommendations`, `stream`, `up-next`, and list endpoints (`album`, `artist`, `playlist`, `channel`, `gallery`) called by [`web/src/lib/stores/list.ts`](../../lib/stores/list.ts).
+- JioSaavn search and queue refills call the [Vercel and Render services](../../../../../docs/jiosaavn/README.md) via `searchJioSaavn` (`jiosaavn.ts`), audio playback uses `jioSaavnAudioUrl` / `jioSaavnFallbackAudioUrl`, and discovery/refills call the Worker only for YouTube Music seed lookup (`/api/search?q=...&catalog=youtube&f=song`) and `/api/up-next` when needed.
 
 ## Modules
 

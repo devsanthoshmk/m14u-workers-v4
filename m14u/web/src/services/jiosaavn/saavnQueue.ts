@@ -3,11 +3,12 @@ import { useCatalogStore } from '@/stores/catalogStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import type { TrackItem } from '@/types/music';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
-import { catalogApi } from '@/services/catalog/apiClient';
+import { recommendSaavnTracks } from './saavnDiscovery';
 
 export const saavnId = /^jiosaavn:([\w-]{1,64})$/;
 const refillAt = 3;
 const batchSize = 8;
+const refillTimeoutMs = 85_000;
 
 // This session follows queue rows, not route mounts, so refills continue during navigation.
 export function startSaavnQueue(seed: TrackItem) {
@@ -41,13 +42,21 @@ export function startSaavnQueue(seed: TrackItem) {
     }
 
     async function refill(id: string, track: TrackItem) {
-        const timeout = timeoutAbortSignal(16_000);
+        const timeout = timeoutAbortSignal(refillTimeoutMs);
         const combined = anyAbortSignal([session.signal, timeout.signal]);
         const signal = combined.signal;
         try {
-            const exclude = [...seenSongs].slice(-30).map(key => key.slice(0, 200));
-            const tracks = await catalogApi.saavnRecommendations(
-                { id, title: track.title, artist: track.author, exclude },
+            const currentQueue = usePlayerStore.getState().queue;
+            const exclude = new Set([
+                ...seenSongs,
+                ...currentQueue.flatMap(row => songIdentityKeys(row.song.title, row.song.author)),
+            ]);
+            const excludeIds = new Set([
+                ...seenIds,
+                ...currentQueue.map(row => row.song.id),
+            ]);
+            const tracks = await recommendSaavnTracks(
+                { id, title: track.title, artist: track.author, exclude: [...exclude], excludeIds: [...excludeIds] },
                 signal,
             );
             if (!Array.isArray(tracks) || signal.aborted) return;

@@ -1,7 +1,7 @@
 import { YTNodes, type Helpers } from 'youtubei.js';
 import { getClient, getThumbnail, formatDuration } from './utils.js';
 import type { YTPlaylistItem, YTItem } from '@/types/music';
-import { MAX_PLAYLIST_CONTINUATIONS, type ProviderBudget } from './providerBudget.js';
+import { MAX_PLAYLIST_CONTINUATIONS, type ProviderBudget } from '../providerBudget.js';
 
 export default async function(budget: ProviderBudget, id: string, all?: boolean): Promise<YTPlaylistItem> {
   const yt = await getClient(budget);

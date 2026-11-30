@@ -463,37 +463,269 @@ test('JioSaavn catalog queues collapse compilation copies without replacing the 
     player().clearQueue();
 });
 
-test('JioSaavn refills only near the queue end and cancels on Clear', async t => {
+test('JioSaavn recommendations preserve symmetric artist credits, dedupe IDs across batches, fall back when artist search fails, and keep partial tracks on enrichment timeout', async t => {
+    const { recommendSaavnTracks } = await server.ssrLoadModule('/web/src/services/jiosaavn/saavnDiscovery.ts');
+    const saavnSong = (id, name, artist = 'Sabrina Carpenter') => ({ id, name, artists: { primary: [{ name: artist }] } });
+    const saavnOk = results => Response.json({ success: true, data: { results } });
+    const requests = [];
+    let mode = 'fast';
+
+    t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
+        const url = new URL(input, 'https://example.test');
+        requests.push({ url: url.href, pathname: url.pathname, search: Object.fromEntries(url.searchParams) });
+        if (mode === 'fast' && url.hostname === 'saavn.example.test' && url.pathname === '/api/search/songs') {
+            if (url.searchParams.get('query') === 'Sabrina Carpenter') {
+                return saavnOk([
+                    saavnSong('copy', 'Espresso (From “Soundtrack”)'),
+                    saavnSong('one', 'Taste (From "Soundtrack")'),
+                    saavnSong('copy2', 'TASTE'),
+                    saavnSong('localized', 'Taste (From "Soundtrack (Telugu)")'),
+                    saavnSong('quotes', "Taste (From ''Soundtrack'')"),
+                    saavnSong('other', 'Unrelated', 'Another Artist'),
+                    saavnSong('two', 'Please Please Please'),
+                    saavnSong('live', 'Taste (Live)'),
+                ]);
+            }
+            if (url.searchParams.get('query') === 'Simon & Garfunkel') {
+                return saavnOk([
+                    saavnSong('mrs', 'Mrs. Robinson', 'Simon & Garfunkel'),
+                    saavnSong('bridge', 'Bridge Over Troubled Water', 'Simon & Garfunkel'),
+                ]);
+            }
+        }
+        if (mode === 'artist-fail-recover') {
+            if (url.pathname === '/api/search/songs' && url.searchParams.get('query') === 'Chappell Roan') {
+                return new Response(null, { status: 503 });
+            }
+            if (url.pathname === '/api/search') {
+                return Response.json([{ id: 'yt-seed-111', title: 'Good Luck Babe', author: 'Chappell Roan - Topic, Guest', type: 'song' }]);
+            }
+            if (url.pathname === '/api/up-next') {
+                return Response.json([
+                    { id: 'yt-seed-111', title: 'Good Luck Babe', author: 'Chappell Roan' },
+                    { id: 'yt-rel-2222', title: 'Hot To Go', author: 'Chappell Roan, Guest' },
+                ]);
+            }
+            if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Hot To Go Chappell Roan, Guest') {
+                return saavnOk([saavnSong('hottogo', 'Hot To Go', 'Chappell Roan')]);
+            }
+        }
+        if (mode === 'multi-batch-dedupe') {
+            if (url.hostname === 'saavn.example.test' && url.pathname === '/api/search/songs' && url.searchParams.get('query') === 'Artist A') {
+                return saavnOk([
+                    ...Array.from({ length: 6 }, (_, i) => saavnSong(`art-${i}`, `Artist Track ${i}`, 'Artist A')),
+                    saavnSong('shared-id', 'Artist Track Shared', 'Artist A'),
+                    saavnSong('queued-id', 'Already Queued Under Old Title', 'Artist A'),
+                ]);
+            }
+            if (url.pathname === '/api/search') {
+                return Response.json([{ id: 'yt-seed-333', title: 'Seed Song', author: 'Artist A - Topic', type: 'song' }]);
+            }
+            if (url.pathname === '/api/up-next') {
+                return Response.json([
+                    { id: 'yt-rel-1', title: 'Batch 1 Duplicate ID', author: 'Artist A' },
+                    { id: 'yt-rel-2', title: 'Batch 1 Queued ID', author: 'Artist A' },
+                    { id: 'yt-rel-3', title: 'Batch 1 New', author: 'Artist A' },
+                    { id: 'yt-rel-4', title: 'Batch 2 Hit', author: 'Artist A' },
+                ]);
+            }
+            if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Batch 1 Duplicate ID Artist A') {
+                return saavnOk([saavnSong('shared-id', 'Batch 1 Duplicate ID', 'Artist A')]);
+            }
+            if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Batch 1 Queued ID Artist A') {
+                return saavnOk([saavnSong('queued-id', 'Batch 1 Queued ID', 'Artist A')]);
+            }
+            if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Batch 1 New Artist A') {
+                return saavnOk([]);
+            }
+            if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Batch 2 Hit Artist A') {
+                return saavnOk([saavnSong('b2-hit', 'Batch 2 Hit', 'Artist A')]);
+            }
+        }
+        if (mode === 'stall-in-batch') {
+            if (url.hostname === 'saavn.example.test' && url.pathname === '/api/search/songs' && url.searchParams.get('query') === 'Artist B') {
+                return saavnOk([]);
+            }
+            if (url.pathname === '/api/search') {
+                return Response.json([{ id: 'yt-seed-444', title: 'Seed B', author: 'Artist B - Topic', type: 'song' }]);
+            }
+            if (url.pathname === '/api/up-next') {
+                return Response.json([
+                    { id: 'yt-b-1', title: 'Sibling 1', author: 'Artist B' },
+                    { id: 'yt-b-2', title: 'Stalled Sibling', author: 'Artist B' },
+                    { id: 'yt-b-3', title: 'Sibling 2', author: 'Artist B' },
+                    { id: 'yt-b-4', title: 'Batch 2 Never Started', author: 'Artist B' },
+                ]);
+            }
+            if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Sibling 1 Artist B') {
+                return saavnOk([saavnSong('sib-1', 'Sibling 1', 'Artist B')]);
+            }
+            if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Sibling 2 Artist B') {
+                return saavnOk([saavnSong('sib-2', 'Sibling 2', 'Artist B')]);
+            }
+            if (url.searchParams.get('query') === 'Stalled Sibling Artist B') {
+                onStalledStarted?.();
+                return new Promise((_resolve, reject) => {
+                    init.signal?.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+                });
+            }
+        }
+        throw new Error(`Unexpected fetch: ${url.href}`);
+    });
+    let onStalledStarted = null;
+
+    const controller = new AbortController();
+    const fastPath = await recommendSaavnTracks(
+        { id: 'seed', title: 'Espresso', artist: 'Sabrina Carpenter' },
+        controller.signal,
+    );
+    assert.deepEqual(fastPath.map(song => song.id), ['jiosaavn:one', 'jiosaavn:two', 'jiosaavn:live']);
+    assert.deepEqual(requests[0].search, { query: 'Sabrina Carpenter', limit: '20' });
+
+    const excluded = await recommendSaavnTracks(
+        { id: 'seed', title: 'Espresso', artist: 'Sabrina Carpenter', exclude: ['taste|sabrina carpenter'] },
+        controller.signal,
+    );
+    assert.deepEqual(excluded.map(song => song.id), ['jiosaavn:two', 'jiosaavn:live']);
+
+    // Symmetric ampersand artist credit (e.g. Simon & Garfunkel) stays intact.
+    const bandMatches = await recommendSaavnTracks(
+        { id: 'scarborough', title: 'Scarborough Fair', artist: 'Simon & Garfunkel' },
+        controller.signal,
+    );
+    assert.deepEqual(bandMatches.map(song => song.id), ['jiosaavn:mrs', 'jiosaavn:bridge']);
+
+    // Both origins failing artist search still runs YouTube search + Up Next enrichment.
+    mode = 'artist-fail-recover';
+    requests.length = 0;
+    const recovered = await recommendSaavnTracks(
+        { id: 'seed2', title: 'Good Luck Babe', artist: 'Chappell Roan - Topic, Guest' },
+        controller.signal,
+    );
+    assert.deepEqual(recovered.map(song => song.id), ['jiosaavn:hottogo']);
+    assert.deepEqual(requests.map(r => r.pathname), [
+        '/api/search/songs',
+        '/api/search/songs',
+        '/api/search',
+        '/api/up-next',
+        '/api/search/songs',
+    ]);
+    assert.deepEqual(requests[2].search, { q: 'Good Luck Babe Chappell Roan', catalog: 'youtube', f: 'song' });
+    assert.deepEqual(requests[3].search, { id: 'yt-seed-111' });
+    assert.deepEqual(requests[4].search, { query: 'Hot To Go Chappell Roan, Guest', limit: '5' });
+
+    // Multi-batch ID deduplication & excludeIds filtering before the 8-track cap (7 artist tracks + duplicate/excluded in batch 1 must still trigger batch 2).
+    mode = 'multi-batch-dedupe';
+    requests.length = 0;
+    const deduped = await recommendSaavnTracks(
+        { id: 'seed3', title: 'Seed Song', artist: 'Artist A', excludeIds: ['jiosaavn:queued-id'] },
+        controller.signal,
+    );
+    assert.deepEqual(deduped.map(song => song.id), [
+        'jiosaavn:art-0', 'jiosaavn:art-1', 'jiosaavn:art-2', 'jiosaavn:art-3',
+        'jiosaavn:art-4', 'jiosaavn:art-5', 'jiosaavn:shared-id', 'jiosaavn:b2-hit',
+    ]);
+    assert.ok(requests.some(r => r.search.query === 'Batch 2 Hit Artist A'));
+
+    // Stalled sibling during enrichment retains fulfilled siblings in the same batch and stops launching batch 2.
+    mode = 'stall-in-batch';
+    requests.length = 0;
+    const timeouts = [];
+    t.mock.method(AbortSignal, 'timeout', delay => {
+        const c = new AbortController();
+        timeouts.push({ delay, controller: c });
+        return c.signal;
+    });
+    let resolveStalled;
+    const stalledStarted = new Promise(resolve => { resolveStalled = resolve; });
+    onStalledStarted = () => resolveStalled();
+    const partialPromise = recommendSaavnTracks(
+        { id: 'seed4', title: 'Seed B', artist: 'Artist B' },
+        controller.signal,
+    );
+    await stalledStarted;
+    await new Promise(resolve => setImmediate(resolve));
+    const enrichTimer = timeouts.find(entry => entry.delay === 15_000);
+    assert.ok(enrichTimer);
+    enrichTimer.controller.abort(new DOMException('Enrichment timed out', 'TimeoutError'));
+    const partial = await partialPromise;
+    assert.deepEqual(partial.map(song => song.id), ['jiosaavn:sib-1', 'jiosaavn:sib-2']);
+    assert.equal(requests.some(r => r.search.query === 'Batch 2 Never Started Artist B'), false);
+});
+
+test('JioSaavn refills only near the queue end and cancels on Clear, catalog switch, and queue replacement', async t => {
     const { startSaavnQueue } = await server.ssrLoadModule('/web/src/services/jiosaavn/saavnQueue.ts');
     useCatalogStore.getState().choose('jiosaavn');
     globalThis.resolveTestStream = async () => stream;
     const make = n => ({ id: `jiosaavn:s${n}`, title: `Song ${n}`, author: 'Artist', type: 'song' });
+    const saavnRow = (id, name, artist = 'Artist') => ({ id, name, artists: { primary: [{ name: artist }] } });
     const requests = [];
     t.mock.method(globalThis, 'fetch', (url, { signal }) => new Promise(resolve => requests.push({ url, signal, resolve })));
     const initial = startSaavnQueue(make(0));
-    requests[0].resolve(Response.json([
-        { ...make(0), id: 'jiosaavn:seed-copy' },
-        make(1), { ...make(1), id: 'jiosaavn:compilation-copy' },
-        ...Array.from({ length: 7 }, (_, i) => make(i + 2)),
-    ]));
+    requests[0].resolve(Response.json({
+        success: true,
+        data: {
+            results: [
+                saavnRow('seed-copy', 'Song 0'),
+                saavnRow('s1', 'Song 1'),
+                saavnRow('compilation-copy', 'Song 1'),
+                ...Array.from({ length: 7 }, (_, i) => saavnRow(`s${i + 2}`, `Song ${i + 2}`)),
+            ],
+        },
+    }));
     await initial;
+    assert.equal(requests.length, 1);
+    assert.match(requests[0].url, /\/api\/search\/songs\?query=Artist&limit=20$/);
     assert.deepEqual(player().queue.map(row => row.song.id), Array.from({ length: 9 }, (_, i) => make(i).id));
     await player().playFromQueue(4);
     assert.equal(requests.length, 1);
     await player().playFromQueue(5);
     assert.equal(requests.length, 2);
-    assert.match(requests[1].url, /id=s5/);
-    assert.match(requests[1].url, /exclude=song\+1%7Cartist/);
-    requests[1].resolve(Response.json([{ ...make(0), id: 'jiosaavn:copy', title: 'Song 0 (From "Scene")', author: 'Guest, Artist' }, make(9)]));
+    assert.match(requests[1].url, /\/api\/search\/songs\?query=Artist&limit=20$/);
+    requests[1].resolve(Response.json({
+        success: true,
+        data: {
+            results: [
+                saavnRow('copy', 'Song 0 (From "Scene")', 'Guest, Artist'),
+                saavnRow('s1-dup', 'Song 1'),
+                ...Array.from({ length: 8 }, (_, i) => saavnRow(`s${i + 9}`, `Song ${i + 9}`)),
+            ],
+        },
+    }));
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(player().queue.at(-1).song.id, 'jiosaavn:s9');
-    assert.equal(player().queue.length, 10);
-    await player().playFromQueue(6);
+    assert.equal(player().queue.at(-1).song.id, 'jiosaavn:s16');
+    assert.equal(player().queue.length, 17);
+
+    // 1. Clear cancels in-flight refill.
+    await player().playFromQueue(13);
     player().clearQueue();
     assert.equal(requests[2].signal.aborted, true);
-    requests[2].resolve(Response.json([make(10)]));
+    requests[2].resolve(Response.json({ success: true, data: { results: [saavnRow('s17', 'Song 17')] } }));
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(player().queue, []);
+
+    // 2. Switching catalogs cancels in-flight enrichment after artist search finishes.
+    const switchSession = startSaavnQueue(make(20));
+    requests[3].resolve(Response.json({ success: true, data: { results: [saavnRow('s21', 'Song 21')] } }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(requests[4].url, /\/api\/search\?q=Song\+20\+Artist&catalog=youtube&f=song$/);
+    assert.equal(requests[4].signal.aborted, false);
+    useCatalogStore.getState().choose('open-audio');
+    assert.equal(requests[4].signal.aborted, true);
+    requests[4].resolve(Response.json([]));
+    await switchSession;
+    assert.deepEqual(player().queue.map(row => row.song.id), ['jiosaavn:s20']);
+
+    // 3. Replacing the queue cancels the old refill session.
+    useCatalogStore.getState().choose('jiosaavn');
+    const replaceSession = startSaavnQueue(make(30));
+    assert.equal(requests[5].signal.aborted, false);
+    await player().setQueue([make(99)], 0);
+    assert.equal(requests[5].signal.aborted, true);
+    requests[5].resolve(Response.json({ success: true, data: { results: [saavnRow('s31', 'Song 31')] } }));
+    await replaceSession;
+    assert.deepEqual(player().queue.map(row => row.song.id), ['jiosaavn:s99']);
+    player().clearQueue();
     useCatalogStore.getState().choose('open-audio');
 });
 

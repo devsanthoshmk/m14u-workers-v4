@@ -1,7 +1,7 @@
 import { YTNodes } from 'youtubei.js';
 import { getClient, streamMapper, listMapper, parsePublished } from './utils.js';
 
-import type { ProviderBudget } from './providerBudget.js';
+import type { ProviderBudget } from '../providerBudget.js';
 
 export default async function(budget: ProviderBudget, params: { q: string, f?: string }) {
   const { q, f } = params;

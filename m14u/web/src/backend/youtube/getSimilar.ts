@@ -1,6 +1,6 @@
 import { getClient, streamMapper } from './utils.js';
 import type { YTItem } from '@/types/music';
-import { MAX_SIMILAR_TRACKS, type ProviderBudget } from './providerBudget.js';
+import { MAX_SIMILAR_TRACKS, type ProviderBudget } from '../providerBudget.js';
 
 interface LastFmTrack {
   name: string;

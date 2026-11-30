@@ -1,6 +1,6 @@
 import { YTNodes, type Helpers } from 'youtubei.js';
 import { getClient, getThumbnail, formatDuration } from './utils.js';
-import type { ProviderBudget } from './providerBudget.js';
+import type { ProviderBudget } from '../providerBudget.js';
 
 export default async function(budget: ProviderBudget, id: string) {
   const yt = await getClient(budget);

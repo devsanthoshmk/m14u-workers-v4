@@ -1,6 +1,6 @@
 import { YTNodes } from 'youtubei.js';
 import { getClient } from './utils.js';
-import type { ProviderBudget } from './providerBudget.js';
+import type { ProviderBudget } from '../providerBudget.js';
 
 export default async function getUpNext(budget: ProviderBudget, id: string) {
   const yt = await getClient(budget);

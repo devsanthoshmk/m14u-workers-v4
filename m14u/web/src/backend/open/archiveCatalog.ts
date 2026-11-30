@@ -1,5 +1,5 @@
-import type { TrackItem } from '../types/music.js';
-import type { ProviderBudget } from './providerBudget.js';
+import type { TrackItem } from '../../types/music.js';
+import type { ProviderBudget } from '../providerBudget.js';
 import { nonSong } from './musicSearchFilter.js';
 
 const origin = 'https://archive.org';

@@ -7,7 +7,7 @@ This folder is the standalone Node service deployed at `https://m14u-jiosaavn.on
 - `GET /healthz`: Returns `{ ok: true }` for Render health checks.
 - `GET|HEAD /api/audio/:id`: Validates catalog IDs (`/^[\w-]{1,64}$/`), looks up `/api/songs?ids=<id>` against the local upstream handler, picks the highest-bitrate `https://aac.saavncdn.com` URL (without redirects, userinfo, or custom ports), and streams audio with CORS (`*`), `Range` / `If-Range`, `200`/`206`/`416`, and `HEAD` support. Caller-supplied URLs are never relayed.
 - `GET|HEAD /api/*` (other paths): Forwards requests with `access-control-allow-origin: *` to the pinned `sumitkolhe/jiosaavn-api` handler built by [`build.sh`](build.sh).
-  - The [app adapter](../../web/src/services/jiosaavn/jiosaavn.ts) and [Worker recommendations](../../web/src/backend/saavnRecommendations.ts) use `GET /api/search/songs?query=...&limit=...` as their search fallback.
+  - The [app adapter](../../web/src/services/jiosaavn/jiosaavn.ts) (used by search, discovery, queue refills, and Android fallback) uses `GET /api/search/songs?query=...&limit=...` as its search fallback.
   - Upstream compatibility routes: other endpoints provided by `sumitkolhe/jiosaavn-api` (such as `/api/songs?ids=...`, used internally by `/api/audio/:id`) pass through on `/api/*`.
 - Non-`/api/` paths: `createWebServer({ dist, saavn })` in [`web.mjs`](web.mjs) supports optional static SPA hosting, unused by [`start.mjs`](start.mjs) in production API-only mode (the web app is served by Cloudflare Pages).
 

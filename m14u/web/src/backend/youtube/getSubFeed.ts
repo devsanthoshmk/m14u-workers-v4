@@ -1,6 +1,6 @@
 import { YTNodes } from 'youtubei.js';
 import { getClient, formatDuration, parsePublished } from './utils.js';
-import { MAX_BATCH_IDS, type ProviderBudget } from './providerBudget.js';
+import { MAX_BATCH_IDS, type ProviderBudget } from '../providerBudget.js';
 
 export default async function(budget: ProviderBudget, ids: string[]) {
   const yt = await getClient(budget);
