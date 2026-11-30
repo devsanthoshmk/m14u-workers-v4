@@ -11,7 +11,7 @@ const server = await createServer({
 after(() => server.close());
 const { default: worker } = await server.ssrLoadModule('/web/src/backend/worker.ts');
 
-const request = (path, method = 'GET', env = { LASTFM_API_KEY: 'mock-test-key' }) =>
+const request = (path, method = 'GET', env = {}) =>
   worker.fetch({ url: `https://catalog.example.test/api/${path}`, method }, env);
 
 beforeEach(t => {
@@ -256,13 +256,14 @@ test('a provider attempt includes consumption of its response body', async (t) =
   t.mock.method(console, 'error', () => {});
   let reading;
   const didRead = new Promise(resolve => { reading = resolve; });
+  t.mock.method(Innertube, 'create', async ({ fetch }) => ({ search: async () => (await fetch('https://upstream.example.test')).json() }));
   t.mock.method(globalThis, 'fetch', async (_url, { signal }) => new Response(new ReadableStream({
     start(controller) {
       signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
     },
     pull() { reading(); },
   }, { highWaterMark: 0 })));
-  const pending = request('similar?title=test&artist=test');
+  const pending = request('search?q=stall&f=playlist');
   await didRead;
   timers[1].controller.abort(new DOMException('private response metadata', 'TimeoutError'));
   const res = await pending;
@@ -327,28 +328,6 @@ test('gallery preserves input order within its ID and concurrency caps', async (
     relatedArtists: [],
     relatedPlaylists: [],
   });
-});
-
-test('similar limits both the upstream query and the subsequent track lookups', async (t) => {
-  const tracks = Array.from({ length: 20 }, (_, i) => ({ name: `Track ${i}`, artist: { name: 'Artist' } }));
-  const provider = t.mock.method(globalThis, 'fetch', async url => {
-    assert.equal(url.hostname, 'ws.audioscrobbler.com');
-    assert.equal(url.searchParams.get('limit'), '15');
-    return Response.json({ similartracks: { track: tracks } });
-  });
-  const queries = [];
-  t.mock.method(Innertube, 'create', async () => ({ music: { search: async query => { queries.push(query); return {}; } } }));
-  const res = await request('similar?title=test&artist=test&limit=9999');
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), []);
-  assert.equal(provider.mock.callCount(), 1);
-  assert.deepEqual(queries, tracks.slice(0, 15).map(track => `${track.name} Artist`));
-});
-
-test('similar returns empty fallback when provider credential is not configured', async () => {
-  const res = await worker.fetch({ url: 'https://catalog.example.test/api/similar?title=test&artist=test', method: 'GET' });
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), []);
 });
 
 test('playlist continuation stops at its page budget and preserves payload and flags', async (t) => {

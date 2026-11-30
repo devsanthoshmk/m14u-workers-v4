@@ -5,7 +5,6 @@ import getGallery from './youtube/getGallery.js';
 import getPlaylist from './youtube/getPlaylist.js';
 import getSearch from './youtube/getSearch.js';
 import getSearchSuggestions from './youtube/getSearchSuggestions.js';
-import getSimilar from './youtube/getSimilar.js';
 import getSubFeed from './youtube/getSubFeed.js';
 import getUpNext from './youtube/getUpNext.js';
 import { searchArchive, suggestArchive } from './open/archiveCatalog.js';
@@ -13,7 +12,6 @@ import { featuredOpen, recommendOpen, resolveOpen, searchOpen, suggestOpen } fro
 import type { ProviderBudget } from './providerBudget.js';
 
 export interface CatalogEnv {
-  LASTFM_API_KEY?: string;
   MUSIC_CATALOG?: string;
 }
 
@@ -97,13 +95,6 @@ const CATALOG_ROUTES = new Map<string, CatalogRouteHandler>([
     return data;
   }],
   ['up-next', ({ searchParams, budget }) => getUpNext(budget, requireYouTubeId(searchParams))],
-  ['similar', ({ searchParams, budget, env }) => {
-    const title = searchParams.get('title');
-    const artist = searchParams.get('artist');
-    const limit = searchParams.get('limit');
-    if (!title || !artist) throw new InvalidCatalogRequest('Missing title or artist parameter');
-    return getSimilar(budget, { title, artist, limit: limit || undefined }, env?.LASTFM_API_KEY);
-  }],
   ['subfeed', ({ searchParams, budget }) => getSubFeed(budget, requireParam(searchParams, 'id').split(','))],
 ]);
 

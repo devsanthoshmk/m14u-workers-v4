@@ -9,7 +9,7 @@ Keep session exports, signing material, and private provider credentials out of 
 ## Open findings
 
 - **Playback readability:** `NowPlayingPage.tsx` and `playerStore.ts` still combine several responsibilities. Separate behavior into testable units as it changes; first pin down the artwork fallback order across the page, player bar, and native media metadata.
-- **Provider requests:** Calibrate catalog timeouts, concurrency caps, and cacheable semantics via `ProviderBudget`. Removed embedded provider credentials; `LASTFM_API_KEY` is explicitly passed via Worker env (or `process.env` in local adapter), falling back gracefully to an empty similar list when unconfigured.
+- **Provider requests:** Calibrate catalog timeouts, concurrency caps, and cacheable semantics via `ProviderBudget`. Removed embedded provider credentials.
 - **Worker latency:** Request-local Innertube clients may fetch upstream configuration on every catalog request. Measure this overhead and verify live catalog compatibility before disabling the lookup.
 - **Android release:** See [GitHub releases](CAPACITOR.md#github-releases) for signing and publishing. Verify the signed update and resolver fallback on a device before distributing broadly.
 - **Build:** Vite still reports an oversized initial chunk. Measure the initial route before deciding where to split it. The Android debug build does not replace on-device media checks or signed resolver verification.

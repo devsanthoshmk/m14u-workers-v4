@@ -3,7 +3,6 @@ const PROVIDER_TIMEOUT_MS = 5_000;
 const CATALOG_TIMEOUT_MS = 15_000;
 const MAX_CONCURRENT_LOOKUPS = 3;
 export const MAX_BATCH_IDS = 12;
-export const MAX_SIMILAR_TRACKS = 15;
 export const MAX_PLAYLIST_CONTINUATIONS = 12;
 
 export class ProviderTimeout extends Error {}

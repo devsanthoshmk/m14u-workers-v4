@@ -1,6 +1,6 @@
 import { pipeline } from 'node:stream/promises';
 import type { Connect } from 'vite';
-import worker from './worker.js';
+import worker from './worker.ts';
 
 export function createLocalAdapter(): Connect.NextHandleFunction {
   return async (req, res, next) => {
@@ -13,10 +13,9 @@ export function createLocalAdapter(): Connect.NextHandleFunction {
       // The metadata router only reads the path, query, and method. It does not
       // need to consume a Node request body or trust the incoming Host header.
       const url = new URL(req.url, 'http://localhost');
-      const apiKey = process.env.LASTFM_API_KEY;
       const response = await worker.fetch(
         { url: url.href, method: req.method || 'GET' },
-        { LASTFM_API_KEY: apiKey, MUSIC_CATALOG: process.env.MUSIC_CATALOG ?? 'open' }
+        { MUSIC_CATALOG: process.env.MUSIC_CATALOG ?? 'open' }
       );
 
       res.statusCode = response.status;

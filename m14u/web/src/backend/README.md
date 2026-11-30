@@ -9,7 +9,7 @@ This folder implements the Cloudflare catalog Worker (`m14u-api` in [`wrangler.t
 - **Resolver static assets:** [`wrangler.toml`](../../../wrangler.toml) runs `node scripts/stage-resolver-assets.mjs` to bundle `./dist-worker-assets` via Workers Static Assets (`/resolvers/v2/*`, temporarily mirroring the signed resolver for `v1.3.1` APKs while new APKs fetch from Pages). The Worker only serves those signed assets statically without invoking `worker.ts`; Android executes them natively.
 - **Provider groups:**
   - [`open/`](open/openCatalog.ts): Open Audio (`openCatalog.ts`, `archiveCatalog.ts`, `musicSearchFilter.ts`) for Audius, Openverse–Jamendo, Free To Use, Internet Archive, and Wikimedia Commons.
-  - [`youtube/`](youtube/utils.ts): Innertube / YouTube & Last.fm handlers (`utils.ts`, `getSearch.ts`, `getSearchSuggestions.ts`, `getUpNext.ts`, `getAlbum.ts`, `getArtist.ts`, `getChannel.ts`, `getPlaylist.ts`, `getGallery.ts`, `getSubFeed.ts`, `getSimilar.ts`).
+  - [`youtube/`](youtube/utils.ts): Innertube / YouTube handlers (`utils.ts`, `getSearch.ts`, `getSearchSuggestions.ts`, `getUpNext.ts`, `getAlbum.ts`, `getArtist.ts`, `getChannel.ts`, `getPlaylist.ts`, `getGallery.ts`, `getSubFeed.ts`).
 - **JioSaavn split:** The [primary Vercel service and Render fallback](../../../jiosaavn/README.md) are deployed separately, and browser JioSaavn queue refills live in client service [`services/jiosaavn/saavnDiscovery.ts`](../services/jiosaavn/saavnDiscovery.ts) (`recommendSaavnTracks`), calling Worker `/api/search` (`catalog=youtube&f=song`) and `/api/up-next` only when direct JioSaavn artist search returns fewer than 8 tracks. Because Pages and Workers auto-deploy independently from `main`, deploy Pages first and wait for it to finish before deploying a Worker without `/api/saavn-recommendations` (already-open browser tabs from before the Pages deploy will still hit `404` on `/api/saavn-recommendations` until reloaded).
 
 ## Routes (`catalogRoutes.ts`)
@@ -25,7 +25,7 @@ Both `/api/<route>` and `/<route>` map to `CATALOG_ROUTES`:
   - `up-next` (`?id=<11-char YouTube ID>`) calls [`getUpNext.ts`](youtube/getUpNext.ts). Web JioSaavn [discovery and queue recommendations](../services/jiosaavn/saavnDiscovery.ts) use it.
 - **Browse and compatibility routes** (a handler's presence does not imply an active UI screen for every route):
   - `album`, `artist`, `channel`, `gallery`, `playlist` (`?id=...`, `all=true`) -> Innertube browse handlers used by [`web/src/lib/stores/list.ts`](../lib/stores/list.ts) and legacy links.
-  - `similar` (`?title=...&artist=...&limit=...`, optional `LASTFM_API_KEY`) and `subfeed` (`?id=...`) -> compatibility handlers ([`getSimilar.ts`](youtube/getSimilar.ts), [`getSubFeed.ts`](youtube/getSubFeed.ts)).
+  - `subfeed` (`?id=...`) -> compatibility handler ([`getSubFeed.ts`](youtube/getSubFeed.ts)).
 
 ## Verify and docs
 
