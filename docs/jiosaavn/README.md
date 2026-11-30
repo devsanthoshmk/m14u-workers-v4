@@ -4,7 +4,7 @@ M14U uses two separately deployed JioSaavn services: **Vercel** is primary for b
 
 ## Primary on Vercel
 
-Start in [`jiosaavn/jiosaavn-api/`](../../m14u/jiosaavn/jiosaavn-api/README.md) for primary search (`/api/search/songs`) and primary audio resolution (`/api/audio/:id`, redirecting `302` to `https://aac.saavncdn.com/...`). The [JioSaavn workflow](../../.github/workflows/jiosaavn.yml) syncs and deploys that folder.
+Start in [`jiosaavn/jiosaavn-api/`](../../m14u/jiosaavn/jiosaavn-api/README.md) for primary search (`/api/search/songs`) and primary audio resolution (`/api/audio/:id`, redirecting `302` to `https://aac.saavncdn.com/...`). The [JioSaavn workflow](../../.github/workflows/jiosaavn.yml) tests and deploys that folder to Vercel.
 
 ## Fallback on Render
 

@@ -1,8 +1,6 @@
-name: Sync and deploy JioSaavn search
+name: Deploy JioSaavn Vercel service
 
 on:
-  schedule:
-    - cron: '17 * * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -15,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   deploy:
@@ -36,18 +34,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Check upstream main
-        id: sync
-        run: |
-          bash "$JIOSAAVN_DIR/sync-upstream.sh"
-          if ! git diff --quiet -- "$JIOSAAVN_DIR/upstream"; then
-            echo 'changed=true' >> "$GITHUB_OUTPUT"
-          fi
       - name: Test adapter
-        if: steps.sync.outputs.changed == 'true' || github.event_name != 'schedule'
         run: docker run --rm --network none --read-only -v "$PWD/$JIOSAAVN_DIR:/app:ro" -w /app node:24 node --test search.test.mjs audio.test.mjs
       - name: Deploy to Vercel
-        if: steps.sync.outputs.changed == 'true' || github.event_name != 'schedule'
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
@@ -65,11 +54,3 @@ jobs:
           echo "$range_headers" | grep -qiE '^HTTP/[0-9.]+ 206'
           echo "$range_headers" | grep -qiE '^content-range:[[:space:]]*bytes 0-1023/'
           echo "$range_headers" | grep -qiE '^content-type:[[:space:]]*audio/'
-      - name: Record deployed upstream revision
-        if: steps.sync.outputs.changed == 'true'
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- "$JIOSAAVN_DIR/upstream"
-          git commit -m "chore(jiosaavn): sync upstream $(cut -c1-12 "$JIOSAAVN_DIR/upstream/REVISION")"
-          git push origin HEAD:main
