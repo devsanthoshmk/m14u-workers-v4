@@ -6,7 +6,7 @@ This folder implements the Cloudflare catalog Worker (`m14u-api` in [`wrangler.t
 
 - [`worker.ts`](worker.ts): Production Cloudflare Worker entry point. Strips `/api/` or `/` from request paths, enforces deadlines and cache headers through [`providerBudget.ts`](providerBudget.ts), and delegates to [`catalogRoutes.ts`](catalogRoutes.ts).
 - [`localAdapter.ts`](localAdapter.ts): Vite dev middleware mounted by `vite.config.ts` for `/api/*` requests, calling the same `worker.fetch` handler with `MUSIC_CATALOG` defaulting to `'open'`.
-- **Resolver static assets:** [`wrangler.toml`](../../../wrangler.toml) runs `node scripts/stage-resolver-assets.mjs` to bundle `./dist-worker-assets` via Workers Static Assets (`/resolvers/v2/*` for Android's headless resolver). The Worker only serves those signed assets; Android executes them natively.
+- **Resolver static assets:** [`wrangler.toml`](../../../wrangler.toml) runs `node scripts/stage-resolver-assets.mjs` to bundle `./dist-worker-assets` via Workers Static Assets (`/resolvers/v2/*`, temporarily mirroring the signed resolver for `v1.3.1` APKs while new APKs fetch from Pages). The Worker only serves those signed assets statically without invoking `worker.ts`; Android executes them natively.
 - **JioSaavn split:** The [primary Vercel service and Render fallback](../../../jiosaavn/README.md) are deployed separately. Only [`saavnRecommendations.ts`](saavnRecommendations.ts) lives here to compute web JioSaavn queue refills from Worker YouTube Music metadata and Vercel/Render search lookups.
 
 ## Routes (`catalogRoutes.ts`)

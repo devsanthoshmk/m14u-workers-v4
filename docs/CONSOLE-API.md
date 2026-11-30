@@ -17,6 +17,7 @@ Access via `window.m14u` in browser console.
 | `musicLanguage(language?)` | Read or set the listening language. Pass an empty string for no preference. | `m14u.musicLanguage('tamil')` |
 | `musicLanguages(languages?)` | Read or set multiple listening languages. Pass an empty array or string for no preference. | `m14u.musicLanguages(['tamil', 'telugu'])` |
 | `globalTopFilter(language?)` | Read or set the local language filter for the Global Top section on Home. | `m14u.globalTopFilter('tamil')` |
+| `globalTopLanguage(language?)` | Alias for `globalTopFilter(language?)`. | `m14u.globalTopLanguage('tamil')` |
 | `completeListeningSetup()` | Mark first-run listening setup complete locally. | `m14u.completeListeningSetup()` |
 
 `catalog(provider)` throws on Android. `favorites.list()` and `history()` read the saved library across catalogs, unlike the filtered website views.
@@ -32,6 +33,8 @@ Access via `window.m14u` in browser console.
 | Function | Description | Example |
 |---|---|---|
 | `play(songOrIndex?)` | Play by index, string search, or song object. A canceled string search rejects without starting playback. | `await m14u.play('believer')` |
+| `playSearchResult(index)` | Play a zero-based song/video result from Search, including catalog queue/recommendation behavior. | `await m14u.playSearchResult(0)` |
+| `playAlternative(index)` | Queue the current JioSaavn discovery alternatives and start the zero-based selection. | `await m14u.playAlternative(0)` |
 | `pause()` | Pause playback | `m14u.pause()` |
 | `toggle()` | Toggle play/pause | `m14u.toggle()` |
 | `next()` | Next track | `m14u.next()` |
@@ -79,6 +82,7 @@ Access via `window.m14u` in browser console.
 | Function | Description | Example |
 |---|---|---|
 | `history()` | Get listening history | `m14u.history()` |
+| `removeFromHistory(id)` | Remove a track from listening history by track ID | `m14u.removeFromHistory('abc')` |
 
 ## UI Panels
 | Function | Description | Example |
@@ -90,7 +94,10 @@ Access via `window.m14u` in browser console.
 | `panels.closeQueue()` | Close queue | `m14u.panels.closeQueue()` |
 | `panels.openLyrics()` | Open lyrics | `m14u.panels.openLyrics()` |
 | `panels.closeLyrics()` | Close lyrics | `m14u.panels.closeLyrics()` |
-| `panels.state()` | Get panel states | `m14u.panels.state()` |
+| `panels.setSidebarWidth(width?)` | Read or set desktop sidebar width in px (clamped) | `m14u.panels.setSidebarWidth(260)` |
+| `panels.setRightPanelWidth(width?)` | Read or set desktop right panel width in px (clamped) | `m14u.panels.setRightPanelWidth(380)` |
+| `panels.resetWidths()` | Reset sidebar and right panel widths to defaults | `m14u.panels.resetWidths()` |
+| `panels.state()` | Get panel states (`queue`, `lyrics`, `sidebar`, `sidebarWidth`, `rightPanelWidth`) | `m14u.panels.state()` |
 
 ## Wait (Deterministic)
 | Function | Description | Example |
@@ -169,9 +176,11 @@ Access via `window.m14u` in browser console.
 ## Meta
 | Function | Description | Example |
 |---|---|---|
+| `diagnostics()` | Get origin, `isNative`, platform, and user agent | `m14u.diagnostics()` |
 | `help()` | Print all commands | `m14u.help()` |
 | `version()` | API version | `m14u.version()` |
-## JioSaavn alternatives
+
+## Search selection and JioSaavn alternatives
 
 `await m14u.playAlternative(index)` queues the current JioSaavn alternatives and starts the zero-based selection. Inspect `m14u.state.search().discovery` for discovery results.
 

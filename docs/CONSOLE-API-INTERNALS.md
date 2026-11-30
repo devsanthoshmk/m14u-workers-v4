@@ -10,10 +10,12 @@ window.m14u
         ├── usePlayerStore.getState()  — playback, queue, favorites, history
         ├── useUIStore.getState()      — panels, sidebar
         ├── useSearchStore.getState()  — search results, suggestions
-        ├── useListStore.getState()          — album/artist/playlist loading
-        ├── useCatalogStore.getState()       — browser catalog selection and settings dialog
-        ├── useSaavnFallbackStore.getState() — Android YouTube-to-JioSaavn fallback state and recovery probe
-        ├── routerRef                  — React Router navigate/location
+        ├── useListStore.getState()            — album/artist/playlist loading
+        ├── useCatalogStore.getState()         — browser catalog selection and settings dialog
+        ├── useListeningPreferences.getState() — listening languages and setup completion
+        ├── useSaavnFallbackStore.getState()   — Android YouTube-to-JioSaavn fallback state and recovery probe
+        ├── playCatalogSelection               — catalog-aware search result playback
+        ├── routerRef                          — React Router navigate/location
         ├── logger                     — structured log buffer
         ├── wait                       — poll-based waiters
         ├── assert                     — state assertions
@@ -46,6 +48,7 @@ Default timeout: 10 s. Without an explicit timeout, `wait.forTime(seconds)` uses
 
 ```
 web/src/lib/testing/
+├── AGENTS.md         — console harness constraints
 ├── index.ts          — re-exports registerConsoleAPI, routerRef
 ├── console-api.ts    — main API object, registerConsoleAPI()
 ├── router-ref.ts     — mutable navigate/location ref

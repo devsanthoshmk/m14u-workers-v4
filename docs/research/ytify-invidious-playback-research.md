@@ -1,5 +1,7 @@
 # ytify and Invidious audio URL research — 2026-11-25
 
+Historical research note. M14U no longer uses Invidious. See [Architecture](../ARCHITECTURE.md) for current playback paths.
+
 ytify selects a URL from Invidious's video API; it does not generate a YouTube media URL in that client path. In the upstream Invidious revision reviewed here, Companion obtains the YouTube player response and resolves format URLs when needed. Invidious serializes those URLs for the client. Which server fetches the audio bytes is a separate question from which server resolved the URL.
 
 ## Verified in upstream source

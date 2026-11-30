@@ -13,4 +13,4 @@ M14U does not ship an iOS app yet. The existing React UI, catalog API client, tr
 
 Set up an iOS build on macOS with Xcode and verify playback, seeking, queue changes, lock-screen controls, interruptions, and offline/reconnect behavior on a device. Decide whether remotely updated resolver code is appropriate under the platform's distribution rules before designing a signed iOS bundle ABI. Do not assume that the Android sandbox or signing pipeline satisfies those rules.
 
-Do not remove Android's legacy WebView resolver or the Pages compatibility mirror as part of this work. Retire them only once support for the installed APK versions that use them has ended.
+Do not remove Android's legacy WebView resolver or the temporary Workers Static Assets mirror as part of this work. Retire them only once support for the installed APK versions that use them has ended.

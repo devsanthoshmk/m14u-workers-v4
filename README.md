@@ -11,9 +11,9 @@ M14U is a personal music player for the web and Android. You can search for trac
 
 ## How M14U works
 
-Cloudflare Pages hosts the shared React interface. The website opens it directly, and the Android app loads it through Capacitor. The Cloudflare Worker handles catalog requests and hosts the signed code Android uses to find playable YouTube audio. The Worker does not run that code or relay YouTube audio. Android does the work on the phone and plays audio through Media3.
+Cloudflare Pages hosts the shared React interface and the signed Android v2 resolver code. The website opens it directly, and the Android app loads it through Capacitor. The Cloudflare Worker handles catalog requests (and temporarily mirrors the signed resolver via Workers Static Assets for `v1.3.1` APKs). The Worker does not run that code or relay YouTube audio. Android does the work on the phone and plays audio through Media3.
 
-JioSaavn has two services. Vercel handles primary search. Render delivers audio and handles search if Vercel fails. The [JioSaavn guide](docs/jiosaavn/README.md) shows where each service lives and which parts of M14U use it.
+JioSaavn has two services. Vercel is primary for both search and audio, and Render serves as fallback for both. The [JioSaavn guide](docs/jiosaavn/README.md) shows where each service lives and which parts of M14U use it.
 
 Keeping the interface and Android resolver separate from the native player means screen changes and signed resolver fixes can ship without a new APK. Changes to the native player or its interface with React still need an APK release.
 
@@ -38,13 +38,15 @@ Vite serves the UI and mounts the Worker catalog API under `/api`. JioSaavn uses
 Run these from `m14u/`:
 
 ```bash
-pnpm build          # Static web build in dist/
+pnpm build                # Static web build in dist/
 pnpm typecheck
 pnpm test:ui
 pnpm test:catalog
+pnpm test:resolver
+pnpm test:resolver:smoke
 node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/{search,audio}.test.mjs
 pnpm lint
-pnpm android:build  # Requires the Android SDK and JDK
+pnpm android:build        # Requires the Android SDK and JDK 21
 ```
 
 See the [setup guide](docs/SETUP.md) for environment variables and hosting, the [Android build guide](docs/CAPACITOR.md) for APKs and device checks, and the [project's AGENTS.md](m14u/AGENTS.md) for editing and verification rules.

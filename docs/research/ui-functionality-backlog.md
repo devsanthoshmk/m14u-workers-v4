@@ -4,7 +4,7 @@ Historical backlog for the web app and Android build. Findings below record the 
 
 ## Implementation and verification
 
-The evidence below describes the original backlog. Run `npm run test:ui` for controlled search, queue, shuffle, sleep-timer, and history regressions.
+The evidence below describes the original backlog. Run `pnpm test:ui` from `m14u/` for controlled search, queue, shuffle, sleep-timer, and history regressions.
 
 - An active row is protected when other rows remain; removing the sole active row clears playback. Selecting a Recently Played card starts a new one-track queue.
 - History records once per playback after five seconds of media actually played (seeking alone does not count). End of song stops on the next natural track boundary, before repeat or queue advance.

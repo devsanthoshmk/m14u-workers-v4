@@ -1,4 +1,11 @@
 # Repository instructions
 
-- **Project:** Read [m14u/AGENTS.md](m14u/AGENTS.md) before editing code. Run project commands from `m14u/` and follow the nearest subsystem instructions.
-- **Hosting paths:** Read [setup](docs/SETUP.md) before moving deployment inputs. GitHub workflows and the Render Blueprint stay at the repository root. Their paths start with `m14u/` when resolved from the checkout root.
+## Documentation lifecycle (required on every task)
+
+1. **Read before editing:** Before modifying code, scripts, workflows, or configuration, read [m14u/AGENTS.md](m14u/AGENTS.md), the nearest subsystem `AGENTS.md` / `README.md`, and every linked `docs/` guide for the area you are changing.
+2. **Update after editing:** Whenever a task changes behavior, routes, commands, environment variables, contracts, file layout, or CI/hosting config, update every affected `README.md`, `docs/` guide, and `AGENTS.md` (plus `docs/CONSOLE-API.md` and `m14u.help()` for console commands) before finishing.
+
+## Project and hosting paths
+
+- **Project:** Run project commands from `m14u/` and follow the nearest subsystem instructions.
+- **Hosting paths:** Read [setup](docs/SETUP.md) before moving deployment inputs. GitHub workflows and the Render Blueprint stay at the repository root; their paths start with `m14u/` when resolved from the checkout root.

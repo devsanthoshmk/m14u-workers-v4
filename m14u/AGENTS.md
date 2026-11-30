@@ -1,6 +1,6 @@
 # M14U agent guide
 
-Use source and build configuration to resolve disagreements with older reports or research notes.
+Read the relevant docs below and the nearest local `AGENTS.md` / `README.md` **before** editing code or configuration. Update every affected `README.md`, `docs/` guide, and `AGENTS.md` **after** updating code so documentation stays current. Use source and build configuration to resolve disagreements with historical notes in `docs/research/`.
 
 - **Navigation:** Use the [system guide](../docs/README.md) to locate a subsystem. Apply its local `AGENTS.md` when editing that folder.
 - **Architecture:** Read [the architecture guide](../docs/ARCHITECTURE.md) when changing routes, state ownership, the catalog API, or playback. Trace catalog metadata and stream resolution separately.
@@ -11,8 +11,8 @@ Use source and build configuration to resolve disagreements with older reports o
 
 ## Console testing
 
-For new UI actions, add a corresponding `m14u.*` command. Preserve the `.getState()` API and exports of `usePlayerStore`, `useUIStore`, `useSearchStore`, and `useListStore`. Keep the `routerRef.set()` effect in `AppShell` so console navigation works. Use `act()` or `actAsync()` to log command outcomes, and include UI context in errors. See [console internals](../docs/CONSOLE-API-INTERNALS.md) when changing the harness.
+For new UI actions, add a corresponding `m14u.*` command. Preserve the `.getState()` API and exports of `usePlayerStore`, `useUIStore`, `useSearchStore`, and `useListStore`. Keep the `routerRef.set()` effect in `AppShell` so console navigation works. Use `act()` or `actAsync()` to log command outcomes, and include UI context in errors. See [console internals](../docs/CONSOLE-API-INTERNALS.md) when changing the harness, and update `help()` and [the quick reference](../docs/CONSOLE-API.md).
 
 ## Verification
 
-Run `pnpm lint` and `pnpm typecheck` for TypeScript changes, `pnpm test:ui` for UI or player regressions, and `pnpm build` for bundling or runtime-entry changes. For changes to Android playback, also verify the affected behavior on a device; browser tests do not exercise the native bridge. Report checks you could not run.
+Run `pnpm lint` and `pnpm typecheck` for TypeScript changes, `pnpm test:ui` for UI or player regressions, and `pnpm build` for bundling or runtime-entry changes. For changes to Android playback, also verify the affected behavior on a device; browser tests do not exercise the native bridge. Confirm that affected `README.md`, `docs/`, and `AGENTS.md` files match your changes before finishing. Report checks you could not run.

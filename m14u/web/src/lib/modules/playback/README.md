@@ -15,7 +15,7 @@ There is no iOS app in this repository; native bridge behavior here targets Andr
 
 - **Web (`HTMLAudioElement`):** Uses `queue.ts` and `playerStore.ts`; the native bridge stays dormant.
 - **Native v2 (`abiVersion >= 2`):** Sends `generation`, `queueId`, typed `resolverKey`, and optional pre-resolved `source` (`buildNativeQueue`). `PlaybackService` resolves unprimed rows on Media3's loader thread (`resolveJioSaavnAndOpen` when `saavnUnprimed` is `true`, `ResolverEngine` for YouTube), and `setResolvedSources` refreshes `PlaybackSourceRegistry` without disturbing the active `MediaItem`.
-- **Legacy v1 compatibility (`abiVersion < 2` or `saavnUnprimed: false`):** Populates `legacyUrl` on the active row (`buildNativeQueue`) and relies on foreground stream resolution ([`getStreamData.ts`](../getStreamData.ts)) and lookahead priming for `jiosaavn:` tracks.
+- **Legacy v1 compatibility (`abiVersion < 2` or `saavnUnprimed: false`):** Populates `url` on the active row (from `options.active.legacyUrl` in `buildNativeQueue`) and relies on foreground stream resolution ([`getStreamData.ts`](../getStreamData.ts)) and lookahead priming for `jiosaavn:` tracks.
 
 ## Canonical docs
 
