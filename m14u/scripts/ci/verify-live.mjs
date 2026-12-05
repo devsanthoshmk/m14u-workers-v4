@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
 
 const RETIRED_WORKER_ROUTES = ['saavn-recommendations'];
 
@@ -164,7 +165,7 @@ export async function verifyJioSaavnLive({
   return { songId };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const target = process.argv[2];
   if (target === 'cloudflare') {
     const result = await verifyCloudflareLive();

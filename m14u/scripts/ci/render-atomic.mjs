@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { verifyJioSaavnLive } from './verify-live.mjs';
 
 const RENDER_API = 'https://api.render.com/v1';
@@ -93,7 +94,7 @@ export async function runRenderAtomicDeploy({
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const apiKey = process.env.RENDER_API_KEY;
   const serviceId = process.env.RENDER_SERVICE_ID;
   if (!apiKey || !serviceId) {

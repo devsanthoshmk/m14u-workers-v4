@@ -254,13 +254,10 @@ jobs:
 
   deploy-cloudflare:
     if: >-
-      always() &&
       github.ref == 'refs/heads/main' &&
       needs.plan.outputs.deploy_cloudflare == 'true' &&
-      needs.validate.result == 'success' &&
-      (needs.deploy-vercel.result == 'success' || needs.deploy-vercel.result == 'skipped') &&
-      (needs.deploy-render.result == 'success' || needs.deploy-render.result == 'skipped')
-    needs: [plan, validate, deploy-vercel, deploy-render]
+      needs.validate.result == 'success'
+    needs: [plan, validate]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:

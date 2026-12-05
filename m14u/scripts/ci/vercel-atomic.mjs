@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { verifyJioSaavnLive } from './verify-live.mjs';
 
 const VERCEL_API = 'https://api.vercel.com';
@@ -74,7 +75,7 @@ export async function runVercelAtomicDeploy({
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const token = process.env.VERCEL_TOKEN;
   const teamId = process.env.VERCEL_ORG_ID;
   const projectId = process.env.VERCEL_PROJECT_ID;
