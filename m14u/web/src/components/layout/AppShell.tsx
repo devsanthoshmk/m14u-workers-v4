@@ -15,6 +15,8 @@ import { CatalogDialog } from './CatalogDialog';
 import { MobileAppPromo } from '@/components/MobileAppPromo';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { isNative } from '@/lib/utils/platform';
+import { getBrowserAudioCompatibility } from '@/lib/utils/browserAudioSupport';
+import { BrowserCompatibilityNotice } from '@/components/player/BrowserCompatibilityNotice';
 import { PlayerBar } from '@/components/player/PlayerBar';
 import { AndroidFallbackNotice } from '@/components/player/AndroidFallbackNotice';
 import { QueuePanel } from '@/components/queue/QueuePanel';
@@ -66,6 +68,7 @@ export function AppShell() {
     const setSidebarWidth = useUIStore(s => s.setSidebarWidth);
     const setRightPanelWidth = useUIStore(s => s.setRightPanelWidth);
     const currentSong = usePlayerStore(s => s.currentSong);
+    const [browserCompatibility] = useState(() => getBrowserAudioCompatibility());
 
     const [viewportWidth, setViewportWidth] = useState(() =>
         typeof window !== 'undefined' ? window.innerWidth : 1280
@@ -121,14 +124,18 @@ export function AppShell() {
             <div className="flex h-dvh w-full flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)]">
                 {!isNative() && (
                     <div className="shrink-0 z-20">
-                        <MobileAppPromo
-                            variant="strip"
-                            dismissible
-                            oncePerDay
-                            autoHideMs={90_000}
-                            dailyKey="m14u-mobile-strip-promo"
-                            ctaLabel="Get App"
-                        />
+                        {browserCompatibility.supported ? (
+                            <MobileAppPromo
+                                variant="strip"
+                                dismissible
+                                oncePerDay
+                                autoHideMs={90_000}
+                                dailyKey="m14u-mobile-strip-promo"
+                                ctaLabel="Get App"
+                            />
+                        ) : (
+                            <BrowserCompatibilityNotice compatibility={browserCompatibility} />
+                        )}
                     </div>
                 )}
                 <div className="flex flex-1 min-h-0 overflow-hidden">

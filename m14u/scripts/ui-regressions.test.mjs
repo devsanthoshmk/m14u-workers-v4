@@ -1207,3 +1207,128 @@ test('web JioSaavn playback fails over from primary audio to Render fallback on 
     assert.match(nativeErrHtml, /playing hard to extract/);
     assert.doesNotMatch(nativeErrHtml, />Why\?</);
 });
+
+test('browser audio compatibility check warns on incompatible web browsers, blocks unplayable formats cleanly, and never misclassifies other errors', async (t) => {
+    const {
+        BROWSER_UNSUPPORTED_PLAYBACK_ERROR,
+        canBrowserPlayAudioStream,
+        getBrowserAudioCompatibility,
+        isBrowserUnsupportedPlaybackError,
+    } = await server.ssrLoadModule('/web/src/lib/utils/browserAudioSupport.ts');
+    const { usePlayerStore } = await server.ssrLoadModule('/web/src/stores/playerStore.ts');
+    const { BrowserCompatibilityNotice } = await server.ssrLoadModule('/web/src/components/player/BrowserCompatibilityNotice.tsx');
+    const { PlaybackError } = await server.ssrLoadModule('/web/src/components/player/PlaybackError.tsx');
+    const { MOBILE_APP_URL } = await server.ssrLoadModule('/web/src/utils/constants.ts');
+
+    let nativePlatform = false;
+    t.mock.method(Capacitor, 'isNativePlatform', () => nativePlatform);
+    const origSyncExternalStore = React.useSyncExternalStore;
+    t.mock.method(React, 'useSyncExternalStore', (sub, getSnap) => origSyncExternalStore(sub, getSnap, getSnap));
+
+    // 1. Probe helper distinguishes missing AAC-LC support even when bare audio/mp4 returns 'maybe'
+    const noAacProbe = (mime) => {
+        if (mime === 'audio/mp4') return 'maybe';
+        if (mime === 'audio/mpeg') return 'probably';
+        return '';
+    };
+    const incompatible = getBrowserAudioCompatibility(noAacProbe);
+    assert.equal(incompatible.canProbe, true);
+    assert.equal(incompatible.aacMp4, false);
+    assert.equal(incompatible.mp3, true);
+    assert.equal(incompatible.supported, false);
+    assert.equal(canBrowserPlayAudioStream({ type: 'audio/mp4', encoding: 'aac' }, noAacProbe), false);
+    assert.equal(canBrowserPlayAudioStream({ type: 'audio/mpeg', encoding: 'mp3' }, noAacProbe), true);
+
+    const aacProbe = (mime) => (mime.includes('mp4a.40.2') || mime === 'audio/mpeg' ? 'probably' : '');
+    const compatible = getBrowserAudioCompatibility(aacProbe);
+    assert.equal(compatible.supported, true);
+    assert.equal(compatible.aacMp4, true);
+    assert.equal(canBrowserPlayAudioStream({ type: 'audio/mp4', encoding: 'aac' }, aacProbe), true);
+
+    // 2. Startup compatibility banner shows on web when incompatible, never on compatible web or native Android
+    const incompatibleBanner = renderToStaticMarkup(createElement(BrowserCompatibilityNotice, { compatibility: incompatible }));
+    assert.match(incompatibleBanner, /not compatible with audio playback/i);
+    assert.match(incompatibleBanner, /search and browse songs/i);
+    assert.match(incompatibleBanner, /Install App/);
+    assert.ok(incompatibleBanner.includes(MOBILE_APP_URL));
+
+    assert.equal(renderToStaticMarkup(createElement(BrowserCompatibilityNotice, { compatibility: compatible })), '');
+    nativePlatform = true;
+    assert.equal(renderToStaticMarkup(createElement(BrowserCompatibilityNotice, { compatibility: incompatible })), '');
+    nativePlatform = false;
+
+    // 3. playSong fails with exact browser unsupported error when browser rejects stream format, without touching audio.play
+    const player = usePlayerStore.getState();
+    const audio = player.audio;
+    const prevResolver = globalThis.resolveTestStream;
+    const origPlay = audio.play;
+    const origCanPlayType = audio.canPlayType;
+    let attemptedPlay = 0;
+
+    t.after(() => {
+        globalThis.resolveTestStream = prevResolver;
+        audio.play = origPlay;
+        if (origCanPlayType) audio.canPlayType = origCanPlayType;
+        else delete audio.canPlayType;
+        audio.error = null;
+        player.clearQueue();
+    });
+
+    audio.play = function () {
+        attemptedPlay++;
+        this.paused = false;
+        return Promise.resolve();
+    };
+    audio.canPlayType = noAacProbe;
+    globalThis.resolveTestStream = async (id) => ({
+        title: id,
+        adaptiveFormats: [
+            { url: 'https://saavn.example.test/api/audio/saavn-noaac', type: 'audio/mp4', bitrate: '320000', encoding: 'aac' },
+            { url: 'https://m14u-jiosaavn.onrender.com/api/audio/saavn-noaac', type: 'audio/mp4', bitrate: '160000', encoding: 'aac' },
+        ],
+    });
+
+    await player.playSong({ id: 'jiosaavn:saavn-noaac', title: 'No AAC', author: 'Artist', type: 'song' });
+    assert.equal(attemptedPlay, 0);
+    assert.equal(usePlayerStore.getState().error, BROWSER_UNSUPPORTED_PLAYBACK_ERROR);
+    assert.equal(isBrowserUnsupportedPlaybackError(usePlayerStore.getState().error), true);
+
+    const unsupportedErrHtml = renderToStaticMarkup(createElement(PlaybackError));
+    assert.match(unsupportedErrHtml, /This browser is not supported for audio playback/);
+    assert.match(unsupportedErrHtml, /Install M14U app/);
+    assert.doesNotMatch(unsupportedErrHtml, />Retry</);
+
+    // 4. Open Audio MP3 still plays in a MP3-capable / AAC-less browser, while compatible browsers never get browser-unsupported for runtime code 4 or network errors
+    globalThis.resolveTestStream = async () => ({
+        title: 'MP3 Track',
+        adaptiveFormats: [
+            { url: 'https://open.example.test/track.mp3', type: 'audio/mpeg', bitrate: '128000', encoding: 'mp3' },
+        ],
+    });
+    await player.playSong({ id: 'audius:mp3track', title: 'MP3 Track', author: 'Artist', type: 'song' });
+    assert.equal(attemptedPlay, 1);
+    assert.equal(usePlayerStore.getState().error, null);
+
+    audio.canPlayType = aacProbe;
+    audio.play = function () {
+        return new Promise(() => {
+            queueMicrotask(() => {
+                this.error = { code: 4, message: 'HTTP 404' };
+                this.dispatchEvent(new Event('error'));
+            });
+        });
+    };
+    globalThis.resolveTestStream = async () => ({
+        title: 'Broken Stream',
+        adaptiveFormats: [
+            { url: 'https://saavn.example.test/api/audio/broken', type: 'audio/mp4', bitrate: '320000', encoding: 'aac' },
+        ],
+    });
+    await player.playSong({ id: 'jiosaavn:broken', title: 'Broken Stream', author: 'Artist', type: 'song' });
+    assert.equal(usePlayerStore.getState().error, 'Unsupported format');
+    assert.equal(isBrowserUnsupportedPlaybackError(usePlayerStore.getState().error), false);
+
+    const genericErrHtml = renderToStaticMarkup(createElement(PlaybackError));
+    assert.match(genericErrHtml, /Unsupported format/);
+    assert.match(genericErrHtml, />Retry</);
+});

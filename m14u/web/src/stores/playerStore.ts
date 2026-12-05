@@ -15,6 +15,10 @@ import { config } from '@/lib/utils/config';
 import { STORAGE_KEYS, LIMITS } from '@/utils/constants';
 import getStreamData, { prefetchNextSong } from '@/lib/modules/getStreamData';
 import { getNativeCapabilities, isAndroid, isNative } from '@/lib/utils/platform';
+import {
+    BrowserUnsupportedPlaybackError,
+    canBrowserPlayAudioStream,
+} from '@/lib/utils/browserAudioSupport';
 import { isJioSaavnTrack, jioSaavnFallbackOrigin } from '@/services/jiosaavn/jiosaavn';
 import { type ResolvedTrackFallback } from '@/services/jiosaavn/saavnFallback';
 import {
@@ -495,7 +499,18 @@ export const usePlayerStore = create<PlayerStore>()(
                             throw new Error('No audio streams found');
                         }
 
-                        const stream = await preferredStream(audioStreams, config.quality);
+                        const canPlayProbe = !androidPlayback && typeof audio.canPlayType === 'function'
+                            ? (mimeType: string) => audio.canPlayType(mimeType)
+                            : undefined;
+                        const candidateStreams = androidPlayback
+                            ? audioStreams
+                            : audioStreams.filter((s: AudioStream) => canBrowserPlayAudioStream(s, canPlayProbe));
+
+                        if (!androidPlayback && !candidateStreams.length) {
+                            throw new BrowserUnsupportedPlaybackError();
+                        }
+
+                        const stream = await preferredStream(candidateStreams, config.quality);
                         
                         if (!stream) {
                             throw new Error('Could not select audio stream');
@@ -519,7 +534,7 @@ export const usePlayerStore = create<PlayerStore>()(
                         }
 
                         const baseCandidates = isJioSaavnTrack(effectiveTrackId)
-                            ? [streamUrl, ...audioStreams.map(s => s.url).filter(url => url !== streamUrl)]
+                            ? [streamUrl, ...candidateStreams.map(s => s.url).filter(url => url !== streamUrl)]
                             : [streamUrl];
                         const candidateUrls = preferFallback && baseCandidates.length > 1
                             ? [...baseCandidates.slice(1), baseCandidates[0]]
