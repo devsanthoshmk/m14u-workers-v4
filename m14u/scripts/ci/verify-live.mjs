@@ -71,7 +71,10 @@ export async function verifyCloudflareLive({
     () => fetchJson(fetchImpl, `${workerOrigin}/api/open-recommendations?id=audius:ng9rl`),
     retryOptions,
   );
-  assert.ok(Array.isArray(openRecs) && openRecs.length > 0, 'Worker open-recommendations returned no tracks');
+  // A playable seed can have no eligible matches in the live provider catalogs.
+  assert.ok(Array.isArray(openRecs), 'Worker open-recommendations must return a track array');
+  assert.ok(openRecs.every(track => typeof track?.id === 'string' && track.id.length > 0),
+    'Worker open-recommendations returned a track without an ID');
 
   const openStream = await retry(
     () => fetchJson(fetchImpl, `${workerOrigin}/api/stream?id=audius:ng9rl`),

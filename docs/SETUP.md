@@ -56,7 +56,7 @@ When `main` changes under `m14u/web/`, `m14u/public/`, `m14u/scripts/`, `m14u/wr
 1. Captures the currently live Pages deployment ID and Worker version ID.
 2. Uploads the candidate Worker version (`wrangler versions upload`) at 0% traffic.
 3. Deploys Pages (`wrangler pages deploy dist`) and promotes the Worker version to 100% (`wrangler versions deploy`).
-4. Runs [`scripts/ci/verify-live.mjs`](../m14u/scripts/ci/verify-live.mjs) against `https://m14u.pages.dev` and `https://m14u-api.sanpro.workers.dev` to verify the live JS bundle references no retired Worker routes, resolver manifests match, and every Worker catalog route responds cleanly.
+4. Runs [`scripts/ci/verify-live.mjs`](../m14u/scripts/ci/verify-live.mjs) against `https://m14u.pages.dev` and `https://m14u-api.sanpro.workers.dev` to verify the live JS bundle references no retired Worker routes, resolver manifests match, and the Worker catalog smoke checks pass. Open Audio recommendations may return an empty track array when the live seed has no eligible matches. The catalog tests verify recommendation generation with controlled provider data.
 5. **Atomic rollback:** If Worker promotion or live verification fails after Pages or Worker changed, CI automatically rolls back **both** Pages and the Worker to their pre-deploy IDs and fails the run.
 
 Note that [`public/_redirects`](../m14u/public/_redirects) supplies the SPA fallback, and [`public/_headers`](../m14u/public/_headers) sets cache rules for `/resolvers/v2/manifest.json` (`no-store, no-cache`) and `/resolvers/v2/*/resolver.js` (`immutable`). Set any optional `VITE_*` overrides (such as `VITE_FIREBASE_API_KEY`) as repository secrets for the CI build.

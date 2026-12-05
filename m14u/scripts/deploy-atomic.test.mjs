@@ -187,6 +187,35 @@ test('verifyCloudflareLive fails when live Pages bundle still calls retired /api
   );
 });
 
+test('verifyCloudflareLive accepts empty recommendations and rejects malformed responses', async () => {
+  let recommendations = [];
+  const verify = () => verifyCloudflareLive({
+    expectedManifestVersion: 3,
+    retryOptions: { attempts: 1 },
+    fetchImpl: async (url) => {
+      const { pathname, searchParams } = new URL(url);
+      switch (pathname) {
+        case '/': return new Response('<script src="/assets/index-new.js"></script>');
+        case '/assets/index-new.js': return new Response('https://m14u-api.sanpro.workers.dev');
+        case '/resolvers/v2/manifest.json': return Response.json({ version: 3 });
+        case '/api/search': return Response.json([{ id: searchParams.has('catalog') ? 'youtube-id' : 'audius:ng9rl' }]);
+        case '/api/search-discovery': return Response.json({ openCatalog: true, tracks: [{ id: 'audius:ng9rl' }] });
+        case '/api/open-recommendations': return Response.json(recommendations);
+        case '/api/stream': return Response.json({ adaptiveFormats: [{}] });
+        case '/api/up-next': return Response.json([{ id: 'next-id' }]);
+        case '/api/saavn-recommendations': return new Response(null, { status: 404 });
+        default: throw new Error(`Unexpected URL: ${url}`);
+      }
+    },
+  });
+
+  assert.equal((await verify()).openRecsCount, 0);
+  recommendations = { tracks: [] };
+  await assert.rejects(verify(), /must return a track array/);
+  recommendations = [null];
+  await assert.rejects(verify(), /returned a track without an ID/);
+});
+
 test('Vercel and Render atomic deploys roll back when live verification fails', async () => {
   const vercelCalls = [];
   await assert.rejects(
