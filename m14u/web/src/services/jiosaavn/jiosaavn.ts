@@ -33,6 +33,17 @@ type Row = Record<string, unknown>;
 const row = (value: unknown): Row => value && typeof value === 'object' ? value as Row : {};
 const rows = (value: unknown) => Array.isArray(value) ? value.map(row) : [];
 const text = (value: unknown) => typeof value === 'string' ? value : '';
+const HTML_ENTITIES: Record<string, string> = {
+    '&amp;': '&',
+    '&quot;': '"',
+    '&#039;': "'",
+    '&#39;': "'",
+    '&lt;': '<',
+    '&gt;': '>',
+};
+// Render proxies upstream JioSaavn search responses without decoding HTML entities.
+const decodeHtmlEntities = (value: string) =>
+    value.replace(/&(?:amp|quot|#0?39|lt|gt);/g, entity => HTML_ENTITIES[entity] ?? entity);
 
 export async function searchJioSaavn(
     query: string,
@@ -74,16 +85,16 @@ export async function searchJioSaavn(
     const seen = new Set<string>();
     return results.flatMap(song => {
         const id = text(song.id);
-        const title = text(song.name) || text(song.title);
+        const title = decodeHtmlEntities(text(song.name) || text(song.title));
         if (!/^[\w-]{1,64}$/.test(id) || !title || seen.has(id)) return [];
         seen.add(id);
         const duration = Number(song.duration);
         const durationSec = duration > 0 && Number.isFinite(duration) ? duration : null;
         const img = rows(song.image).map(image => text(image.url) || text(image.link))
             .filter(url => url.startsWith('https://')).at(-1);
-        const author = rows(row(song.artists).primary).map(artist => text(artist.name)).filter(Boolean).join(', ')
-            || text(song.primaryArtists) || text(song.singers);
-        const albumName = text(row(song.album).name);
+        const author = decodeHtmlEntities(rows(row(song.artists).primary).map(artist => text(artist.name)).filter(Boolean).join(', ')
+            || text(song.primaryArtists) || text(song.singers));
+        const albumName = decodeHtmlEntities(text(row(song.album).name));
         const shareUrl = text(song.url);
         return [{ id: `${songPrefix}${id}`, title, author, authorId: '', type: 'song', duration: formatDuration(durationSec),
             language: normalizeMusicLanguage(song.language) || undefined,

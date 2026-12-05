@@ -44,6 +44,7 @@ pnpm test:ui
 pnpm test:catalog
 pnpm test:resolver
 pnpm test:resolver:smoke
+pnpm test:deploy
 node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/{search,audio}.test.mjs
 pnpm lint
 pnpm android:build        # Requires the Android SDK and JDK 21

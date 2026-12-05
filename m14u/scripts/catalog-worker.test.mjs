@@ -356,3 +356,45 @@ test('playlist continuation stops at its page budget and preserves payload and f
   assert.equal(body.hasContinuation, true);
   assert.deepEqual(body.items.map(item => item.id), Array.from({ length: 13 }, (_, i) => String(i)));
 });
+
+test('Openverse requests force format=json and recommendations check secondary tags and Openverse text search', async (t) => {
+  const seedId = '1a799f3d-527d-47f8-b222-33d4c619f94c';
+  const matchId = '60455d28-e4af-48a5-aadf-babccac345dc';
+  const qMatchId = 'f102eb5d-b008-4a74-aa3d-1120fba29d08';
+  const makeOv = (id, title, creator, tagNames) => ({
+    id,
+    title,
+    creator,
+    category: 'music',
+    source: 'jamendo',
+    url: `https://prod-1.storage.jamendo.com/?trackid=12345&format=mp32`,
+    duration: 180000,
+    license_url: 'https://creativecommons.org/licenses/by-sa/3.0/',
+    foreign_landing_url: 'https://www.jamendo.com/track/12345',
+    tags: tagNames.map(name => ({ name })),
+  });
+  const seed = makeOv(seedId, 'Jingle Jazz', 'Quantum Jazz', ['chase', 'instrumental']);
+  const matchBySecondTag = makeOv(matchId, 'Instrumental Drift', 'Artist Two', ['instrumental']);
+  const matchByQuery = makeOv(qMatchId, 'Chase Rhythm', 'Artist Three', ['chase']);
+
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    if (url.hostname === 'api.audius.co') return Response.json({ data: [] });
+    assert.equal(url.hostname, 'api.openverse.org');
+    assert.equal(url.searchParams.get('format'), 'json');
+    if (url.pathname === `/v1/audio/${seedId}/`) return Response.json(seed);
+    if (url.searchParams.get('creator')) return Response.json({ results: [] });
+    if (url.searchParams.get('tags') === 'chase') return Response.json({ results: [] });
+    if (url.searchParams.get('q') === 'chase') return Response.json({ results: [matchByQuery] });
+    if (url.searchParams.get('tags') === 'instrumental') return Response.json({ results: [matchBySecondTag] });
+    throw new Error(`Unexpected Openverse query: ${url.search}`);
+  });
+
+  const env = { MUSIC_CATALOG: 'open' };
+  const streamRes = await request(`stream?id=openverse:${seedId}`, 'GET', env);
+  assert.equal(streamRes.status, 200);
+  const recsRes = await request(`open-recommendations?id=openverse:${seedId}`, 'GET', env);
+  assert.equal(recsRes.status, 200);
+  const recs = await recsRes.json();
+  assert.deepEqual(recs.map(item => item.id).sort(), [`openverse:${matchId}`, `openverse:${qMatchId}`].sort());
+});

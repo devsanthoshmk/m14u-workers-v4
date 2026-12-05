@@ -115,7 +115,7 @@ function searchSongProviders(budget: ProviderBudget, q: string) {
   return [
     json<{ data?: AudiusTrack[] }>(budget, `${audius}/search?${new URLSearchParams({ query: q, limit: '30' })}`)
       .then(result => (result?.data ?? []).flatMap(track => audiusTrack(track) ?? [])),
-    json<{ results?: IndexedAudio[] }>(budget, `${openverse}?${new URLSearchParams({ q, category: 'music', source: 'jamendo', license: 'by,by-sa,cc0,pdm', page_size: '12' })}`, { Accept: 'application/json' })
+    json<{ results?: IndexedAudio[] }>(budget, `${openverse}?${new URLSearchParams({ q, category: 'music', source: 'jamendo', license: 'by,by-sa,cc0,pdm', page_size: '12', format: 'json' })}`, { Accept: 'application/json' })
       .then(result => (result?.results ?? []).flatMap(track => indexedTrack(track) ?? [])),
     json<{ data?: FreeTrack[] }>(budget, `${freeToUse}/search?${new URLSearchParams({ query: q, limit: '12' })}`)
       .then(result => (result?.data ?? []).flatMap(track => freeTrack(track) ?? [])),
@@ -155,7 +155,7 @@ export async function recommendOpen(budget: ProviderBudget, id: string): Promise
 
   const seed = audiusSeed
     ? (await optional(json<{ data?: AudiusTrack }>(budget, `${audius}/${key}`)))?.data
-    : await optional(json<IndexedAudio>(budget, `${openverse}${key}/`, { Accept: 'application/json' }));
+    : await optional(json<IndexedAudio>(budget, `${openverse}${key}/?format=json`, { Accept: 'application/json' }));
   if (!seed) return [];
   const [anchor] = 'creator' in seed ? indexedCandidate(seed) : audiusCandidate(seed);
   if (!anchor || anchor.track.id !== id) return [];
@@ -171,14 +171,19 @@ export async function recommendOpen(budget: ProviderBudget, id: string): Promise
       `https://api.audius.co/v1/users/${artistId}/tracks?limit=12`)))?.data ?? []).flatMap(audiusCandidate));
   }
   const tag = anchor.tags[0];
+  const secondaryTag = anchor.tags[1];
   const indexedQuery = (filter: Record<string, string>) => async () => ((await optional(json<{ results?: IndexedAudio[] }>(budget,
-    `${openverse}?${new URLSearchParams({ category: 'music', source: 'jamendo', license: 'by,by-sa,cc0,pdm', page_size: '12', ...filter })}`,
+    `${openverse}?${new URLSearchParams({ category: 'music', source: 'jamendo', license: 'by,by-sa,cc0,pdm', page_size: '12', format: 'json', ...filter })}`,
     { Accept: 'application/json' })))?.results ?? []).flatMap(indexedCandidate);
   if (indexedSeed) lookups.push(indexedQuery({ creator: anchor.track.author.slice(0, 100) }));
   if (tag) {
     lookups.push(indexedQuery({ tags: tag }));
+    lookups.push(indexedQuery({ q: tag }));
     lookups.push(async () => ((await optional(json<{ data?: AudiusTrack[] }>(budget,
       `${audius}/search?${new URLSearchParams({ query: tag, limit: '12' })}`)))?.data ?? []).flatMap(audiusCandidate));
+  }
+  if (secondaryTag) {
+    lookups.push(indexedQuery({ tags: secondaryTag }));
   }
 
   const candidates = (await budget.map(lookups, lookup => optional(lookup()))).flatMap(group => group ?? []);
@@ -243,7 +248,7 @@ export async function resolveOpen(budget: ProviderBudget, id: string) {
     const result = await json<{ data?: AudiusTrack }>(budget, `${audius}/${key}`);
     if (result?.data?.id === key) recording = audiusTrack(result.data);
   } else if (provider === 'openverse' && uuid.test(key)) {
-    const result = await json<IndexedAudio>(budget, `${openverse}${key}/`, { Accept: 'application/json' });
+    const result = await json<IndexedAudio>(budget, `${openverse}${key}/?format=json`, { Accept: 'application/json' });
     if (result) recording = indexedTrack(result);
   } else if (provider === 'freetouse' && uuid.test(key)) {
     const result = await json<{ data?: FreeTrack }>(budget, `${freeToUse}/${key}`);

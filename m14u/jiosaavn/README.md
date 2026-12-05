@@ -2,8 +2,8 @@
 
 M14U tries the Vercel API first and falls back to Render when search or audio fails or times out. The services are grouped here but still deploy independently.
 
-- [`jiosaavn-api/`](jiosaavn-api/README.md) — primary search and audio resolution on Vercel. Audio requests redirect to the Saavn CDN. [GitHub Actions](../../.github/workflows/jiosaavn.yml) tests and deploys the service on `main` pushes and manual runs (automated upstream sync is disabled).
-- [`render/`](render/README.md) — fallback search and audio on Render. The audio relay supports byte-range requests for seeking. The [Render Blueprint](../../render.yaml) points to this service.
+- [`jiosaavn-api/`](jiosaavn-api/README.md) — primary search and audio resolution on Vercel. Audio requests redirect to the Saavn CDN. [GitHub Actions](../../.github/workflows/deploy.yml) tests and deploys the service on `main` pushes and manual runs with automatic rollback on verification failure (automated upstream sync is disabled).
+- [`render/`](render/README.md) — fallback search and audio on Render. The audio relay supports byte-range requests for seeking. The [Render Blueprint](../../render.yaml) sets `autoDeployTrigger: off`, and [GitHub Actions](../../.github/workflows/deploy.yml) manages deploys and rollback.
 
 ## Run the tests
 

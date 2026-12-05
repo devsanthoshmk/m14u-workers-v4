@@ -31,12 +31,34 @@ function preferredAudio(song) {
     .sort((a, b) => b.bitrate - a.bitrate)[0]?.url;
 }
 
+async function retryTransient(attempt, isRetryable, signal) {
+  let result;
+  for (let i = 0; i < 2; i++) {
+    try {
+      result = await attempt();
+      if (i === 1 || signal.aborted || !(await isRetryable(result))) return result;
+    } catch (error) {
+      if (i === 1 || signal.aborted) throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+  return result;
+}
+
 async function relayAudio({ req, res, id, saavn, fetchMedia, signal }) {
   // Only resolve catalog IDs: never forward a caller-supplied media URL or follow CDN redirects.
   if (!/^[\w-]{1,64}$/.test(id)) return fail(res, 400, 'Invalid song ID');
   const lookup = new URL('/api/songs', origin);
   lookup.searchParams.set('ids', id);
-  const result = await saavn(new Request(lookup, { signal }));
+  const result = await retryTransient(
+    () => saavn(new Request(lookup, { signal })),
+    async (response) => {
+      if (response.status < 500) return false;
+      await response.body?.cancel();
+      return true;
+    },
+    signal,
+  );
   if (result.status === 404) return fail(res, 404, 'Song not found');
   if (!result.ok) return fail(res, 502, 'Song lookup failed');
   const { data } = await result.json();
@@ -49,7 +71,15 @@ async function relayAudio({ req, res, id, saavn, fetchMedia, signal }) {
   for (const name of ['range', 'if-range']) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
-  const upstream = await fetchMedia(media, { method: req.method, redirect: 'error', headers, signal });
+  const upstream = await retryTransient(
+    () => fetchMedia(media, { method: req.method, redirect: 'error', headers, signal }),
+    async (response) => {
+      if (response.status < 500) return false;
+      await response.body?.cancel();
+      return true;
+    },
+    signal,
+  );
   if (![200, 206, 416].includes(upstream.status) ||
       (upstream.headers.has('content-encoding') && upstream.headers.get('content-encoding') !== 'identity')) {
     await upstream.body?.cancel();
@@ -91,8 +121,17 @@ export function createWebServer({ dist, saavn, fetchMedia = fetch }) {
     res.setHeader('x-content-type-options', 'nosniff');
     let api = false;
     try {
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+          'access-control-allow-headers': 'Range, If-Range, Content-Type',
+          'access-control-max-age': '86400',
+        });
+        return res.end();
+      }
       if (req.method !== 'GET' && req.method !== 'HEAD') {
-        res.setHeader('allow', 'GET, HEAD');
+        res.setHeader('allow', 'GET, HEAD, OPTIONS');
         return fail(res, 405, 'Method not allowed');
       }
       // Parse the origin-form target without trusting Host or Forwarded headers.

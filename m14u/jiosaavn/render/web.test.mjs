@@ -95,3 +95,35 @@ test('rejects arbitrary media URLs and does not relay missing songs', async (t) 
   assert.equal((await request('/api/audio/track?url=https://example.com')).status, 502);
   assert.equal((await request('/api/audio/notfound')).status, 404);
 });
+
+test('handles CORS preflight and retries transient 5xx failures in audio relay', async (t) => {
+  let lookupCalls = 0;
+  let mediaCalls = 0;
+  const request = await fixture(t, {
+    saavn: () => {
+      lookupCalls++;
+      if (lookupCalls === 1) return new Response('bad gateway', { status: 502 });
+      return Response.json({ data: [{ id: 'track-02', downloadUrl: [
+        { quality: '320kbps', url: 'https://aac.saavncdn.com/retry.mp4' },
+      ] }] });
+    },
+    fetchMedia: () => {
+      mediaCalls++;
+      if (mediaCalls === 1) return new Response('cdn blip', { status: 502 });
+      return new Response(new Uint8Array([1, 2]), { status: 206, headers: {
+        'content-length': '2', 'content-range': 'bytes 0-1/2', 'content-type': 'audio/mp4',
+      } });
+    },
+  });
+
+  const preflight = await request('/api/audio/track-02', { method: 'OPTIONS' });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+  assert.match(preflight.headers.get('access-control-allow-methods'), /OPTIONS/);
+
+  const res = await request('/api/audio/track-02', { headers: { range: 'bytes=0-1' } });
+  assert.equal(res.status, 206);
+  assert.equal(lookupCalls, 2);
+  assert.equal(mediaCalls, 2);
+  assert.deepEqual(new Uint8Array(await res.arrayBuffer()), new Uint8Array([1, 2]));
+});

@@ -77,9 +77,10 @@ test('jiosaavn.ts preserves default isNative() guard and unlocks with { allowNat
                 results: [
                     {
                         id: 'abc123',
-                        name: 'Faded',
+                        name: 'Faded (From &quot;Night&quot;) &amp; More &#039;Live&#039;',
                         duration: 212,
-                        artists: { primary: [{ name: 'Alan Walker' }] },
+                        artists: { primary: [{ name: 'Alan &amp; Walker' }] },
+                        album: { name: 'Faded &#39;EP&#39;' },
                     },
                 ],
             },
@@ -89,7 +90,9 @@ test('jiosaavn.ts preserves default isNative() guard and unlocks with { allowNat
     const tracks = await searchJioSaavn('Faded', controller.signal, 5, { allowNative: true });
     assert.equal(tracks.length, 1);
     assert.equal(tracks[0].id, 'jiosaavn:abc123');
-    assert.equal(tracks[0].title, 'Faded');
+    assert.equal(tracks[0].title, 'Faded (From "Night") & More \'Live\'');
+    assert.equal(tracks[0].author, 'Alan & Walker');
+    assert.equal(tracks[0].album?.name, 'Faded \'EP\'');
 
     nativeFlag = false;
     assert.equal(

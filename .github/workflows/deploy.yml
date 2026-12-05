@@ -1,0 +1,334 @@
+name: Deploy M14U
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'm14u/**'
+      - 'render.yaml'
+      - '.github/workflows/deploy.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'm14u/**'
+      - 'render.yaml'
+      - '.github/workflows/deploy.yml'
+  workflow_run:
+    workflows: ['Sync youtubei.js and sign v2 resolver']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which targets to deploy
+        type: choice
+        default: all
+        options:
+          - all
+          - cloudflare
+          - vercel
+          - render
+      dry_run:
+        description: Validate and build without deploying to production
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      deploy_cloudflare: ${{ steps.detect.outputs.deploy_cloudflare }}
+      deploy_vercel: ${{ steps.detect.outputs.deploy_vercel }}
+      deploy_render: ${{ steps.detect.outputs.deploy_render }}
+      should_deploy: ${{ steps.detect.outputs.should_deploy }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect affected deployment targets
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          deploy_cloudflare=false
+          deploy_vercel=false
+          deploy_render=false
+
+          if [[ "${{ github.event_name }}" == "pull_request" ]] || [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            echo "deploy_cloudflare=false" >> "$GITHUB_OUTPUT"
+            echo "deploy_vercel=false" >> "$GITHUB_OUTPUT"
+            echo "deploy_render=false" >> "$GITHUB_OUTPUT"
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            case "${{ inputs.target }}" in
+              all)
+                deploy_cloudflare=true
+                deploy_vercel=true
+                deploy_render=true
+                ;;
+              cloudflare) deploy_cloudflare=true ;;
+              vercel) deploy_vercel=true ;;
+              render) deploy_render=true ;;
+            esac
+          elif [[ "${{ github.event_name }}" == "workflow_run" ]]; then
+            deploy_cloudflare=true
+          else
+            before="${{ github.event.before }}"
+            if [[ -z "$before" || "$before" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
+              changed=$(git diff-tree --no-commit-id --name-only -r HEAD)
+            else
+              changed=$(git diff --name-only "$before" "$GITHUB_SHA")
+            fi
+            echo "Changed files:"
+            echo "$changed"
+            while IFS= read -r file; do
+              [[ -z "$file" ]] && continue
+              case "$file" in
+                m14u/web/*|m14u/public/*|m14u/wrangler.toml|m14u/package.json|m14u/pnpm-lock.yaml|m14u/.env.production|m14u/eslint.config.js|m14u/scripts/*|.github/workflows/deploy.yml)
+                  deploy_cloudflare=true
+                  ;;
+              esac
+              case "$file" in
+                m14u/jiosaavn/jiosaavn-api/*|.github/workflows/deploy.yml)
+                  deploy_vercel=true
+                  ;;
+              esac
+              case "$file" in
+                m14u/jiosaavn/render/*|render.yaml|.github/workflows/deploy.yml)
+                  deploy_render=true
+                  ;;
+              esac
+            done <<< "$changed"
+          fi
+
+          should_deploy=false
+          if [[ "$deploy_cloudflare" == "true" || "$deploy_vercel" == "true" || "$deploy_render" == "true" ]]; then
+            should_deploy=true
+          fi
+
+          echo "deploy_cloudflare=$deploy_cloudflare" >> "$GITHUB_OUTPUT"
+          echo "deploy_vercel=$deploy_vercel" >> "$GITHUB_OUTPUT"
+          echo "deploy_render=$deploy_render" >> "$GITHUB_OUTPUT"
+          echo "should_deploy=$should_deploy" >> "$GITHUB_OUTPUT"
+
+  validate:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: m14u
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.1
+          package_json_file: m14u/package.json
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: m14u/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint, typecheck, and test all suites
+        run: |
+          pnpm lint
+          pnpm typecheck
+          pnpm test:ui
+          pnpm test:catalog
+          pnpm test:resolver
+          pnpm test:resolver:smoke
+          pnpm test:deploy
+          node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/search.test.mjs jiosaavn/jiosaavn-api/audio.test.mjs
+
+      - name: Build web bundle and dry-run Worker bundle
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+        run: |
+          pnpm build
+          node scripts/stage-resolver-assets.mjs
+          npx --yes wrangler@4.54.0 deploy --env="" --dry-run --outdir dist-worker-dryrun
+
+      - name: Upload built Pages artifact
+        if: needs.plan.outputs.deploy_cloudflare == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-dist
+          path: m14u/dist
+          if-no-files-found: error
+
+  deploy-vercel:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      needs.plan.outputs.deploy_vercel == 'true' &&
+      needs.validate.result == 'success'
+    needs: [plan, validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: jiosaavn-vercel-production
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: m14u
+    env:
+      JIOSAAVN_DIR: jiosaavn/jiosaavn-api
+      VERCEL_ORG_ID: team_77ILB8M64NwJoweSmdODHF4j
+      VERCEL_PROJECT_ID: prj_hiUfWODFRDUHdoq8geEVrAYflrNy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Test Vercel adapter in isolated container
+        run: docker run --rm --network none --read-only -v "$PWD/$JIOSAAVN_DIR:/app:ro" -w /app node:24 node --test search.test.mjs audio.test.mjs
+
+      - name: Deploy and verify Vercel (with automatic rollback)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: node scripts/ci/vercel-atomic.mjs
+
+  deploy-render:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      needs.plan.outputs.deploy_render == 'true' &&
+      needs.validate.result == 'success'
+    needs: [plan, validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: jiosaavn-render-production
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: m14u
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test Render adapter
+        run: node --test jiosaavn/render/web.test.mjs
+
+      - name: Deploy and verify Render (with automatic rollback)
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+        run: node scripts/ci/render-atomic.mjs
+
+  deploy-cloudflare:
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      needs.plan.outputs.deploy_cloudflare == 'true' &&
+      needs.validate.result == 'success' &&
+      (needs.deploy-vercel.result == 'success' || needs.deploy-vercel.result == 'skipped') &&
+      (needs.deploy-render.result == 'success' || needs.deploy-render.result == 'skipped')
+    needs: [plan, validate, deploy-vercel, deploy-render]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: cloudflare-production
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: m14u
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.1
+          package_json_file: m14u/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: m14u/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download built Pages artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pages-dist
+          path: m14u/dist
+
+      - name: Atomic Pages + Worker deploy and live verification
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/ci/cloudflare-atomic.mjs
+
+  report:
+    if: always() && needs.plan.result != 'skipped'
+    needs: [plan, validate, deploy-vercel, deploy-render, deploy-cloudflare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Write deployment summary and enforce status
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "## M14U Deployment Status (\`${GITHUB_SHA:0:7}\`)"
+            echo ""
+            echo "| Stage / Target | Scheduled | Result |"
+            echo "| --- | --- | --- |"
+            echo "| Validate & Build | true | \`${{ needs.validate.result }}\` |"
+            echo "| JioSaavn Vercel (\`m14u-jiosaavn.vercel.app\`) | ${{ needs.plan.outputs.deploy_vercel }} | \`${{ needs.deploy-vercel.result }}\` |"
+            echo "| JioSaavn Render (\`m14u-jiosaavn.onrender.com\`) | ${{ needs.plan.outputs.deploy_render }} | \`${{ needs.deploy-render.result }}\` |"
+            echo "| Cloudflare Pages + Worker ACID (\`m14u.pages.dev\` + \`m14u-api\`) | ${{ needs.plan.outputs.deploy_cloudflare }} | \`${{ needs.deploy-cloudflare.result }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for result in \
+            "${{ needs.validate.result }}" \
+            "${{ needs.deploy-vercel.result }}" \
+            "${{ needs.deploy-render.result }}" \
+            "${{ needs.deploy-cloudflare.result }}"; do
+            if [[ "$result" == "failure" || "$result" == "cancelled" ]]; then
+              echo "Deployment pipeline failed (validate=${{ needs.validate.result }}, vercel=${{ needs.deploy-vercel.result }}, render=${{ needs.deploy-render.result }}, cloudflare=${{ needs.deploy-cloudflare.result }})."
+              exit 1
+            fi
+          done

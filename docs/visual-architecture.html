@@ -2834,10 +2834,10 @@
             },
             {
               from: 'cf-worker', to: 'saavn-render', ch: 'edge',
-              title: 'Backend APIs: independent cloud deploys',
-              detail: 'src/backend/ deploys to Cloudflare Worker (m14u-api); jiosaavn/render/ deploys to Render Blueprint; jiosaavn/jiosaavn-api/ syncs hourly to Vercel.',
-              contract: 'Build watch paths keep Android-only commits from redeploying Worker.',
-              files: ['wrangler.toml', 'render.yaml', '.github/workflows/jiosaavn.yml'],
+              title: 'Backend APIs: CI-managed cloud deploys',
+              detail: 'deploy.yml deploys Pages + Worker atomically (m14u + m14u-api) and deploys jiosaavn/render/ and jiosaavn/jiosaavn-api/ with automatic rollback on verification failure.',
+              contract: 'Dashboard auto-deploys are disabled; deploy.yml rolls back Pages and Worker together if either or live verification fails.',
+              files: ['wrangler.toml', 'render.yaml', '.github/workflows/deploy.yml'],
             },
             {
               from: 'main-activity', to: 'playback-service', ch: 'native',
@@ -2989,7 +2989,7 @@
           title: 'JioSaavn search (Vercel) or audio relay (Render)',
           boundary: 'edge', boundaryLabel: 'Vercel / Render Deploy',
           why: 'Render relays /api/audio/:id with byte ranges; Vercel serves primary web JioSaavn search.',
-          files: ['jiosaavn/render/web.mjs', 'render.yaml', 'jiosaavn/jiosaavn-api/vercel.json', '.github/workflows/jiosaavn.yml'],
+          files: ['jiosaavn/render/web.mjs', 'render.yaml', 'jiosaavn/jiosaavn-api/vercel.json', '.github/workflows/deploy.yml'],
           cmd: 'node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/{search,audio}.test.mjs',
         },
         {

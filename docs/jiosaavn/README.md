@@ -4,11 +4,11 @@ M14U uses two separately deployed JioSaavn services: **Vercel** is primary for b
 
 ## Primary on Vercel
 
-Start in [`jiosaavn/jiosaavn-api/`](../../m14u/jiosaavn/jiosaavn-api/README.md) for primary search (`/api/search/songs`) and primary audio resolution (`/api/audio/:id`, redirecting `302` to `https://aac.saavncdn.com/...`). The [JioSaavn workflow](../../.github/workflows/jiosaavn.yml) tests and deploys that folder to Vercel.
+Start in [`jiosaavn/jiosaavn-api/`](../../m14u/jiosaavn/jiosaavn-api/README.md) for primary search (`/api/search/songs`) and primary audio resolution (`/api/audio/:id`, redirecting `302` to `https://aac.saavncdn.com/...`). The [unified deploy workflow](../../.github/workflows/deploy.yml) tests and deploys that folder to Vercel with automatic rollback on failure.
 
 ## Fallback on Render
 
-Start in [`jiosaavn/render/`](../../m14u/jiosaavn/render/README.md) for the fallback audio relay (`/api/audio/:id` with byte-range streaming), fallback search route, and upstream compatibility routes. The [Render Blueprint](../../render.yaml) sets the service root to `m14u/jiosaavn/render`. See the [group README](../../m14u/jiosaavn/README.md) for tests and deployment paths.
+Start in [`jiosaavn/render/`](../../m14u/jiosaavn/render/README.md) for the fallback audio relay (`/api/audio/:id` with byte-range streaming), fallback search route, and upstream compatibility routes. The [Render Blueprint](../../render.yaml) sets the service root to `m14u/jiosaavn/render` with `autoDeployTrigger: off`; the [deploy workflow](../../.github/workflows/deploy.yml) triggers Render deploys, verifies live health/audio, and rolls back on failure. See the [group README](../../m14u/jiosaavn/README.md) for tests and deployment paths.
 
 ## App and Worker callers
 
