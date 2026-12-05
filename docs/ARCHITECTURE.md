@@ -8,7 +8,7 @@ See [iOS readiness](IOS-READINESS.md) for what a future Capacitor iOS build can 
 
 ## UI and state
 
-[`main.tsx`](../m14u/web/src/main.tsx) initializes the player store and console API before mounting React with `BrowserRouter`. [`App.tsx`](../m14u/web/src/App.tsx) declares the routes. [`AppShell`](../m14u/web/src/components/layout/AppShell.tsx) renders Home, Search, and Favorites; Now Playing and Queue are routed pages.
+[`main.tsx`](../m14u/web/src/main.tsx) initializes the player store and console API before mounting React with `BrowserRouter`. [`App.tsx`](../m14u/web/src/App.tsx) declares the routes. [`AppShell`](../m14u/web/src/components/layout/AppShell.tsx) renders Home, Search, and Favorites; Now Playing and Queue are routed pages. The lazy Now Playing page shows [`NowPlayingSkeleton.tsx`](../m14u/web/src/pages/NowPlayingSkeleton.tsx) while its code loads.
 
 - [`playerStore.ts`](../m14u/web/src/stores/playerStore.ts) exposes player actions and owns browser audio and persisted state. [`queue.ts`](../m14u/web/src/lib/modules/playback/queue.ts) handles queue edits, [`nativeBridge.ts`](../m14u/web/src/lib/modules/playback/nativeBridge.ts) owns serialized Android commands, snapshots, and lookahead scheduling, and [`failover.ts`](../m14u/web/src/lib/modules/playback/failover.ts) tracks per-row fallback without changing saved track IDs.
 - [`uiStore.ts`](../m14u/web/src/stores/uiStore.ts) owns UI preferences and panel state. [`web/src/lib/stores/`](../m14u/web/src/lib/stores/) contains the search and catalog-list stores.

@@ -5,6 +5,7 @@ import { checkForLiveResolverUpdate } from '@/lib/modules/liveResolver';
 import { AppShell } from '@/components/layout/AppShell';
 import { QueuePage } from '@/pages/QueuePage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
+import { NowPlayingSkeleton } from '@/pages/NowPlayingSkeleton';
 
 const NowPlayingPage = lazy(() => import('@/pages/NowPlayingPage').then((module) => ({ default: module.NowPlayingPage })));
 
@@ -20,7 +21,7 @@ function App() {
         <Route path="/search" element={null} />
         <Route path="/favorites" element={null} />
         <Route path="/now-playing" element={
-          <Suspense fallback={<p role="status">Loading Now Playing…</p>}>
+          <Suspense fallback={<NowPlayingSkeleton />}>
             <NowPlayingPage />
           </Suspense>
         } />
