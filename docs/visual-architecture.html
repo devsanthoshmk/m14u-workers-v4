@@ -2778,7 +2778,7 @@
               from: 'pages-cdn', to: 'ui-pages', ch: 'pages',
               title: 'Browser loads SPA (isNative() === false)',
               detail: 'Standard BrowserRouter SPA with catalogStore defaulting to JioSaavn and listeningPreferences ranking tagged results.',
-              contract: 'Firebase messaging SW is emitted only when VITE_FIREBASE_API_KEY is set.',
+              contract: 'Catalog defaults to JioSaavn; web builds do not resolve YouTube playback.',
               files: ['vite.config.ts', 'src/stores/catalogStore.ts', 'src/stores/listeningPreferences.ts'],
             },
             {

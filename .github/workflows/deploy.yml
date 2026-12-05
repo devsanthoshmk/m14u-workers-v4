@@ -168,8 +168,6 @@ jobs:
           node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/search.test.mjs jiosaavn/jiosaavn-api/audio.test.mjs
 
       - name: Build web bundle and dry-run Worker bundle
-        env:
-          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
         run: |
           pnpm build
           node scripts/stage-resolver-assets.mjs

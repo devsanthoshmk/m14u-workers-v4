@@ -26,7 +26,6 @@ Vite exposes `VITE_*` values to client code. Treat them as public, and rebuild a
 | `VITE_JIOSAAVN_API_URL` | Optional override for primary JioSaavn search and audio. Defaults to `https://m14u-jiosaavn.vercel.app`. Android uses `JIOSAAVN_AUDIO_ORIGIN` for audio. |
 | `VITE_JIOSAAVN_FALLBACK_URL` | Optional override for the Render search and audio fallback. Defaults to `https://m14u-jiosaavn.onrender.com`. Android uses `JIOSAAVN_AUDIO_FALLBACK_ORIGIN` for audio fallback. |
 | `VITE_YOUTUBE_JS_RESOLVER` | Compatibility toggle for the foreground YouTube resolver on APKs without native resolver ownership. On by default. |
-| `VITE_FIREBASE_API_KEY` | Optional restricted Firebase web API key. Vite generates `/firebase-messaging-sw.js` only when this is set. GitHub Actions reads it from a repository secret of the same name. Set it in your web host's build environment for web deployments. |
 | `VITE_RESOLVER_MANIFEST_URL`, `VITE_RESOLVER_PUBLIC_KEY` | Enable the optional **v1** foreground Web Worker live resolver. See [signing and setup](LIVE-RESOLVER-SETUP.md#v1-foreground-web-worker-resolver-legacy). |
 
 ### Vercel JioSaavn search
@@ -59,7 +58,7 @@ When `main` changes under `m14u/web/`, `m14u/public/`, `m14u/scripts/`, `m14u/wr
 4. Runs [`scripts/ci/verify-live.mjs`](../m14u/scripts/ci/verify-live.mjs) against `https://m14u.pages.dev` and `https://m14u-api.sanpro.workers.dev` to verify the live JS bundle references no retired Worker routes, resolver manifests match, and the Worker catalog smoke checks pass. Open Audio recommendations may return an empty track array when the live seed has no eligible matches. The catalog tests verify recommendation generation with controlled provider data.
 5. **Atomic rollback:** If Worker promotion or live verification fails after Pages or Worker changed, CI automatically rolls back **both** Pages and the Worker to their pre-deploy IDs and fails the run.
 
-Note that [`public/_redirects`](../m14u/public/_redirects) supplies the SPA fallback, and [`public/_headers`](../m14u/public/_headers) sets cache rules for `/resolvers/v2/manifest.json` (`no-store, no-cache`) and `/resolvers/v2/*/resolver.js` (`immutable`). Set any optional `VITE_*` overrides (such as `VITE_FIREBASE_API_KEY`) as repository secrets for the CI build.
+Note that [`public/_redirects`](../m14u/public/_redirects) supplies the SPA fallback, and [`public/_headers`](../m14u/public/_headers) sets cache rules for `/resolvers/v2/manifest.json` (`no-store, no-cache`) and `/resolvers/v2/*/resolver.js` (`immutable`). Set any optional `VITE_*` overrides as repository secrets for the CI build.
 
 After both deployments finish, verify `/api/search?q=Bach`, then use a returned ID in `/api/stream?id=…` and play it in the Pages UI. The Worker returns details and a direct MP3 or Ogg URL; it does not relay audio bytes.
 
