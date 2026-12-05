@@ -50,7 +50,7 @@ export function BrowserCompatibilityNotice({ compatibility }: BrowserCompatibili
                     onClick={() => setDismissed(true)}
                     aria-label="Dismiss browser compatibility warning"
                     title="Dismiss"
-                    className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground"
+                    className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
                 >
                     <X className="size-3.5" aria-hidden="true" />
                 </button>

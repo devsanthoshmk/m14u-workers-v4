@@ -221,7 +221,7 @@ export function HomePage() {
     return (
         <div className="w-full min-h-full px-4 sm:px-6 lg:px-8 py-6 md:py-8 max-w-7xl mx-auto space-y-8 md:space-y-10 [&_.grid]:grid-cols-[repeat(auto-fill,minmax(min(100%,8.5rem),1fr))] md:[&_.grid]:grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))]">
             {/* ─── Header & Status ─── */}
-            <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-white/[0.06]">
+            <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-white/6">
                 <div className="flex items-center justify-between w-full md:w-auto">
                     <div className="flex items-center gap-3">
                         <BrandLogo className="size-8 md:hidden" alt="M14U" />
@@ -466,7 +466,7 @@ export function HomePage() {
                     )}
 
                     {/* B. Final Global Top section with local language selector */}
-                    <section aria-labelledby="global-top-heading" className="space-y-4 border-t border-white/[0.06] pt-6">
+                    <section aria-labelledby="global-top-heading" className="space-y-4 border-t border-white/6 pt-6">
                         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                             <div>
                                 <h2 id="global-top-heading" className="text-lg sm:text-xl font-bold font-heading text-foreground flex items-center gap-2">
@@ -581,7 +581,7 @@ export function HomePage() {
 
             {/* ─── Empty state helper when history is clean ─── */}
             {recent.length === 0 && !isGeneralLoading && (
-                <section className="rounded-2xl border border-border/60 bg-gradient-to-r from-surface to-surface/40 p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+                <section className="rounded-2xl border border-border/60 bg-linear-to-r from-surface to-surface/40 p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
                     <div className="space-y-1 max-w-lg">
                         <h3 className="text-base sm:text-lg font-bold font-heading text-foreground">
                             Explore more music
@@ -748,9 +748,9 @@ function DiscoverySkeleton({ count = 6 }: { count?: number }) {
         <div className="grid gap-3 sm:gap-4">
             {Array.from({ length: count }).map((_, i) => (
                 <div key={i} className="flex flex-col p-2 rounded-xl bg-surface/30 animate-pulse space-y-2.5">
-                    <div className="aspect-square w-full rounded-lg bg-white/[0.06]" />
-                    <div className="h-3.5 w-4/5 rounded bg-white/[0.06]" />
-                    <div className="h-3 w-1/2 rounded bg-white/[0.04]" />
+                    <div className="aspect-square w-full rounded-lg bg-white/6" />
+                    <div className="h-3.5 w-4/5 rounded bg-white/6" />
+                    <div className="h-3 w-1/2 rounded bg-white/4" />
                 </div>
             ))}
         </div>

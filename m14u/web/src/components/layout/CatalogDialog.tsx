@@ -101,7 +101,7 @@ export function CatalogDialog() {
             onPointerCancel={handlePointerCancel}
             onClick={handleClick}
             aria-labelledby="catalog-dialog-title"
-            className="mx-auto mt-4 mb-auto sm:mt-[min(12dvh,5rem)] max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-6rem)] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto [scrollbar-gutter:stable_both-edges] rounded-2xl border border-border bg-card p-3.5 sm:p-5 text-foreground shadow-2xl backdrop:bg-black/65"
+            className="mx-auto mt-4 mb-auto sm:mt-[min(12dvh,5rem)] max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-6rem)] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto scrollbar-gutter-both rounded-2xl border border-border bg-card p-3.5 sm:p-5 text-foreground shadow-2xl backdrop:bg-black/65"
         >
             <div className="flex items-center justify-between border-b border-border/60 pb-2.5">
                 <h2 id="catalog-dialog-title" className="font-heading text-lg sm:text-xl font-bold flex items-center gap-2">
@@ -162,7 +162,7 @@ export function CatalogDialog() {
                                     key={value}
                                     className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${
                                         isSelected
-                                            ? 'border-primary/70 bg-primary/[0.06]'
+                                            ? 'border-primary/70 bg-primary/6'
                                             : 'border-border/70 bg-surface/30 hover:bg-surface/60'
                                     }`}
                                 >
@@ -233,27 +233,27 @@ export function CatalogDialog() {
                     </summary>
 
                     <div className="border-t border-border/50 px-3 py-2.5 space-y-2 text-[11px]">
-                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/[0.04] pb-1.5">
+                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/4 pb-1.5">
                             <span className="text-muted-foreground sm:shrink-0">Platform</span>
-                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right break-words [overflow-wrap:anywhere]">{diagnostics.platform}</span>
+                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right wrap-break-word wrap-anywhere">{diagnostics.platform}</span>
                         </div>
-                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/[0.04] pb-1.5">
+                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/4 pb-1.5">
                             <span className="text-muted-foreground sm:shrink-0">Catalog source</span>
-                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right break-all [overflow-wrap:anywhere]">{diagnostics.catalogSourceUrl}</span>
+                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right break-all wrap-anywhere">{diagnostics.catalogSourceUrl}</span>
                         </div>
-                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/[0.04] pb-1.5">
+                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/4 pb-1.5">
                             <span className="text-muted-foreground sm:shrink-0">Primary stream resolver</span>
-                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right break-words [overflow-wrap:anywhere]">{diagnostics.streamPrimary}</span>
+                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right wrap-break-word wrap-anywhere">{diagnostics.streamPrimary}</span>
                         </div>
                         {native && (
-                            <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/[0.04] pb-1.5">
+                            <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/4 pb-1.5">
                                 <span className="text-muted-foreground sm:shrink-0">Live resolver</span>
-                                <span className="min-w-0 font-mono text-foreground text-left sm:text-right break-words [overflow-wrap:anywhere]">{diagnostics.liveResolverStatus}</span>
+                                <span className="min-w-0 font-mono text-foreground text-left sm:text-right wrap-break-word wrap-anywhere">{diagnostics.liveResolverStatus}</span>
                             </div>
                         )}
                         <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                             <span className="text-muted-foreground sm:shrink-0">Audio engine</span>
-                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right break-words [overflow-wrap:anywhere]">{diagnostics.audioEngine}</span>
+                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right wrap-break-word wrap-anywhere">{diagnostics.audioEngine}</span>
                         </div>
                     </div>
                 </details>

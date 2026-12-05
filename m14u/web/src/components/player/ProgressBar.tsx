@@ -45,7 +45,7 @@ export function ProgressBar({ className }: { className?: string } = {}) {
             onPointerLeave={() => setHoverTime(null)}
         >
             <Slider.Root
-                className="relative flex items-center w-full h-6 cursor-pointer touch-none data-[disabled]:cursor-default"
+                className="relative flex items-center w-full h-6 cursor-pointer touch-none data-disabled:cursor-default"
                 disabled={!canSeek}
                 value={[displayTime]}
                 max={canSeek ? duration : 1}
@@ -55,7 +55,7 @@ export function ProgressBar({ className }: { className?: string } = {}) {
                 onPointerCancel={() => setIsSeeking(false)}
             >
                 <Slider.Track className="relative h-1.5 group-hover:h-2 transition-all w-full rounded-full bg-white/10 overflow-hidden">
-                    <Slider.Range className="absolute h-full rounded-full bg-gradient-to-r from-amber-500 via-amber-400 to-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.5)]" />
+                    <Slider.Range className="absolute h-full rounded-full bg-linear-to-r from-amber-500 via-amber-400 to-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.5)]" />
                 </Slider.Track>
                 <Slider.Thumb
                     aria-label="Playback position"

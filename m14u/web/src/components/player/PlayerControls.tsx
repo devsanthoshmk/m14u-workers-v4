@@ -50,7 +50,7 @@ export function PlayerControls({
                     type="button"
                     onClick={toggleShuffle}
                     className={cn(
-                        'relative size-10 grid place-items-center rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/[0.06] active:scale-95',
+                        'relative size-10 grid place-items-center rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/6 active:scale-95',
                         isShuffled && 'text-amber-400'
                     )}
                     title={isShuffled ? 'Shuffle on' : 'Shuffle off'}
@@ -68,7 +68,7 @@ export function PlayerControls({
                     type="button"
                     onClick={previous}
                     className={cn(
-                        'flex-1 h-14 sm:h-16 max-w-[88px] grid place-items-center rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] active:scale-95 text-foreground transition-all shadow-md border border-white/5',
+                        'flex-1 h-14 sm:h-16 max-w-[88px] grid place-items-center rounded-2xl bg-white/8 hover:bg-white/[0.14] active:scale-95 text-foreground transition-all shadow-md border border-white/5',
                         focus
                     )}
                     title="Previous track"
@@ -83,7 +83,7 @@ export function PlayerControls({
                     onClick={togglePlay}
                     className={cn(
                         'flex-1 h-14 sm:h-16 max-w-[110px] grid place-items-center rounded-2xl text-neutral-950 font-bold',
-                        'bg-gradient-to-br from-amber-300 via-amber-400 to-amber-500',
+                        'bg-linear-to-br from-amber-300 via-amber-400 to-amber-500',
                         'shadow-[0_0_24px_rgba(245,158,11,0.45)] hover:shadow-[0_0_36px_rgba(245,158,11,0.65)]',
                         'ring-1 ring-white/35 hover:scale-105 active:scale-95 transition-all duration-200',
                         focus
@@ -106,7 +106,7 @@ export function PlayerControls({
                     type="button"
                     onClick={next}
                     className={cn(
-                        'flex-1 h-14 sm:h-16 max-w-[88px] grid place-items-center rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] active:scale-95 text-foreground transition-all shadow-md border border-white/5',
+                        'flex-1 h-14 sm:h-16 max-w-[88px] grid place-items-center rounded-2xl bg-white/8 hover:bg-white/[0.14] active:scale-95 text-foreground transition-all shadow-md border border-white/5',
                         focus
                     )}
                     title="Next track"
@@ -120,7 +120,7 @@ export function PlayerControls({
                     type="button"
                     onClick={cycleRepeat}
                     className={cn(
-                        'relative size-10 grid place-items-center rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/[0.06] active:scale-95',
+                        'relative size-10 grid place-items-center rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/6 active:scale-95',
                         repeatMode !== 'off' && 'text-amber-400'
                     )}
                     title={`Repeat: ${repeatLabel}`}
@@ -152,7 +152,7 @@ export function PlayerControls({
                 onClick={toggleShuffle}
                 className={cn(
                     'relative grid shrink-0 place-items-center rounded-full transition-all duration-200',
-                    full ? 'size-11 hover:bg-white/[0.08]' : 'p-2 hover:bg-white/[0.06]',
+                    full ? 'size-11 hover:bg-white/8' : 'p-2 hover:bg-white/6',
                     isShuffled ? 'text-amber-400' : 'text-muted-foreground hover:text-foreground',
                     focus
                 )}
@@ -172,7 +172,7 @@ export function PlayerControls({
                 onClick={previous}
                 className={cn(
                     'grid shrink-0 place-items-center rounded-full text-foreground/90 hover:text-foreground transition-all duration-200 active:scale-90',
-                    full ? 'size-12 hover:bg-white/[0.08]' : 'p-2 hover:bg-white/[0.06]',
+                    full ? 'size-12 hover:bg-white/8' : 'p-2 hover:bg-white/6',
                     focus
                 )}
                 title="Previous track"
@@ -187,7 +187,7 @@ export function PlayerControls({
                 onClick={togglePlay}
                 className={cn(
                     'relative grid shrink-0 place-items-center rounded-full text-neutral-950 font-bold',
-                    'bg-gradient-to-br from-amber-300 via-amber-400 to-amber-500',
+                    'bg-linear-to-br from-amber-300 via-amber-400 to-amber-500',
                     'shadow-[0_0_24px_rgba(245,158,11,0.45)] hover:shadow-[0_0_36px_rgba(245,158,11,0.65)]',
                     'ring-1 ring-white/35 hover:scale-105 active:scale-95 transition-all duration-200',
                     full ? 'size-16' : 'size-11 shadow-[0_0_16px_rgba(245,158,11,0.35)]',
@@ -212,7 +212,7 @@ export function PlayerControls({
                 onClick={next}
                 className={cn(
                     'grid shrink-0 place-items-center rounded-full text-foreground/90 hover:text-foreground transition-all duration-200 active:scale-90',
-                    full ? 'size-12 hover:bg-white/[0.08]' : 'p-2 hover:bg-white/[0.06]',
+                    full ? 'size-12 hover:bg-white/8' : 'p-2 hover:bg-white/6',
                     focus
                 )}
                 title="Next track"
@@ -227,7 +227,7 @@ export function PlayerControls({
                 onClick={cycleRepeat}
                 className={cn(
                     'relative grid shrink-0 place-items-center rounded-full transition-all duration-200',
-                    full ? 'size-11 hover:bg-white/[0.08]' : 'p-2 hover:bg-white/[0.06]',
+                    full ? 'size-11 hover:bg-white/8' : 'p-2 hover:bg-white/6',
                     repeatMode !== 'off' ? 'text-amber-400' : 'text-muted-foreground hover:text-foreground',
                     focus
                 )}

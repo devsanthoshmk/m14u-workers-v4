@@ -201,7 +201,7 @@ export function SearchPage() {
                                                 className={`flex min-h-11 min-w-0 items-center gap-2 rounded-l-full py-2 pl-3 pr-1 text-left text-sm hover:bg-surface-hover ${focusRing}`}
                                             >
                                                 <Clock aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                                <span className="break-words [overflow-wrap:anywhere]">{entry}</span>
+                                                <span className="wrap-break-word wrap-anywhere">{entry}</span>
                                             </button>
                                             <button
                                                 type="button"
@@ -265,7 +265,7 @@ export function SearchPage() {
 
                 {(failed || (empty && !songDiscovery)) && (
                     <div className="max-w-2xl rounded-xl border border-border bg-surface px-4 py-5 sm:px-5">
-                        <h2 className="font-heading font-bold [overflow-wrap:anywhere]">{announcement}</h2>
+                        <h2 className="font-heading font-bold wrap-anywhere">{announcement}</h2>
                         <p className="mt-1 text-sm text-muted-foreground">
                             {failed ? 'The music service may still be starting. Try your search again.' : discovery.openCatalog
                                 ? 'That recording may not be in our open catalog. Try the artist’s name, a shorter title, or a genre.'
@@ -295,7 +295,7 @@ export function SearchPage() {
 
                 {current && songDiscovery && (
                     <section aria-labelledby="similar-songs-heading" className="mb-6 max-w-2xl rounded-xl bg-surface px-4 py-5 sm:px-5">
-                        <h2 id="similar-songs-heading" className="font-heading font-bold [overflow-wrap:anywhere]">
+                        <h2 id="similar-songs-heading" className="font-heading font-bold wrap-anywhere">
                             Looking for “{songDiscovery.song.title}” by {songDiscovery.song.author}?
                         </h2>
                         <p role="status" className="mt-1 text-sm text-muted-foreground">

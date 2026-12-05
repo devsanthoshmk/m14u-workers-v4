@@ -86,7 +86,7 @@ export function SongRow({ song, index = 0, showIndex = false, onPlay }: SongRowP
             )}
 
             {/* Thumbnail */}
-            <div className="h-10 w-10 flex-shrink-0 rounded overflow-hidden bg-muted">
+            <div className="h-10 w-10 shrink-0 rounded overflow-hidden bg-muted">
                 <TrackArtwork seed={songId || songTitle} sources={artwork} className="size-full object-cover" lazy />
             </div>
 

@@ -123,7 +123,7 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
     };
 
     return (
-        <div className="group relative flex flex-col p-2 rounded-xl transition-colors hover:bg-white/[0.04]">
+        <div className="group relative flex flex-col p-2 rounded-xl transition-colors hover:bg-white/4">
             {/* Album art container */}
             <div className="relative aspect-square rounded-lg overflow-hidden mb-2.5 bg-surface">
                 <TrackArtwork seed={songId || songTitle} sources={artworkUrls} className="size-full object-cover" lazy />
@@ -209,7 +209,7 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
                         type="button"
                         role="menuitem"
                         onClick={(e) => { e.stopPropagation(); addNext(track); setShowMenu(false); }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-white/[0.06] transition-colors text-left"
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-white/6 transition-colors text-left"
                     >
                         <ListPlus className="h-4 w-4 shrink-0 text-muted-foreground" />
                         Play next
@@ -218,7 +218,7 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
                         type="button"
                         role="menuitem"
                         onClick={(e) => { e.stopPropagation(); addToQueue(track); setShowMenu(false); }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-white/[0.06] transition-colors text-left"
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-white/6 transition-colors text-left"
                     >
                         <ListEnd className="h-4 w-4 shrink-0 text-muted-foreground" />
                         Add to queue
@@ -227,7 +227,7 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
                         type="button"
                         role="menuitem"
                         onClick={(e) => { e.stopPropagation(); toggleFavorite(track); setShowMenu(false); }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-white/[0.06] transition-colors text-left"
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-white/6 transition-colors text-left"
                     >
                         <Heart className={cn('h-4 w-4 shrink-0', isFavorite ? 'fill-primary text-primary' : 'text-muted-foreground')} />
                         {isFavorite ? 'Unfavorite' : 'Favorite'}
@@ -239,7 +239,7 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
                                 type="button"
                                 role="menuitem"
                                 onClick={(e) => { e.stopPropagation(); onRemoveFromHistory(); setShowMenu(false); }}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-destructive hover:bg-white/[0.06] transition-colors text-left"
+                                className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-destructive hover:bg-white/6 transition-colors text-left"
                             >
                                 <Trash2 className="h-4 w-4 shrink-0" />
                                 Remove from recently played

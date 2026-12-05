@@ -120,7 +120,7 @@ export function QueuePanel({ fullPage = false, embedded = false }: { fullPage?: 
     return (
         <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
             {/* Header */}
-            <header className={cn('flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-3', fullPage && 'sm:px-6 sm:py-5', embedded && 'border-white/[0.06] px-4 py-3')}>
+            <header className={cn('flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-3', fullPage && 'sm:px-6 sm:py-5', embedded && 'border-white/6 px-4 py-3')}>
                 <div className="flex min-w-0 items-center gap-2">
                     {fullPage && !embedded && (
                         <button
@@ -231,7 +231,7 @@ function QueueItemRow({ item, isCurrent = false, isPlayed = false }: { item: Que
             aria-current={isCurrent ? 'true' : undefined}
             className={cn(
                 'flex min-w-0 items-center gap-2 rounded-lg px-1 py-1 transition-colors sm:px-2',
-                isCurrent ? 'bg-primary/[0.09]' : 'hover:bg-white/[0.04]'
+                isCurrent ? 'bg-primary/9' : 'hover:bg-white/4'
             )}
         >
             <div className="relative size-9 shrink-0 overflow-hidden rounded-md bg-surface ring-1 ring-white/10 sm:size-10">

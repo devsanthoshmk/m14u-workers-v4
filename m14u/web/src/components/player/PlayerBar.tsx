@@ -75,11 +75,11 @@ export function PlayerBar() {
             initial={{ y: 80, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-            className="flex-shrink-0 relative z-30 bg-background/90 backdrop-blur-2xl border-t border-white/[0.08] shadow-[0_-10px_30px_rgba(0,0,0,0.5)]"
+            className="shrink-0 relative z-30 bg-background/90 backdrop-blur-2xl border-t border-white/8 shadow-[0_-10px_30px_rgba(0,0,0,0.5)]"
         >
             <SlowLoadingNotice variant="bar" />
             {/* Full-width seekbar along top edge (desktop) */}
-            <div className="hidden md:block px-0 relative -mt-[3px]">
+            <div className="hidden md:block px-0 relative mt-[-3px]">
                 <Slider.Root
                     className="relative flex items-center w-full h-[14px] cursor-pointer select-none touch-none group"
                     value={[displayTime]}
@@ -90,7 +90,7 @@ export function PlayerBar() {
                     onValueCommit={handleValueCommit}
                 >
                     <Slider.Track className="relative h-[3px] group-hover:h-[5px] transition-all w-full bg-white/10">
-                        <Slider.Range className="absolute h-full bg-gradient-to-r from-amber-500 to-amber-400" />
+                        <Slider.Range className="absolute h-full bg-linear-to-r from-amber-500 to-amber-400" />
                     </Slider.Track>
                     <Slider.Thumb aria-label="Current progress" className="block h-3 w-3 rounded-full bg-amber-200 ring-2 ring-amber-500 opacity-0 group-hover:opacity-100 transition-opacity shadow-md focus:opacity-100 focus:outline-none" />
                 </Slider.Root>
@@ -103,7 +103,7 @@ export function PlayerBar() {
                 <div className="flex min-w-0 flex-1 md:flex-none md:w-[280px] items-center gap-3">
                     <button
                         onClick={() => navigate('/now-playing')}
-                        className="group/art relative size-12 md:size-[52px] flex-shrink-0 rounded-xl overflow-hidden ring-1 ring-white/15 shadow-md text-left"
+                        className="group/art relative size-12 md:size-[52px] shrink-0 rounded-xl overflow-hidden ring-1 ring-white/15 shadow-md text-left"
                         aria-label="Open full screen now playing"
                     >
                         <TrackArtwork seed={songId || songTitle} sources={artwork} className="size-full object-cover transition-transform duration-300 group-hover/art:scale-105" />
@@ -142,7 +142,7 @@ export function PlayerBar() {
                         onClick={(e) => { e.stopPropagation(); toggleFavorite(currentSong as TrackItem); }}
                         aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
                         aria-pressed={isFavorite}
-                        className="hidden md:grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground hover:bg-white/[0.06] transition-colors"
+                        className="hidden md:grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground hover:bg-white/6 transition-colors"
                     >
                         <Heart className={cn('size-4', isFavorite && 'fill-amber-400 text-amber-400 drop-shadow-[0_0_6px_rgba(251,191,36,0.5)]')} />
                     </button>
@@ -174,7 +174,7 @@ export function PlayerBar() {
                         onClick={(e) => { e.stopPropagation(); togglePlay(); }}
                         aria-label={isPlaying ? 'Pause' : 'Play'}
                         aria-busy={isBuffering}
-                        className="grid size-11 place-items-center rounded-full bg-gradient-to-br from-amber-300 via-amber-400 to-amber-500 text-neutral-950 font-bold shadow-[0_0_16px_rgba(245,158,11,0.4)] active:scale-90 transition-transform"
+                        className="grid size-11 place-items-center rounded-full bg-linear-to-br from-amber-300 via-amber-400 to-amber-500 text-neutral-950 font-bold shadow-[0_0_16px_rgba(245,158,11,0.4)] active:scale-90 transition-transform"
                     >
                         {isBuffering ? (
                             <Loader2 className="size-5 animate-spin text-neutral-950" />
@@ -195,13 +195,13 @@ export function PlayerBar() {
                 </div>
 
                 {/* Right: Secondary controls (Desktop) */}
-                <div className="hidden md:flex items-center gap-1 flex-shrink-0">
+                <div className="hidden md:flex items-center gap-1 shrink-0">
                     <VolumeControl />
 
                     <button
                         onClick={toggleLyrics}
                         className={cn(
-                            'p-2.5 rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/[0.06]',
+                            'p-2.5 rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/6',
                             isLyricsOpen && 'text-amber-400 bg-amber-400/10'
                         )}
                         title="Lyrics (L)"
@@ -214,7 +214,7 @@ export function PlayerBar() {
                     <button
                         onClick={toggleQueue}
                         className={cn(
-                            'relative p-2.5 rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/[0.06]',
+                            'relative p-2.5 rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/6',
                             isQueueOpen && 'text-amber-400 bg-amber-400/10'
                         )}
                         title="Queue (Q)"
@@ -231,7 +231,7 @@ export function PlayerBar() {
 
                     <button
                         onClick={() => navigate('/now-playing')}
-                        className="p-2.5 rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/[0.06]"
+                        className="p-2.5 rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/6"
                         title="Expand to Fullscreen"
                         aria-label="Expand to Fullscreen"
                     >
@@ -243,7 +243,7 @@ export function PlayerBar() {
             {/* Micro progress line along bottom on mobile */}
             <div className="md:hidden h-[2px] w-full bg-white/10 overflow-hidden">
                 <div
-                    className="h-full bg-gradient-to-r from-amber-500 to-amber-400 transition-all duration-150"
+                    className="h-full bg-linear-to-r from-amber-500 to-amber-400 transition-all duration-150"
                     style={{ width: `${progressPercent}%` }}
                 />
             </div>

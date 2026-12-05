@@ -211,8 +211,8 @@ export function NowPlayingPage() {
                             isPlaying ? 'opacity-35 scale-160' : 'opacity-20 scale-140'
                         )}
                     />
-                    <div className="absolute inset-0 bg-radial-[circle_at_center,_transparent_20%,_#090a0f_85%]" />
-                    <div className="absolute inset-0 bg-gradient-to-b from-[#090a0f]/80 via-transparent to-[#090a0f]" />
+                    <div className="absolute inset-0 bg-radial-[circle_at_center,transparent_20%,#090a0f_85%]" />
+                    <div className="absolute inset-0 bg-linear-to-b from-[#090a0f]/80 via-transparent to-[#090a0f]" />
                 </div>
             )}
 
@@ -221,7 +221,7 @@ export function NowPlayingPage() {
                 <button
                     type="button"
                     onClick={closePlayer}
-                    className="inline-flex size-10 items-center justify-center rounded-full text-foreground/80 hover:text-foreground hover:bg-white/[0.08] transition-all active:scale-95"
+                    className="inline-flex size-10 items-center justify-center rounded-full text-foreground/80 hover:text-foreground hover:bg-white/8 transition-all active:scale-95"
                     aria-label="Close Now Playing"
                     title="Close Now Playing"
                 >
@@ -237,7 +237,7 @@ export function NowPlayingPage() {
 
                     <Dialog.Trigger
                         type="button"
-                        className="inline-flex size-10 items-center justify-center rounded-full text-foreground/80 hover:text-foreground hover:bg-white/[0.08] transition-all active:scale-95"
+                        className="inline-flex size-10 items-center justify-center rounded-full text-foreground/80 hover:text-foreground hover:bg-white/8 transition-all active:scale-95"
                         title="Track info & stream specs"
                         aria-label="Track info"
                     >
@@ -283,7 +283,7 @@ export function NowPlayingPage() {
                                         <button
                                             type="button"
                                             onClick={() => handleSwitchStage('cover')}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.14] active:scale-95 border border-white/10 text-xs font-semibold text-amber-300 transition-all shadow-sm"
+                                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/8 hover:bg-white/[0.14] active:scale-95 border border-white/10 text-xs font-semibold text-amber-300 transition-all shadow-sm"
                                             title="Return to album cover"
                                         >
                                             <Music2 className="size-3.5" />
@@ -300,7 +300,7 @@ export function NowPlayingPage() {
                                 <div className="flex h-full w-full min-h-0 flex-col overflow-hidden rounded-2xl bg-card/60">
                                     <div className="flex shrink-0 items-center justify-between px-4 py-2">
                                         <h2 className="text-sm font-semibold">Up Next</h2>
-                                        <button type="button" onClick={() => handleSwitchStage('cover')} className="rounded-lg px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-white/[0.08]">Show Cover</button>
+                                        <button type="button" onClick={() => handleSwitchStage('cover')} className="rounded-lg px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-white/8">Show Cover</button>
                                     </div>
                                     <div className="min-h-0 flex-1"><QueuePanel embedded /></div>
                                 </div>
@@ -327,7 +327,7 @@ export function NowPlayingPage() {
                                         onClick={() => toggleFavorite(currentSong as TrackItem)}
                                         className={cn(
                                             'grid size-11 place-items-center rounded-full transition-all active:scale-95',
-                                            isFavorite ? 'text-amber-400' : 'text-foreground/70 hover:text-foreground hover:bg-white/[0.08]'
+                                            isFavorite ? 'text-amber-400' : 'text-foreground/70 hover:text-foreground hover:bg-white/8'
                                         )}
                                         aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
                                         aria-pressed={isFavorite}
@@ -338,7 +338,7 @@ export function NowPlayingPage() {
                                     <button
                                         type="button"
                                         onClick={() => setShowSongMenuSheet(true)}
-                                        className="grid size-11 place-items-center rounded-full text-foreground/70 hover:text-foreground hover:bg-white/[0.08] active:scale-95 transition-all"
+                                        className="grid size-11 place-items-center rounded-full text-foreground/70 hover:text-foreground hover:bg-white/8 active:scale-95 transition-all"
                                         title="Track options"
                                         aria-label="Track options"
                                     >
@@ -355,7 +355,7 @@ export function NowPlayingPage() {
 
                                     <button
                                         type="button"
-                                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] active:scale-95 border border-white/10 text-[10px] font-semibold text-amber-300/90 hover:text-amber-300 tracking-wider uppercase transition-all cursor-pointer"
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/5 hover:bg-white/10 active:scale-95 border border-white/10 text-[10px] font-semibold text-amber-300/90 hover:text-amber-300 tracking-wider uppercase transition-all cursor-pointer"
                                         title="Stereo Audio"
                                         aria-label="Stereo Audio"
                                     >
@@ -381,8 +381,8 @@ export function NowPlayingPage() {
                                     className={cn(
                                         'flex flex-col sm:flex-row min-h-12 w-full items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1 py-1.5 text-xs font-semibold transition-all active:scale-95',
                                         activeStage === 'lyrics'
-                                            ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-neutral-950 font-bold shadow-md shadow-amber-400/25'
-                                            : 'text-muted-foreground hover:text-foreground hover:bg-white/[0.06]'
+                                            ? 'bg-linear-to-r from-amber-400 to-amber-500 text-neutral-950 font-bold shadow-md shadow-amber-400/25'
+                                            : 'text-muted-foreground hover:text-foreground hover:bg-white/6'
                                     )}
                                 >
                                     {activeStage === 'lyrics' ? (
@@ -396,7 +396,7 @@ export function NowPlayingPage() {
                                 <button
                                     type="button"
                                     onClick={() => navigate('/queue')}
-                                    className="flex flex-col sm:flex-row min-h-12 w-full items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1 py-1.5 text-xs font-semibold transition-all active:scale-95 text-muted-foreground hover:text-foreground hover:bg-white/[0.06] relative"
+                                    className="flex flex-col sm:flex-row min-h-12 w-full items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1 py-1.5 text-xs font-semibold transition-all active:scale-95 text-muted-foreground hover:text-foreground hover:bg-white/6 relative"
                                     title="Open Queue"
                                     aria-label="Open Queue"
                                 >
@@ -419,7 +419,7 @@ export function NowPlayingPage() {
                                         'flex flex-col sm:flex-row min-h-12 w-full items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1 py-1.5 text-xs font-semibold transition-all active:scale-95 relative',
                                         sleepTimer.state.isActive
                                             ? 'bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/40'
-                                            : 'text-muted-foreground hover:text-foreground hover:bg-white/[0.06]'
+                                            : 'text-muted-foreground hover:text-foreground hover:bg-white/6'
                                     )}
                                 >
                                     <div className="relative shrink-0">
@@ -441,7 +441,7 @@ export function NowPlayingPage() {
                                         'flex flex-col sm:flex-row min-h-12 w-full items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1 py-1.5 text-xs font-semibold transition-all active:scale-95 relative',
                                         showVolumeSheet
                                             ? 'bg-white/10 text-foreground'
-                                            : 'text-muted-foreground hover:text-foreground hover:bg-white/[0.06]'
+                                            : 'text-muted-foreground hover:text-foreground hover:bg-white/6'
                                     )}
                                 >
                                     <div className="shrink-0">
@@ -503,7 +503,7 @@ export function NowPlayingPage() {
                                         <button
                                             type="button"
                                             onClick={() => setShowSongMenuSheet(true)}
-                                            className="grid size-10 place-items-center rounded-full text-foreground/70 hover:text-foreground hover:bg-white/[0.08] active:scale-95 transition-all"
+                                            className="grid size-10 place-items-center rounded-full text-foreground/70 hover:text-foreground hover:bg-white/8 active:scale-95 transition-all"
                                             title="Song options"
                                             aria-label="Song options"
                                         >
@@ -513,7 +513,7 @@ export function NowPlayingPage() {
                                         <button
                                             type="button"
                                             onClick={handleShare}
-                                            className="grid size-10 place-items-center rounded-full text-foreground/70 hover:text-foreground hover:bg-white/[0.08] active:scale-95 transition-all relative"
+                                            className="grid size-10 place-items-center rounded-full text-foreground/70 hover:text-foreground hover:bg-white/8 active:scale-95 transition-all relative"
                                             title="Share link"
                                             aria-label="Share track"
                                         >
@@ -525,7 +525,7 @@ export function NowPlayingPage() {
                                             onClick={() => toggleFavorite(currentSong as TrackItem)}
                                             className={cn(
                                                 'grid size-10 place-items-center rounded-full transition-all active:scale-95',
-                                                isFavorite ? 'bg-amber-400 text-neutral-950 shadow-md shadow-amber-400/30' : 'text-foreground/70 hover:text-foreground hover:bg-white/[0.08]'
+                                                isFavorite ? 'bg-amber-400 text-neutral-950 shadow-md shadow-amber-400/30' : 'text-foreground/70 hover:text-foreground hover:bg-white/8'
                                             )}
                                             aria-label="Favorite"
                                             aria-pressed={isFavorite}
@@ -543,7 +543,7 @@ export function NowPlayingPage() {
                                     <span>{formatDuration(currentTime)}</span>
                                     <button
                                         type="button"
-                                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] active:scale-95 border border-white/10 text-[10px] font-semibold text-amber-300 tracking-wider uppercase transition-all cursor-pointer"
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/5 hover:bg-white/10 active:scale-95 border border-white/10 text-[10px] font-semibold text-amber-300 tracking-wider uppercase transition-all cursor-pointer"
                                         title="Stereo Audio"
                                         aria-label="Stereo Audio"
                                     >
@@ -560,7 +560,7 @@ export function NowPlayingPage() {
                             </div>
 
                             {/* Desktop Volume Slider */}
-                            <div className="flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-white/[0.04] border border-white/[0.08]">
+                            <div className="flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-white/4 border border-white/8">
                                 <button
                                     onClick={toggleMute}
                                     className="p-1 rounded-full text-muted-foreground hover:text-foreground transition-colors"
@@ -601,9 +601,9 @@ export function NowPlayingPage() {
                         </div>
 
                         {/* Right Column: Studio Listening Console */}
-                        <div className="h-[560px] xl:h-[620px] max-h-[calc(100dvh-100px)] rounded-3xl bg-card/60 backdrop-blur-2xl border border-white/[0.08] shadow-2xl flex flex-col overflow-hidden">
+                        <div className="h-[560px] xl:h-[620px] max-h-[calc(100dvh-100px)] rounded-3xl bg-card/60 backdrop-blur-2xl border border-white/8 shadow-2xl flex flex-col overflow-hidden">
                             {/* Tab Switcher Header */}
-                            <div role="tablist" aria-label="Studio views" className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08] shrink-0">
+                            <div role="tablist" aria-label="Studio views" className="flex items-center justify-between px-6 py-4 border-b border-white/8 shrink-0">
                                 <div className="flex items-center gap-2">
                                     <button
                                         type="button"
@@ -614,7 +614,7 @@ export function NowPlayingPage() {
                                             'flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all',
                                             desktopTab === 'lyrics'
                                                 ? 'bg-amber-400 text-neutral-950 font-bold shadow-md shadow-amber-400/20'
-                                                : 'text-muted-foreground hover:text-foreground hover:bg-white/[0.04]'
+                                                : 'text-muted-foreground hover:text-foreground hover:bg-white/4'
                                         )}
                                     >
                                         <Mic2 className="size-4" /> Synced Lyrics
@@ -629,7 +629,7 @@ export function NowPlayingPage() {
                                             'flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all',
                                             desktopTab === 'queue'
                                                 ? 'bg-amber-400 text-neutral-950 font-bold shadow-md shadow-amber-400/20'
-                                                : 'text-muted-foreground hover:text-foreground hover:bg-white/[0.04]'
+                                                : 'text-muted-foreground hover:text-foreground hover:bg-white/4'
                                         )}
                                     >
                                         <ListMusic className="size-4" /> Up Next ({queue.length})
@@ -639,7 +639,7 @@ export function NowPlayingPage() {
                                 <button
                                     type="button"
                                     onClick={() => setShowTrackInfo(true)}
-                                    className="text-xs font-mono text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1 px-3 py-1.5 rounded-lg hover:bg-white/[0.06]"
+                                    className="text-xs font-mono text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1 px-3 py-1.5 rounded-lg hover:bg-white/6"
                                 >
                                     <Info className="size-3.5" /> Track Details
                                 </button>
@@ -660,7 +660,7 @@ export function NowPlayingPage() {
                 </div>
             ) : (
                 <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-6 py-8 text-center">
-                    <div className="max-w-md p-8 rounded-3xl bg-card/60 backdrop-blur-2xl border border-white/[0.08] shadow-2xl">
+                    <div className="max-w-md p-8 rounded-3xl bg-card/60 backdrop-blur-2xl border border-white/8 shadow-2xl">
                         <div className="size-16 rounded-2xl bg-amber-400/10 border border-amber-400/20 text-amber-400 grid place-items-center mx-auto mb-4">
                             <Music2 className="size-8" />
                         </div>
@@ -671,7 +671,7 @@ export function NowPlayingPage() {
                         <button
                             type="button"
                             onClick={() => navigate('/search', { replace: true })}
-                            className="mt-6 min-h-11 px-6 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 text-neutral-950 font-bold hover:brightness-110 active:scale-95 transition-all shadow-[0_0_20px_rgba(245,158,11,0.3)]"
+                            className="mt-6 min-h-11 px-6 rounded-full bg-linear-to-r from-amber-400 to-amber-500 text-neutral-950 font-bold hover:brightness-110 active:scale-95 transition-all shadow-[0_0_20px_rgba(245,158,11,0.3)]"
                         >
                             Discover Music
                         </button>
@@ -721,7 +721,7 @@ export function NowPlayingPage() {
                                     onClick={toggleMute}
                                     className={cn(
                                         'p-2.5 rounded-xl transition-all active:scale-95',
-                                        isMuted ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : 'bg-white/[0.08] text-foreground hover:bg-white/[0.14]'
+                                        isMuted ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : 'bg-white/8 text-foreground hover:bg-white/[0.14]'
                                     )}
                                     aria-label={isMuted ? 'Unmute' : 'Mute'}
                                 >
@@ -739,7 +739,7 @@ export function NowPlayingPage() {
                                     }}
                                 >
                                     <Slider.Track className="relative h-2 w-full rounded-full bg-white/10 overflow-hidden">
-                                        <Slider.Range className="absolute h-full rounded-full bg-gradient-to-r from-amber-500 to-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.5)]" />
+                                        <Slider.Range className="absolute h-full rounded-full bg-linear-to-r from-amber-500 to-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.5)]" />
                                     </Slider.Track>
                                     <Slider.Thumb aria-label="Volume level" className="block size-4 rounded-full bg-amber-100 ring-2 ring-amber-400 shadow-md focus-visible:outline-none" />
                                 </Slider.Root>
@@ -760,7 +760,7 @@ export function NowPlayingPage() {
                                         'py-2 rounded-xl text-xs font-semibold border transition-all active:scale-95',
                                         Math.round(effectiveVolume * 100) === level && !isMuted
                                             ? 'bg-amber-400/20 text-amber-300 border-amber-400/40 shadow-sm'
-                                            : 'bg-white/[0.04] text-muted-foreground hover:text-foreground border-white/5 hover:bg-white/[0.08]'
+                                            : 'bg-white/4 text-muted-foreground hover:text-foreground border-white/5 hover:bg-white/8'
                                     )}
                                 >
                                     {level}%
@@ -855,7 +855,7 @@ export function NowPlayingPage() {
                                                 sleepTimer.startTimer(preset.value);
                                                 setShowSleepTimerSheet(false);
                                             }}
-                                            className="w-full flex items-center justify-between px-4 py-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/5 text-sm font-medium text-foreground transition-all active:scale-[0.98]"
+                                            className="w-full flex items-center justify-between px-4 py-3 rounded-xl bg-white/4 hover:bg-white/8 border border-white/5 text-sm font-medium text-foreground transition-all active:scale-[0.98]"
                                         >
                                             <span className="flex items-center gap-3">
                                                 <Timer className="size-4 text-amber-400" />
@@ -914,7 +914,7 @@ export function NowPlayingPage() {
                                 onClick={() => {
                                     toggleFavorite(currentSong as TrackItem);
                                 }}
-                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-sm text-foreground transition-colors"
+                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/6 text-sm text-foreground transition-colors"
                             >
                                 <Heart className={cn('size-4', isFavorite ? 'fill-amber-400 text-amber-400' : 'text-muted-foreground')} />
                                 <span>{isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}</span>
@@ -926,7 +926,7 @@ export function NowPlayingPage() {
                                     addNext(currentSong as TrackItem);
                                     setShowSongMenuSheet(false);
                                 }}
-                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-sm text-foreground transition-colors"
+                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/6 text-sm text-foreground transition-colors"
                             >
                                 <ListPlus className="size-4 text-muted-foreground" />
                                 <span>Play Next</span>
@@ -938,7 +938,7 @@ export function NowPlayingPage() {
                                     addToQueue(currentSong as TrackItem);
                                     setShowSongMenuSheet(false);
                                 }}
-                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-sm text-foreground transition-colors"
+                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/6 text-sm text-foreground transition-colors"
                             >
                                 <Plus className="size-4 text-muted-foreground" />
                                 <span>Add to Queue</span>
@@ -950,7 +950,7 @@ export function NowPlayingPage() {
                                     setShowSongMenuSheet(false);
                                     setShowSleepTimerSheet(true);
                                 }}
-                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-sm text-foreground transition-colors"
+                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/6 text-sm text-foreground transition-colors"
                             >
                                 <Moon className="size-4 text-muted-foreground" />
                                 <span>Sleep Timer</span>
@@ -967,7 +967,7 @@ export function NowPlayingPage() {
                                     setShowSongMenuSheet(false);
                                     setShowVolumeSheet(true);
                                 }}
-                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-sm text-foreground transition-colors"
+                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/6 text-sm text-foreground transition-colors"
                             >
                                 <SlidersHorizontal className="size-4 text-muted-foreground" />
                                 <span>Audio & Volume</span>
@@ -982,7 +982,7 @@ export function NowPlayingPage() {
                                     setShowSongMenuSheet(false);
                                     setShowTrackInfo(true);
                                 }}
-                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-sm text-foreground transition-colors"
+                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/6 text-sm text-foreground transition-colors"
                             >
                                 <Info className="size-4 text-muted-foreground" />
                                 <span>Track & Stream Details</span>
@@ -994,7 +994,7 @@ export function NowPlayingPage() {
                                     handleShare();
                                     setShowSongMenuSheet(false);
                                 }}
-                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-sm text-foreground transition-colors"
+                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/6 text-sm text-foreground transition-colors"
                             >
                                 {copied ? <Check className="size-4 text-emerald-400" /> : <Share2 className="size-4 text-muted-foreground" />}
                                 <span>{copied ? 'Link Copied!' : 'Share Track'}</span>
@@ -1005,7 +1005,7 @@ export function NowPlayingPage() {
                                     href={providerUrl}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-sm text-foreground transition-colors"
+                                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/6 text-sm text-foreground transition-colors"
                                 >
                                     <ExternalLink className="size-4 text-muted-foreground" />
                                     <span>{currentSong.licenseLabel?.startsWith('Free To Use') ? 'Music provided by Free To Use' : 'Open source'}</span>
@@ -1068,7 +1068,7 @@ export function NowPlayingPage() {
                             <button
                                 type="button"
                                 onClick={handleCopyLink}
-                                className="flex-1 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.12] text-xs font-semibold text-foreground flex items-center justify-center gap-1.5 transition-colors"
+                                className="flex-1 py-2.5 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-semibold text-foreground flex items-center justify-center gap-1.5 transition-colors"
                             >
                                 {copied ? <Check className="size-3.5 text-emerald-400" /> : <Share2 className="size-3.5" />}
                                 {copied ? 'Copied Link' : 'Copy Link'}

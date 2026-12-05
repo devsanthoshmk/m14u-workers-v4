@@ -142,7 +142,7 @@ export function AppShell() {
                     {/* Desktop sidebar */}
                     <div
                         style={{ width: effectiveSidebarWidth }}
-                        className="relative hidden md:block flex-shrink-0"
+                        className="relative hidden md:block shrink-0"
                     >
                         <Sidebar />
                         <ResizeHandle
@@ -190,7 +190,7 @@ export function AppShell() {
                                 animate={{ width: effectiveRightWidth, opacity: 1 }}
                                 exit={{ width: 0, opacity: 0 }}
                                 transition={isResizingRight ? { duration: 0 } : { duration: 0.25, ease: 'easeInOut' }}
-                                className="relative hidden md:flex flex-col flex-shrink-0 border-l border-white/[0.06] bg-[hsl(240_6%_7%)] overflow-hidden"
+                                className="relative hidden md:flex flex-col shrink-0 border-l border-white/6 bg-[hsl(240_6%_7%)] overflow-hidden"
                             >
                                 <ResizeHandle
                                     side="right"

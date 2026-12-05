@@ -90,7 +90,7 @@ export function AndroidFallbackNotice({ variant = 'all', isNowPlaying = false }:
                             onClick={dismissSessionBanner}
                             aria-label="Dismiss YouTube outage banner"
                             title="Dismiss"
-                            className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground"
+                            className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
                         >
                             <X className="size-3.5" aria-hidden="true" />
                         </button>
@@ -125,7 +125,7 @@ export function AndroidFallbackNotice({ variant = 'all', isNowPlaying = false }:
                                 onClick={dismissTrackNotice}
                                 aria-label="Dismiss fallback match notice"
                                 title="Dismiss"
-                                className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground"
+                                className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
                             >
                                 <X className="size-3.5" aria-hidden="true" />
                             </button>
@@ -149,7 +149,7 @@ export function AndroidFallbackNotice({ variant = 'all', isNowPlaying = false }:
                                 onClick={dismissRestoredNotice}
                                 aria-label="Dismiss restored notice"
                                 title="Dismiss"
-                                className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground"
+                                className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
                             >
                                 <X className="size-3" aria-hidden="true" />
                             </button>
