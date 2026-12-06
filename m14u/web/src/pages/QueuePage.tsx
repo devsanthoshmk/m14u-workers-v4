@@ -4,11 +4,14 @@
  */
 
 import { QueuePanel } from '@/components/queue/QueuePanel';
+import { useRestoreRouteScroll } from '@/lib/utils/routeScrollState';
 
 export function QueuePage() {
+    const setScrollElement = useRestoreRouteScroll(true, true);
+
     return (
         <div className="mx-auto h-full min-h-0 w-full min-w-0 max-w-4xl">
-            <QueuePanel fullPage />
+            <QueuePanel fullPage scrollRef={setScrollElement} />
         </div>
     );
 }

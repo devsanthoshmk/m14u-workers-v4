@@ -8,8 +8,10 @@ import { SongRow } from '@/components/song/SongRow';
 import { Heart, Play, Shuffle } from 'lucide-react';
 import type { TrackItem } from '@/types/music';
 import { matchesCatalog, useCatalogStore } from '@/stores/catalogStore';
+import { useRestoreRouteScroll } from '@/lib/utils/routeScrollState';
 
 export function FavoritesPage() {
+    useRestoreRouteScroll(true);
     const library = usePlayerStore(s => s.favorites);
     const provider = useCatalogStore(s => s.provider);
     const favorites = library.filter(({ song }) => matchesCatalog(provider, song.id));

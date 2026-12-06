@@ -38,6 +38,7 @@ interface UIStore {
 
     // Recent searches
     recentSearches: string[];
+    searchViewMode: 'list' | 'grid';
 
     // Mobile now playing
     isNowPlayingExpanded: boolean;
@@ -66,6 +67,7 @@ interface UIStore {
     addRecentSearch: (query: string) => void;
     clearRecentSearches: () => void;
     removeRecentSearch: (query: string) => void;
+    setSearchViewMode: (mode: 'list' | 'grid') => void;
     setNowPlayingExpanded: (expanded: boolean) => void;
     setSnackbar: (message: string) => void;
 }
@@ -82,6 +84,7 @@ export const useUIStore = create<UIStore>()(
             userLocale: '',
             onboardingDone: false,
             recentSearches: [],
+            searchViewMode: 'list',
             isNowPlayingExpanded: false,
             snackbar: '',
             globalTopLanguage: '',
@@ -126,6 +129,7 @@ export const useUIStore = create<UIStore>()(
             removeRecentSearch: (query) => set(state => ({
                 recentSearches: state.recentSearches.filter(s => s !== query),
             })),
+            setSearchViewMode: (mode) => set({ searchViewMode: mode }),
             setNowPlayingExpanded: (expanded) => set({ isNowPlayingExpanded: expanded }),
             setSnackbar: (message) => set({ snackbar: message }),
         }),

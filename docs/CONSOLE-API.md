@@ -25,9 +25,9 @@ Access via `window.m14u` in browser console.
 ## Search
 | Function | Description | Example |
 |---|---|---|
-| `search(query, filter?)` | Return this request's results, or `[]` if canceled | `await m14u.search('believer')` |
-| `suggest(query)` | Return this request's suggestions, or `[]` if canceled | `await m14u.suggest('bel')` |
-| `clearSearch()` | Clear search state and cancel pending searches and suggestions | `m14u.clearSearch()` |
+| `search(query, filter?)` | Run a console-owned search (persists across UI route exits) and return its results, or `[]` if canceled | `await m14u.search('believer')` |
+| `suggest(query)` | Run a console-owned suggestion query (persists across UI route exits) and return results, or `[]` if canceled | `await m14u.suggest('bel')` |
+| `clearSearch()` | Clear both UI and console search state and cancel pending searches and suggestions | `m14u.clearSearch()` |
 
 ## Playback
 | Function | Description | Example |

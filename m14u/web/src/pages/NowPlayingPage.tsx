@@ -52,6 +52,7 @@ import * as Slider from '@radix-ui/react-slider';
 import * as Dialog from '@radix-ui/react-dialog';
 import { cn } from '@/lib/utils';
 import type { TrackItem } from '@/types/music';
+import { useRestoreRouteScroll } from '@/lib/utils/routeScrollState';
 
 const TIMER_PRESETS: { label: string; value: number | 'end_of_song' }[] = [
     { label: '15 minutes', value: 15 },
@@ -90,6 +91,7 @@ export function NowPlayingPage() {
     const [artworkFallback, setArtworkFallback] = useState({ key: '', index: 0 });
 
     const lyricsFallbacks = useRef(new Set<string>());
+    const setScrollElement = useRestoreRouteScroll(true, true);
 
     // The global lyrics shortcut and the mobile stage share one toggle.
     const isLyricsOpen = useUIStore(s => s.isLyricsOpen);
@@ -250,7 +252,7 @@ export function NowPlayingPage() {
             {shareMessage && <p role="status" className="shrink-0 px-4 py-2 text-center text-sm">{shareMessage}</p>}
 
             {currentSong ? (
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-none px-3 pb-2 sm:px-8 sm:pb-4 flex flex-col">
+                <div ref={setScrollElement} className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-none px-3 pb-2 sm:px-8 sm:pb-4 flex flex-col">
 
                     {/* ───────────────── MOBILE & TABLET LAYOUT (< lg) ───────────────── */}
                     <div className="flex flex-col lg:hidden max-w-md mx-auto w-full flex-1 min-h-0 px-1">
@@ -659,7 +661,7 @@ export function NowPlayingPage() {
 
                 </div>
             ) : (
-                <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-6 py-8 text-center">
+                <div ref={setScrollElement} className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-6 py-8 text-center">
                     <div className="max-w-md p-8 rounded-3xl bg-card/60 backdrop-blur-2xl border border-white/8 shadow-2xl">
                         <div className="size-16 rounded-2xl bg-amber-400/10 border border-amber-400/20 text-amber-400 grid place-items-center mx-auto mb-4">
                             <Music2 className="size-8" />

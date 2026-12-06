@@ -39,7 +39,15 @@ const iconButton = 'inline-flex size-10 shrink-0 items-center justify-center rou
 const nowPlayingDropId = 'now-playing-drop';
 const upcomingEndDropId = 'upcoming-end-drop';
 
-export function QueuePanel({ fullPage = false, embedded = false }: { fullPage?: boolean; embedded?: boolean }) {
+export function QueuePanel({
+    fullPage = false,
+    embedded = false,
+    scrollRef,
+}: {
+    fullPage?: boolean;
+    embedded?: boolean;
+    scrollRef?: (element: HTMLDivElement | null) => void;
+}) {
     const navigate = useNavigate();
     const queue = usePlayerStore(s => s.queue);
     const queueIndex = usePlayerStore(s => s.queueIndex);
@@ -159,7 +167,7 @@ export function QueuePanel({ fullPage = false, embedded = false }: { fullPage?: 
             </header>
 
             {/* Content */}
-            <div className={cn('min-h-0 flex-1 overflow-y-auto scrollbar-thin px-2 pb-4', fullPage && 'sm:px-6')}>
+            <div ref={scrollRef} className={cn('min-h-0 flex-1 overflow-y-auto scrollbar-thin px-2 pb-4', fullPage && 'sm:px-6')}>
                 {queue.length === 0 ? (
                     <div className="mx-1 mt-4 rounded-xl bg-surface p-4 sm:p-5">
                         <ListMusic className="mb-3 size-6 text-primary" aria-hidden="true" />

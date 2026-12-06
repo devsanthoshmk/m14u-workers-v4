@@ -55,9 +55,13 @@ export async function getAndroidRecommendations(
     recentTrack?: TrackItem | Song | null,
     languageOrLanguages?: string | string[],
     signal?: AbortSignal
-): Promise<{ seed: TrackItem | null; tracks: TrackItem[] }> {
+): Promise<{ seed: TrackItem | null; tracks: TrackItem[]; ok: boolean }> {
     const seed = recentTrack ? toTrackItem(recentTrack) : null;
     const langs = normalizeMusicLanguages(languageOrLanguages);
+
+    if (signal?.aborted) {
+        return { seed, tracks: [], ok: false };
+    }
 
     // 1. If we have a recent track with a valid YouTube video ID, try /api/up-next
     if (seed && /^[\w-]{11}$/.test(seed.id)) {
@@ -77,15 +81,19 @@ export async function getAndroidRecommendations(
                         type: 'song' as const,
                     }));
                 if (tracks.length > 0) {
-                    return { seed, tracks: rankSongsByLanguage(tracks, langs) };
+                    return { seed, tracks: rankSongsByLanguage(tracks, langs), ok: true };
                 }
             }
         } catch {
-            // Fall through to query-based fallback
+            // Fall through to query-based fallback unless the caller aborted
         } finally {
             combined?.cleanup();
             timeout.cleanup();
         }
+    }
+
+    if (signal?.aborted) {
+        return { seed, tracks: [], ok: false };
     }
 
     // 2. Fallback search by seed author/title or language-based trending search
@@ -102,7 +110,7 @@ export async function getAndroidRecommendations(
         );
         if (data.length > 0) {
             const tracks = (data as TrackItem[]).filter(t => t && t.id && (!seed || t.id !== seed.id));
-            return { seed, tracks: rankSongsByLanguage(tracks, langs, query) };
+            return { seed, tracks: rankSongsByLanguage(tracks, langs, query), ok: tracks.length > 0 };
         }
     } catch {
         // Fall through
@@ -111,24 +119,27 @@ export async function getAndroidRecommendations(
         searchTimeout.cleanup();
     }
 
-    return { seed, tracks: [] };
+    return { seed, tracks: [], ok: false };
 }
 
-export async function getOpenAudioFeatured(signal?: AbortSignal): Promise<TrackItem[]> {
+export async function getOpenAudioFeatured(signal?: AbortSignal): Promise<{ tracks: TrackItem[]; ok: boolean }> {
+    if (signal?.aborted) {
+        return { tracks: FALLBACK_OPEN_TRACKS, ok: false };
+    }
     const timeout = timeoutAbortSignal(7000);
     const combined = signal ? anyAbortSignal([signal, timeout.signal]) : undefined;
     try {
         const { tracks } = await catalogApi.searchDiscovery(combined ? combined.signal : timeout.signal);
         if (tracks.length > 0) {
-            return tracks;
+            return { tracks, ok: true };
         }
     } catch {
-        // Use truthful fallback tracks
+        // Use fallback tracks without marking discovery as successfully cached
     } finally {
         combined?.cleanup();
         timeout.cleanup();
     }
-    return FALLBACK_OPEN_TRACKS;
+    return { tracks: FALLBACK_OPEN_TRACKS, ok: false };
 }
 
 export interface LanguageShelfData {

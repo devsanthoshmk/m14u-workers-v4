@@ -15,6 +15,7 @@ import type { TrackItem } from '@/types/music';
 import { useSlowLoading } from '@/hooks/useSlowLoading';
 import { playCatalogSelection } from '@/services/catalogPlayback';
 import { MobileAppPromo } from '@/components/MobileAppPromo';
+import { useRestoreRouteScroll } from '@/lib/utils/routeScrollState';
 
 const SUGGESTIONS = ['Lofi', 'Jazz', 'Ambient', 'Piano'];
 
@@ -23,17 +24,27 @@ const focusRing = 'focus-visible:outline focus-visible:outline-2 focus-visible:o
 export function SearchPage() {
     const location = useLocation();
     const navigate = useNavigate();
-    // AppShell keeps this page mounted outside /search.
-    const isSearchRoute = location.pathname === '/search';
-    const query = isSearchRoute ? new URLSearchParams(location.search).get('q') ?? '' : '';
+    const query = new URLSearchParams(location.search).get('q') ?? '';
     const [visibleRecentCount, setVisibleRecentCount] = useState(3);
     const [isComposing, setIsComposing] = useState(false);
-    const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
-    const [openDiscovery, setOpenDiscovery] = useState<{ openCatalog: boolean; tracks: TrackItem[] }>({ openCatalog: false, tracks: [] });
+    const [openDiscoveryState, setOpenDiscoveryState] = useState<{
+        provider: string;
+        loaded: boolean;
+        openCatalog: boolean;
+        tracks: TrackItem[];
+    }>({ provider: '', loaded: false, openCatalog: false, tracks: [] });
     const provider = useCatalogStore(s => s.provider);
-    const discovery = provider === 'open-audio' ? openDiscovery : { openCatalog: false, tracks: [] };
+    const openDiscoveryLoaded =
+        isNative() ||
+        provider !== 'open-audio' ||
+        (openDiscoveryState.provider === provider && openDiscoveryState.loaded);
+    const discovery =
+        provider === 'open-audio' && openDiscoveryState.provider === provider
+            ? { openCatalog: openDiscoveryState.openCatalog, tracks: openDiscoveryState.tracks }
+            : { openCatalog: false, tracks: [] };
     const inputRef = useRef<HTMLInputElement>(null);
     const suggestionsHeadingRef = useRef<HTMLHeadingElement>(null);
+    const pendingQueryEditRef = useRef<{ term: string; generation: number } | null>(null);
     const term = query.trim();
 
     const search = useSearchStore(s => s.search);
@@ -41,52 +52,97 @@ export function SearchPage() {
     const results = useSearchStore(s => s.results);
     const songDiscovery = useSearchStore(s => s.discovery);
     const loading = useSearchStore(s => s.isLoading);
+    const isEnrichmentPending = useSearchStore(s => s.isEnrichmentPending);
     const error = useSearchStore(s => s.error);
-    const clearSearch = useSearchStore(s => s.clearSearch);
+    const searchOwner = useSearchStore(s => s.searchOwner);
+    const searchGeneration = useSearchStore(s => s.searchGeneration);
+    const uiDebounce = useSearchStore(s => s.uiDebounce);
+    const setUiDebounce = useSearchStore(s => s.setUiDebounce);
+    const clearUiDebounce = useSearchStore(s => s.clearUiDebounce);
+    const clearUiSearch = useSearchStore(s => s.clearUiSearch);
+    const viewMode = useUIStore(s => s.searchViewMode);
+    const setViewMode = useUIStore(s => s.setSearchViewMode);
     const recentSearches = useUIStore(s => s.recentSearches);
     const addRecentSearch = useUIStore(s => s.addRecentSearch);
     const removeRecentSearch = useUIStore(s => s.removeRecentSearch);
     const clearRecentSearches = useUIStore(s => s.clearRecentSearches);
 
     const runSearch = useCallback((value: string, retry = false) => {
-        const current = useSearchStore.getState();
-        if (!value || (current.query === value && !(retry && current.error))) return;
+        const currentState = useSearchStore.getState();
+        if (
+            !value ||
+            (currentState.searchOwner === 'ui' &&
+                currentState.query === value &&
+                !(retry && currentState.error))
+        ) {
+            return;
+        }
         addRecentSearch(value);
-        void search(value);
+        void search(value, undefined, { source: 'ui' });
     }, [addRecentSearch, search]);
 
     useEffect(() => {
-        if (!isSearchRoute || isComposing) return;
+        if (isComposing) return;
+        const edit = pendingQueryEditRef.current;
+        pendingQueryEditRef.current = null;
         if (!term) {
-            clearSearch();
+            clearUiSearch();
             return;
         }
-        const timer = window.setTimeout(() => runSearch(term), DEBOUNCE.SEARCH);
-        return () => window.clearTimeout(timer);
-    }, [isSearchRoute, term, isComposing, runSearch, provider, clearSearch]);
+        const { searchOwner: owner, searchGeneration: scheduledGeneration } = useSearchStore.getState();
+        if (owner === 'console' && (edit?.term !== term || edit.generation !== scheduledGeneration)) return;
+        setUiDebounce(term, scheduledGeneration);
+        const timer = window.setTimeout(() => {
+            clearUiDebounce();
+            if (useSearchStore.getState().searchGeneration !== scheduledGeneration) return;
+            runSearch(term);
+        }, DEBOUNCE.SEARCH);
+        return () => {
+            window.clearTimeout(timer);
+            clearUiDebounce();
+        };
+    }, [term, isComposing, runSearch, provider, clearUiSearch, setUiDebounce, clearUiDebounce]);
 
-    useEffect(() => () => clearSearch(), [clearSearch]);
+    useEffect(() => () => clearUiSearch(), [clearUiSearch]);
 
     useEffect(() => {
         if (isNative() || provider !== 'open-audio') return;
         const request = new AbortController();
         void catalogApi.searchDiscovery(request.signal)
             .then(({ openCatalog, tracks }) => {
-                if (!request.signal.aborted && openCatalog !== undefined) setOpenDiscovery({ openCatalog, tracks });
+                if (!request.signal.aborted) {
+                    setOpenDiscoveryState({
+                        provider,
+                        loaded: true,
+                        openCatalog: Boolean(openCatalog),
+                        tracks: openCatalog !== undefined ? tracks : [],
+                    });
+                }
             })
-            .catch(() => { /* Search remains available without discovery. */ });
+            .catch(() => {
+                if (!request.signal.aborted) {
+                    setOpenDiscoveryState({
+                        provider,
+                        loaded: true,
+                        openCatalog: false,
+                        tracks: [],
+                    });
+                }
+            });
         return () => request.abort();
     }, [provider]);
 
     const updateQuery = (value: string) => {
-        if (!isSearchRoute) return;
         const params = new URLSearchParams(location.search);
         if (value) params.set('q', value);
         else params.delete('q');
-        const search = params.toString();
-        const nextSearch = search ? `?${search}` : '';
+        const nextQueryString = params.toString();
+        const nextSearch = nextQueryString ? `?${nextQueryString}` : '';
         if (nextSearch === location.search) return;
-        if (value.trim() !== term) clearSearch();
+        if (value.trim() !== term) {
+            clearUiSearch();
+            pendingQueryEditRef.current = { term: value.trim(), generation: useSearchStore.getState().searchGeneration };
+        }
         navigate({ pathname: location.pathname, search: nextSearch, hash: location.hash }, { replace: true, state: location.state });
     };
 
@@ -101,9 +157,13 @@ export function SearchPage() {
         inputRef.current?.focus();
     };
 
-    const current = Boolean(term && searchedTerm === term);
+    const uiOwned = searchOwner === 'ui';
+    const consoleTookOver = Boolean(term && searchOwner === 'console');
+    const current = Boolean(term && uiOwned && searchedTerm === term);
+    const isDebounceScheduled = Boolean(term && uiDebounce?.term === term && uiDebounce.generation === searchGeneration);
     const songs = current ? results.filter((r): r is TrackItem => r.type === 'song' || r.type === 'video') : [];
-    const pending = Boolean(term && (!current || loading));
+    const pending = Boolean(term && !consoleTookOver && (isDebounceScheduled || (current && loading)));
+    const searchClearedIdle = Boolean(term && !pending && !consoleTookOver && !current);
     const slowSearch = useSlowLoading(current && loading, term);
     const slowDiscovery = useSlowLoading(current && Boolean(songDiscovery?.loading), term);
     const searchStatus = slowSearch ? 'Still searching. The music service may be waking up.' : 'Searching…';
@@ -111,10 +171,19 @@ export function SearchPage() {
     const empty = current && !loading && !failed && songs.length === 0;
     const resultsLabel = current && songDiscovery ? 'JioSaavn results' : `${songs.length} ${songs.length === 1 ? 'result' : 'results'}`;
     const announcement = pending ? searchStatus
+        : consoleTookOver ? `Console search ran for “${searchedTerm}”. Search again to show results for “${term}”.`
+        : searchClearedIdle ? `Search results cleared. Search again for “${term}”.`
         : failed ? 'Search couldn’t load.'
         : empty ? `No songs found for “${term}”.`
         : songs.length ? `${resultsLabel} for “${term}”.`
         : '';
+
+    const openDiscoveryNeeded = !isNative() && provider === 'open-audio' && (!term || empty);
+    const isSearchScrollReady = !term
+        ? (!openDiscoveryNeeded || openDiscoveryLoaded)
+        : current && !loading && !isEnrichmentPending && !songDiscovery?.loading && (!openDiscoveryNeeded || openDiscoveryLoaded);
+
+    useRestoreRouteScroll(isSearchScrollReady);
 
     const handlePlayFromResults = (index: number) => {
         void playCatalogSelection(songs, index);
@@ -260,6 +329,28 @@ export function SearchPage() {
                     <div aria-hidden="true" className="flex items-center gap-3 py-4 text-sm text-muted-foreground">
                         <Loader2 className="h-5 w-5 shrink-0 text-primary motion-safe:animate-spin" />
                         {searchStatus}
+                    </div>
+                )}
+
+                {(consoleTookOver || searchClearedIdle) && (
+                    <div className="mb-6 max-w-2xl rounded-xl border border-border bg-surface px-4 py-5 sm:px-5">
+                        <h2 className="font-heading font-bold wrap-anywhere">
+                            {consoleTookOver
+                                ? `Search results updated from console${searchedTerm ? ` (“${searchedTerm}”)` : ''}`
+                                : `Search cleared`}
+                        </h2>
+                        <p className="mt-1 text-sm text-muted-foreground">
+                            {consoleTookOver
+                                ? `The console command owns the shared search results. Run this search again to show UI results for “${term}”.`
+                                : `Search results were cleared. Run this search again to show results for “${term}”.`}
+                        </p>
+                        <button
+                            type="button"
+                            onClick={() => { inputRef.current?.focus(); runSearch(term, true); }}
+                            className={`mt-3 min-h-11 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 ${focusRing}`}
+                        >
+                            Search “{term}”
+                        </button>
                     </div>
                 )}
 

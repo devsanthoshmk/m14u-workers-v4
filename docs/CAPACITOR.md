@@ -12,6 +12,8 @@ Android disables the website's JioSaavn/Open Audio catalog switch while still us
 - **No bridge on offline shell:** The offline page has no Capacitor bridge access (`hasCapacitor` is false) and active background playback in `PlaybackService` continues undisturbed.
 - **Loop-safe retry:** Clicking **Retry** navigates only to the sanitized configured server origin (`window.location.replace`), preserves `?status=failed` if still unreachable, and clears WebView history once the remote origin finishes loading.
 
+[`TrackArtwork.tsx`](../m14u/web/src/components/song/TrackArtwork.tsx) observes placeholders for lazy artwork and creates image elements near the viewport. This avoids pending offscreen image loads retaining removed route DOM on WebView. Verify artwork appears when scrolling a shelf or list, and sample the sandboxed WebView renderer with `adb shell dumpsys meminfo --local <rendererPid>` when diagnosing route memory.
+
 ## Foreground JS extraction and native bridge
 
 `MainActivity` registers three Kotlin plugins before bridge creation. Their TypeScript interfaces live in [`web/src/plugins/`](../m14u/web/src/plugins/).

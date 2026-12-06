@@ -6,8 +6,10 @@ import { useNavigate } from 'react-router-dom';
 import { Home } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
 import { motion } from 'framer-motion';
+import { useRestoreRouteScroll } from '@/lib/utils/routeScrollState';
 
 export function NotFoundPage() {
+    useRestoreRouteScroll(true);
     const navigate = useNavigate();
 
     return (

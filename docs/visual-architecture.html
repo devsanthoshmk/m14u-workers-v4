@@ -2323,7 +2323,7 @@
         {
           id: 'ui-pages', x: 24, y: 82, w: 202, h: 66, ch: 'pages', zone: 'col1',
           title: 'Pages UI & Zustand', sub: 'playerStore / search', tag: 'Pages Live',
-          role: 'React 19 SPA loaded from https://m14u.pages.dev inside BrowserRouter. Owns queue generation, F1/F3 fallback state, and console m14u.* API.',
+          role: 'React 19 SPA loaded from https://m14u.pages.dev inside BrowserRouter. App.tsx owns lazy routes (Home under <Activity>, Search/Favorites/Queue/NowPlaying unmounted off-route), F1/F3 fallback state, and console m14u.* API.',
           runtime: 'Browser or Android WebView (Pages origin)',
           files: ['src/App.tsx', 'src/stores/playerStore.ts', 'src/lib/stores/search.ts', 'src/services/saavnFallback.ts'],
         },
@@ -2932,7 +2932,7 @@
         {
           title: 'UI screens, routes, queue UX, settings',
           boundary: 'pages', boundaryLabel: 'Pages Deploy (No APK)',
-          why: 'APK loads https://m14u.pages.dev live; add console command in m14u.* for new UI actions.',
+          why: 'APK loads https://m14u.pages.dev live; App.tsx owns lazy routes and Home <Activity> while AppShell supplies shared chrome and routerRef; add console command in m14u.* for new UI actions.',
           files: ['src/App.tsx', 'src/components/layout/AppShell.tsx', 'src/stores/playerStore.ts', 'src/stores/uiStore.ts'],
           cmd: 'pnpm lint && pnpm typecheck && pnpm test:ui && pnpm build',
         },

@@ -15,7 +15,7 @@ This folder owns catalog requests and search routing for the browser and Android
   - `android-youtube` — Android default routes to `catalogApi` with `catalog=youtube`.
   - `web-jiosaavn` — web default (`useCatalogStore`) searches JioSaavn directly and runs optional parallel discovery.
   - `web-open-audio` — web Open Audio (`useCatalogStore`) searches the Worker's `MUSIC_CATALOG=open` catalog.
-- [`search.ts`](search.ts) (`searchCatalog`, `suggestCatalog`, `catalogSearchClient`): Executes the selected route, applies `rankSongsByLanguage`, and starts non-blocking `enrichSaavnSearch` (`saavnDiscovery.ts`) on `web-jiosaavn`.
+- [`search.ts`](search.ts) (`searchCatalog`, `suggestCatalog`, `catalogSearchClient`): Executes the selected route, applies `rankSongsByLanguage`, and starts non-blocking `enrichSaavnSearch` (`saavnDiscovery.ts`) on `web-jiosaavn`, reporting enrichment pending/settled status via `onEnrichmentStateChange` without delaying primary results.
 - [`types.ts`](types.ts) & [`index.ts`](index.ts): Shared search client types and barrel exports.
 
 ## Main callers and docs

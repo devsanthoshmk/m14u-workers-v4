@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useCallback, useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
     Search,
     Play,
@@ -22,6 +22,8 @@ import { SongCard } from '@/components/song/SongCard';
 import { matchesCatalog, useCatalogStore } from '@/stores/catalogStore';
 import { playCatalogSelection } from '@/services/catalogPlayback';
 import { useListeningPreferences, MUSIC_LANGUAGES } from '@/stores/listeningPreferences';
+import { normalizeMusicLanguages } from '@/lib/utils/musicLanguage';
+import { useHomeRevealToken, useHomeScrollReadiness } from '@/lib/utils/routeScrollState';
 import { isNative } from '@/lib/utils/platform';
 import { LOCALE_OPTIONS } from '@/utils/constants';
 import {
@@ -39,7 +41,9 @@ const ALL_GLOBAL_TOP_OPTIONS = [
     ...LOCALE_OPTIONS,
 ];
 
-export function HomePage() {
+const EMPTY_LANGUAGE_SHELVES: LanguageShelfData[] = [];
+
+export function HomePage({ isActive = true }: { isActive?: boolean }) {
     const history = usePlayerStore(s => s.listeningHistory);
     const removeFromHistory = usePlayerStore(s => s.removeFromHistory);
     const setQueue = usePlayerStore(s => s.setQueue);
@@ -47,13 +51,19 @@ export function HomePage() {
     const openSettings = useCatalogStore(s => s.openSettings);
     const chooseCatalog = useCatalogStore(s => s.choose);
 
-    const { languages } = useListeningPreferences();
+    const languages = useListeningPreferences(s => s.languages);
+    const normalizedLanguages = useMemo(() => normalizeMusicLanguages(languages), [languages]);
     const globalTopLanguage = useUIStore(s => s.globalTopLanguage);
     const setGlobalTopLanguage = useUIStore(s => s.setGlobalTopLanguage);
     const native = isNative();
+    const revealToken = useHomeRevealToken();
+    const revealTokenRef = useRef(revealToken);
+    useLayoutEffect(() => {
+        revealTokenRef.current = revealToken;
+    }, [revealToken]);
 
     // Recently played filtered by catalog
-    const recent = history.filter(({ song }) => matchesCatalog(provider, song.id));
+    const recent = useMemo(() => history.filter(({ song }) => matchesCatalog(provider, song.id)), [history, provider]);
     const recentShelfRef = useRef<HTMLDivElement>(null);
     const [recentColumns, setRecentColumns] = useState(0);
     const recentCount = recent.length;
@@ -69,32 +79,134 @@ export function HomePage() {
         const observer = new ResizeObserver(measure);
         observer.observe(shelf);
         observer.observe(card);
-        measure();
         return () => observer.disconnect();
     }, [recentCount, provider]);
     const recentRows = recentColumns > 0 && recentCount >= recentColumns * 2 ? 2 : 1;
     const seedTrack = recent[0]?.song || history[0]?.song || null;
 
-    // Discovery states
-    const [androidData, setAndroidData] = useState<{ seed: TrackItem | null; tracks: TrackItem[] }>({
-        seed: null,
-        tracks: [],
+    // Discovery states (completedKey is stored atomically with the payload it describes)
+    const [androidState, setAndroidState] = useState<{
+        completedKey: string | null;
+        settledKey: string | null;
+        data: { seed: TrackItem | null; tracks: TrackItem[] };
+    }>({
+        completedKey: null,
+        settledKey: null,
+        data: { seed: null, tracks: [] },
     });
-    const [openAudioTracks, setOpenAudioTracks] = useState<TrackItem[]>(FALLBACK_OPEN_TRACKS);
+    const [openAudioState, setOpenAudioState] = useState<{
+        completedKey: string | null;
+        settledKey: string | null;
+        tracks: TrackItem[];
+    }>({
+        completedKey: null,
+        settledKey: null,
+        tracks: FALLBACK_OPEN_TRACKS,
+    });
 
     // JioSaavn language shelves (one shelf per selected language)
-    const [jioSaavnShelves, setJioSaavnShelves] = useState<LanguageShelfData[]>([]);
-    const [isShelvesLoading, setIsShelvesLoading] = useState(false);
+    const [shelvesState, setShelvesState] = useState<{
+        completedKey: string | null;
+        settledKey: string | null;
+        shelves: LanguageShelfData[];
+    }>({
+        completedKey: null,
+        settledKey: null,
+        shelves: [],
+    });
 
     // JioSaavn Global Top section (local language filter)
-    const [globalTopTracks, setGlobalTopTracks] = useState<TrackItem[]>([]);
-    const [isGlobalTopLoading, setIsGlobalTopLoading] = useState(false);
-    const [globalTopError, setGlobalTopError] = useState<string | null>(null);
+    const [globalTopState, setGlobalTopState] = useState<{
+        completedKey: string | null;
+        settledKey: string | null;
+        tracks: TrackItem[];
+        error: string | null;
+    }>({
+        completedKey: null,
+        settledKey: null,
+        tracks: [],
+        error: null,
+    });
 
-    const [isGeneralLoading, setIsGeneralLoading] = useState(true);
     const [reloadKey, setReloadKey] = useState(0);
+    const retryDiscovery = useCallback(() => setReloadKey(k => k + 1), [setReloadKey]);
 
-    const languagesKey = languages.join(',');
+    const androidData = androidState.data;
+    const openAudioTracks = openAudioState.tracks;
+    const jioSaavnShelves = normalizedLanguages.length === 0 ? EMPTY_LANGUAGE_SHELVES : shelvesState.shelves;
+    const globalTopTracks = globalTopState.tracks;
+
+    const androidCompletedKeyRef = useRef(androidState.completedKey);
+    const openAudioCompletedKeyRef = useRef(openAudioState.completedKey);
+    const shelvesCompletedKeyRef = useRef(shelvesState.completedKey);
+    const globalTopCompletedKeyRef = useRef(globalTopState.completedKey);
+    useLayoutEffect(() => {
+        androidCompletedKeyRef.current = androidState.completedKey;
+        openAudioCompletedKeyRef.current = openAudioState.completedKey;
+        shelvesCompletedKeyRef.current = shelvesState.completedKey;
+        globalTopCompletedKeyRef.current = globalTopState.completedKey;
+    }, [
+        androidState.completedKey,
+        openAudioState.completedKey,
+        shelvesState.completedKey,
+        globalTopState.completedKey,
+    ]);
+
+    const languagesKey = normalizedLanguages.join(',');
+    const androidDiscoveryKey = JSON.stringify([
+        'android',
+        native,
+        provider,
+        languagesKey,
+        seedTrack?.id ?? '',
+        seedTrack?.author ?? '',
+        seedTrack?.title ?? '',
+        reloadKey,
+    ]);
+    const openAudioDiscoveryKey = JSON.stringify(['open-audio', native, provider, reloadKey]);
+    const currentDiscoveryKey = native ? androidDiscoveryKey : openAudioDiscoveryKey;
+    const shelvesKey = JSON.stringify(['shelves', native, provider, languagesKey, reloadKey]);
+    const globalTopKey = JSON.stringify(['global-top', native, provider, globalTopLanguage, reloadKey]);
+
+    const [discoveryAttempt, setDiscoveryAttempt] = useState(() => ({ key: currentDiscoveryKey, attempt: 1 }));
+    if (discoveryAttempt.key !== currentDiscoveryKey) {
+        setDiscoveryAttempt({ key: currentDiscoveryKey, attempt: discoveryAttempt.attempt + 1 });
+    }
+    const [shelvesAttempt, setShelvesAttempt] = useState(() => ({ key: shelvesKey, attempt: 1 }));
+    if (shelvesAttempt.key !== shelvesKey) {
+        setShelvesAttempt({ key: shelvesKey, attempt: shelvesAttempt.attempt + 1 });
+    }
+    const [globalTopAttempt, setGlobalTopAttempt] = useState(() => ({ key: globalTopKey, attempt: 1 }));
+    if (globalTopAttempt.key !== globalTopKey) {
+        setGlobalTopAttempt({ key: globalTopKey, attempt: globalTopAttempt.attempt + 1 });
+    }
+
+    const discoveryRevealTag = `${currentDiscoveryKey}#reveal:${revealToken}#attempt:${discoveryAttempt.attempt}`;
+    const shelvesRevealTag = `${shelvesKey}#reveal:${revealToken}#attempt:${shelvesAttempt.attempt}`;
+    const globalTopRevealTag = `${globalTopKey}#reveal:${revealToken}#attempt:${globalTopAttempt.attempt}`;
+
+    const isGeneralLoading = native
+        ? androidState.completedKey !== currentDiscoveryKey && androidState.settledKey !== discoveryRevealTag
+        : provider === 'open-audio'
+        ? openAudioState.completedKey !== currentDiscoveryKey && openAudioState.settledKey !== discoveryRevealTag
+        : false;
+
+    const isShelvesLoading =
+        !native &&
+        provider === 'jiosaavn' &&
+        normalizedLanguages.length > 0 &&
+        shelvesState.completedKey !== shelvesKey &&
+        shelvesState.settledKey !== shelvesRevealTag;
+
+    const isGlobalTopLoading =
+        !native &&
+        provider === 'jiosaavn' &&
+        globalTopState.completedKey !== globalTopKey &&
+        globalTopState.settledKey !== globalTopRevealTag;
+
+    const globalTopError =
+        globalTopState.completedKey === globalTopKey ? null : globalTopState.error;
+
     const activeLanguagesLabel = languages.length > 0
         ? languages
               .map(code => MUSIC_LANGUAGES.find(l => l.value === code)?.label || code)
@@ -107,28 +219,48 @@ export function HomePage() {
     // Load Android or Open Audio discovery
     useEffect(() => {
         if (provider === 'jiosaavn' && !native) return;
+        const completedKey = native ? androidCompletedKeyRef.current : openAudioCompletedKeyRef.current;
+        if (completedKey === currentDiscoveryKey) return;
+
         let isMounted = true;
         const controller = new AbortController();
+        const settledTag = `${currentDiscoveryKey}#reveal:${revealTokenRef.current}#attempt:${discoveryAttempt.attempt}`;
 
         async function loadContent() {
             try {
                 if (native) {
                     const result = await getAndroidRecommendations(seedTrack, languages, controller.signal);
-                    if (isMounted) {
-                        setAndroidData(result);
-                        setIsGeneralLoading(false);
-                    }
+                    if (!isMounted || controller.signal.aborted) return;
+                    setAndroidState({
+                        completedKey: result.ok ? currentDiscoveryKey : null,
+                        settledKey: result.ok ? currentDiscoveryKey : settledTag,
+                        data: { seed: result.seed, tracks: result.tracks },
+                    });
                 } else if (provider === 'open-audio') {
-                    const tracks = await getOpenAudioFeatured(controller.signal);
-                    if (isMounted) {
-                        setOpenAudioTracks(tracks);
-                        setIsGeneralLoading(false);
-                    }
+                    const result = await getOpenAudioFeatured(controller.signal);
+                    if (!isMounted || controller.signal.aborted) return;
+                    setOpenAudioState({
+                        completedKey: result.ok ? currentDiscoveryKey : null,
+                        settledKey: result.ok ? currentDiscoveryKey : settledTag,
+                        tracks: result.tracks,
+                    });
                 }
             } catch (err) {
                 if (isMounted && !controller.signal.aborted) {
                     console.warn('[HomePage] Discovery failed:', err);
-                    setIsGeneralLoading(false);
+                    if (native) {
+                        setAndroidState(prev => ({
+                            completedKey: null,
+                            settledKey: settledTag,
+                            data: prev.data,
+                        }));
+                    } else if (provider === 'open-audio') {
+                        setOpenAudioState({
+                            completedKey: null,
+                            settledKey: settledTag,
+                            tracks: FALLBACK_OPEN_TRACKS,
+                        });
+                    }
                 }
             }
         }
@@ -139,34 +271,37 @@ export function HomePage() {
             isMounted = false;
             controller.abort();
         };
-    }, [native, provider, languages, languagesKey, seedTrack, reloadKey]);
+    }, [native, provider, languages, languagesKey, seedTrack, reloadKey, currentDiscoveryKey, discoveryAttempt.attempt]);
 
     // Load JioSaavn separate language shelves (bounded concurrency, no omission)
     useEffect(() => {
-        if (native || provider !== 'jiosaavn') return;
+        if (native || provider !== 'jiosaavn' || normalizedLanguages.length === 0) return;
+        if (shelvesCompletedKeyRef.current === shelvesKey) return;
 
         let isMounted = true;
         const controller = new AbortController();
+        const settledTag = `${shelvesKey}#reveal:${revealTokenRef.current}#attempt:${shelvesAttempt.attempt}`;
+        const expectedCount = normalizedLanguages.length;
 
         async function loadShelves() {
-            if (languages.length === 0) {
-                if (isMounted) {
-                    setJioSaavnShelves([]);
-                    setIsShelvesLoading(false);
-                }
-                return;
-            }
-            setIsShelvesLoading(true);
             try {
                 const results = await getJioSaavnShelves(languages, controller.signal);
-                if (isMounted) {
-                    setJioSaavnShelves(results);
-                    setIsShelvesLoading(false);
-                }
+                if (!isMounted || controller.signal.aborted) return;
+                const isComplete =
+                    results.length === expectedCount && results.every(shelf => !shelf.error);
+                setShelvesState({
+                    completedKey: isComplete ? shelvesKey : null,
+                    settledKey: isComplete ? shelvesKey : settledTag,
+                    shelves: results,
+                });
             } catch (err) {
                 if (isMounted && !controller.signal.aborted) {
                     console.warn('[HomePage] Shelves failed:', err);
-                    setIsShelvesLoading(false);
+                    setShelvesState(prev => ({
+                        completedKey: null,
+                        settledKey: settledTag,
+                        shelves: prev.shelves,
+                    }));
                 }
             }
         }
@@ -177,29 +312,36 @@ export function HomePage() {
             isMounted = false;
             controller.abort();
         };
-    }, [native, provider, languages, languagesKey, reloadKey]);
+    }, [native, provider, languages, languagesKey, normalizedLanguages.length, reloadKey, shelvesKey, shelvesAttempt.attempt]);
 
     // Load JioSaavn Global Top section with local filter
     useEffect(() => {
         if (native || provider !== 'jiosaavn') return;
+        if (globalTopCompletedKeyRef.current === globalTopKey) return;
+
         let isMounted = true;
         const controller = new AbortController();
+        const settledTag = `${globalTopKey}#reveal:${revealTokenRef.current}#attempt:${globalTopAttempt.attempt}`;
 
         async function loadGlobalTop() {
-            setIsGlobalTopLoading(true);
-            setGlobalTopError(null);
             try {
                 const tracks = await getJioSaavnGlobalTop(globalTopLanguage, controller.signal);
-                if (isMounted) {
-                    setGlobalTopTracks(tracks);
-                    setIsGlobalTopLoading(false);
-                    setGlobalTopError(null);
-                }
+                if (!isMounted || controller.signal.aborted) return;
+                setGlobalTopState({
+                    completedKey: globalTopKey,
+                    settledKey: globalTopKey,
+                    tracks,
+                    error: null,
+                });
             } catch (err) {
                 if (isMounted && !controller.signal.aborted) {
                     console.warn('[HomePage] Global Top failed:', err);
-                    setGlobalTopError(err instanceof Error ? err.message : 'Failed to load Global Top');
-                    setIsGlobalTopLoading(false);
+                    setGlobalTopState({
+                        completedKey: null,
+                        settledKey: settledTag,
+                        tracks: [],
+                        error: err instanceof Error ? err.message : 'Failed to load Global Top',
+                    });
                 }
             }
         }
@@ -210,15 +352,22 @@ export function HomePage() {
             isMounted = false;
             controller.abort();
         };
-    }, [native, provider, globalTopLanguage, reloadKey]);
+    }, [native, provider, globalTopLanguage, reloadKey, globalTopKey, globalTopAttempt.attempt]);
 
-    const handlePlayAll = (tracks: TrackItem[]) => {
+    const discoveryLaneReady = !isGeneralLoading;
+    const shelvesLaneReady = !isShelvesLoading;
+    const globalTopLaneReady = !isGlobalTopLoading;
+
+    useHomeScrollReadiness(isActive && discoveryLaneReady && shelvesLaneReady && globalTopLaneReady);
+
+    const handlePlayAll = useCallback((tracks: TrackItem[]) => {
         if (tracks.length > 0) {
             void setQueue(tracks, 0);
         }
-    };
+    }, [setQueue]);
 
-    return (
+    // Reveal bookkeeping can change even when all displayed shelves are ready.
+    return useMemo(() => (
         <div className="w-full min-h-full px-4 sm:px-6 lg:px-8 py-6 md:py-8 max-w-7xl mx-auto space-y-8 md:space-y-10 [&_.grid]:grid-cols-[repeat(auto-fill,minmax(min(100%,8.5rem),1fr))] md:[&_.grid]:grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))]">
             {/* ─── Header & Status ─── */}
             <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-white/6">
@@ -304,7 +453,6 @@ export function HomePage() {
                                 <SongCard
                                     song={song}
                                     index={index}
-                                    highQualityArtwork
                                     onPlay={() => void playCatalogSelection(recent.map(r => r.song), index)}
                                     onRemoveFromHistory={() => removeFromHistory(song.id)}
                                 />
@@ -357,7 +505,6 @@ export function HomePage() {
                                     key={song.id}
                                     song={song}
                                     index={index}
-                                    highQualityArtwork
                                     onPlay={() => void setQueue(androidData.tracks, index)}
                                 />
                             ))}
@@ -369,7 +516,7 @@ export function HomePage() {
                             </p>
                             <button
                                 type="button"
-                                onClick={() => setReloadKey(k => k + 1)}
+                                onClick={retryDiscovery}
                                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-surface hover:bg-surface-hover border border-border text-xs font-medium text-foreground transition-colors"
                             >
                                 <RefreshCw className="size-3.5" />
@@ -423,7 +570,6 @@ export function HomePage() {
                                     key={song.id}
                                     song={song}
                                     index={index}
-                                    highQualityArtwork
                                     onPlay={() => void playCatalogSelection(openAudioTracks, index)}
                                 />
                             ))}
@@ -459,7 +605,7 @@ export function HomePage() {
                                 label={shelf.label}
                                 tracks={shelf.tracks}
                                 error={shelf.error}
-                                onRetry={() => setReloadKey(k => k + 1)}
+                                onRetry={retryDiscovery}
                                 onPlayAll={handlePlayAll}
                             />
                         ))
@@ -538,7 +684,7 @@ export function HomePage() {
                                 <div className="flex items-center justify-center gap-3 pt-1">
                                     <button
                                         type="button"
-                                        onClick={() => setReloadKey(k => k + 1)}
+                                        onClick={retryDiscovery}
                                         className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors"
                                     >
                                         <RefreshCw className="size-3.5" />
@@ -565,7 +711,6 @@ export function HomePage() {
                                         key={song.id}
                                         song={song}
                                         index={index}
-                                        highQualityArtwork
                                         onPlay={() => void playCatalogSelection(globalTopTracks, index)}
                                     />
                                 ))}
@@ -600,7 +745,12 @@ export function HomePage() {
                 </section>
             )}
         </div>
-    );
+    ), [
+        activeLanguagesLabel, androidData, chooseCatalog, globalTopError, globalTopLanguage,
+        globalTopLanguageLabel, globalTopTracks, handlePlayAll, isGeneralLoading, isGlobalTopLoading,
+        isShelvesLoading, jioSaavnShelves, languages, native, openAudioTracks, openSettings, provider,
+        recent, recentColumns, recentCount, recentRows, removeFromHistory, retryDiscovery, setGlobalTopLanguage, setQueue,
+    ]);
 }
 
 /** Two-row horizontally scrollable artwork shelf for a specific language */
@@ -726,7 +876,6 @@ function TwoRowArtworkShelf({
                                     key={song.id}
                                     song={song}
                                     index={colIdx * 2 + rowIdx}
-                                    highQualityArtwork
                                     onPlay={() => void onPlayAll(tracks)}
                                 />
                             ))}

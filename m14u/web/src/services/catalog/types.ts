@@ -16,6 +16,7 @@ export interface CatalogSearchInput {
   signal: AbortSignal;
   onMatch?: (track: TrackItem) => void;
   onDiscovery?: (discovery: CatalogSearchDiscovery) => void;
+  onEnrichmentStateChange?: (pending: boolean) => void;
 }
 
 export interface CatalogSuggestInput {

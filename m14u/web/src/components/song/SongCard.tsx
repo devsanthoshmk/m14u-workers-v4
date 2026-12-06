@@ -5,49 +5,45 @@
  * duration badge top-right, title + artist below, "now playing" indicator.
  */
 
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '@/stores/playerStore';
 import { toTrackItem } from '@/utils/trackMetadata';
 import { Play, Pause, MoreHorizontal, ListPlus, ListEnd, Heart, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import type { Song, TrackItem } from '@/types/music';
 import { TrackArtwork } from './TrackArtwork';
-import { compactTrackArtworkUrls, trackArtworkUrls } from '@/utils/trackArtwork';
+import { compactTrackArtworkUrls } from '@/utils/trackArtwork';
 
 interface SongCardProps {
     song: TrackItem | Song;
     index: number;
-    highQualityArtwork?: boolean;
     onPlay?: () => void;
     onRemoveFromHistory?: () => void;
 }
 
-export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory }: SongCardProps) {
-    const track = toTrackItem(song);
+export function SongCard({ song, onPlay, onRemoveFromHistory }: SongCardProps) {
+    const track = useMemo(() => toTrackItem(song), [song]);
     const songId = track.id;
     const songTitle = track.name || track.title;
     const songArtist = track.artist?.name || track.author;
     const songDuration = track.duration;
     
-    const currentSong = usePlayerStore(s => s.currentSong);
-    const isPlaying = usePlayerStore(s => s.isPlaying);
-    const isBuffering = usePlayerStore(s => s.isBuffering);
-    const playSong = usePlayerStore(s => s.playSong);
-    const togglePlay = usePlayerStore(s => s.togglePlay);
-    const addToQueue = usePlayerStore(s => s.addToQueue);
-    const addNext = usePlayerStore(s => s.addNext);
-    const toggleFavorite = usePlayerStore(s => s.toggleFavorite);
-    const isFavorite = usePlayerStore(s => songId ? s.isFavorite(songId) : false);
-
     const [showMenu, setShowMenu] = useState(false);
-    const [menuPos, setMenuPos] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
+    const [menuPos, setMenuPos] = useState<{ container: Element; left: number; top?: number; bottom?: number } | null>(null);
     const menuRef = useRef<HTMLDivElement>(null);
     const buttonRef = useRef<HTMLButtonElement>(null);
 
-    const currentSongId = currentSong?.id;
-    const isCurrentSong = currentSongId === songId;
-    const artworkUrls = highQualityArtwork ? trackArtworkUrls(track) : compactTrackArtworkUrls(track, 300);
+    const { isCurrentSong, isPlaying, isFavorite } = usePlayerStore(useShallow(s => {
+        const isCurrentSong = s.currentSong?.id === songId;
+        return {
+            isCurrentSong,
+            isPlaying: isCurrentSong && s.isPlaying,
+            isFavorite: showMenu && Boolean(songId) && s.isFavorite(songId),
+        };
+    }));
+    const artworkUrls = useMemo(() => compactTrackArtworkUrls(track, 300), [track]);
 
     useEffect(() => {
         if (!showMenu) return;
@@ -94,8 +90,10 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
             setShowMenu(false);
             return;
         }
-        const rect = buttonRef.current?.getBoundingClientRect();
-        if (rect) {
+        const button = buttonRef.current;
+        if (button) {
+            const rect = button.getBoundingClientRect();
+            const container = button.closest('[data-home-scroll]') ?? document.body;
             const menuWidth = onRemoveFromHistory ? 224 : 176;
             const margin = 8;
             const left = Math.max(
@@ -105,8 +103,8 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
             const openAbove = rect.top > 200 || rect.top > window.innerHeight - rect.bottom;
             setMenuPos(
                 openAbove
-                    ? { left, bottom: window.innerHeight - rect.top + 8 }
-                    : { left, top: rect.bottom + 8 }
+                    ? { container, left, bottom: window.innerHeight - rect.top + 8 }
+                    : { container, left, top: rect.bottom + 8 }
             );
         }
         setShowMenu(true);
@@ -114,11 +112,12 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
 
     const handlePlay = () => {
         if (isCurrentSong) {
+            const { isBuffering, togglePlay } = usePlayerStore.getState();
             if (!isBuffering) void togglePlay();
         } else if (onPlay) {
             onPlay();
         } else {
-            playSong(track);
+            void usePlayerStore.getState().playSong(track);
         }
     };
 
@@ -131,14 +130,14 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
                 {/* License or language badge */}
                 {track.licenseLabel ? (
                     <span
-                        className="absolute bottom-2 left-2 max-w-[calc(100%-2.5rem)] truncate rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300 backdrop-blur-sm"
+                        className="absolute bottom-2 left-2 max-w-[calc(100%-2.5rem)] truncate rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300"
                         title={track.licenseLabel}
                     >
                         {track.licenseLabel}
                     </span>
                 ) : track.language ? (
                     <span
-                        className="absolute bottom-2 left-2 max-w-[calc(100%-2.5rem)] truncate rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-medium text-white/90 backdrop-blur-sm capitalize"
+                        className="absolute bottom-2 left-2 max-w-[calc(100%-2.5rem)] truncate rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-medium text-white/90 capitalize"
                     >
                         {track.language}
                     </span>
@@ -146,7 +145,7 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
 
                 {/* Duration badge */}
                 {!!songDuration && (
-                    <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded text-[10px] font-medium bg-black/70 text-white/90 backdrop-blur-sm">
+                    <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded text-[10px] font-medium bg-black/80 text-white/90">
                         {songDuration}
                     </span>
                 )}
@@ -208,7 +207,7 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
                     <button
                         type="button"
                         role="menuitem"
-                        onClick={(e) => { e.stopPropagation(); addNext(track); setShowMenu(false); }}
+                        onClick={(e) => { e.stopPropagation(); usePlayerStore.getState().addNext(track); setShowMenu(false); }}
                         className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-white/6 transition-colors text-left"
                     >
                         <ListPlus className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -217,7 +216,7 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
                     <button
                         type="button"
                         role="menuitem"
-                        onClick={(e) => { e.stopPropagation(); addToQueue(track); setShowMenu(false); }}
+                        onClick={(e) => { e.stopPropagation(); usePlayerStore.getState().addToQueue(track); setShowMenu(false); }}
                         className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-white/6 transition-colors text-left"
                     >
                         <ListEnd className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -226,7 +225,7 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
                     <button
                         type="button"
                         role="menuitem"
-                        onClick={(e) => { e.stopPropagation(); toggleFavorite(track); setShowMenu(false); }}
+                        onClick={(e) => { e.stopPropagation(); usePlayerStore.getState().toggleFavorite(track); setShowMenu(false); }}
                         className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-white/6 transition-colors text-left"
                     >
                         <Heart className={cn('h-4 w-4 shrink-0', isFavorite ? 'fill-primary text-primary' : 'text-muted-foreground')} />
@@ -247,7 +246,7 @@ export function SongCard({ song, onPlay, highQualityArtwork, onRemoveFromHistory
                         </>
                     )}
                 </div>,
-                document.body
+                menuPos.container
             )}
 
             {/* Text info */}

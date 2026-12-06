@@ -86,7 +86,8 @@ const server = await createServer({
     }],
 });
 after(() => server.close());
-const { searchWithResults, useSearchStore } = await server.ssrLoadModule('/web/src/lib/stores/search.ts');
+const { getSuggestionsWithResults, searchWithResults, useSearchStore } = await server.ssrLoadModule('/web/src/lib/stores/search.ts');
+const { getAndroidRecommendations, getOpenAudioFeatured, FALLBACK_OPEN_TRACKS } = await server.ssrLoadModule('/web/src/services/homeDiscovery.ts');
 const { useListeningPreferences } = await server.ssrLoadModule('/web/src/stores/listeningPreferences.ts');
 const { matchesCatalog, useCatalogStore } = await server.ssrLoadModule('/web/src/stores/catalogStore.ts');
 const { usePlayerStore } = await server.ssrLoadModule('/web/src/stores/playerStore.ts');
@@ -1331,4 +1332,177 @@ test('browser audio compatibility check warns on incompatible web browsers, bloc
     const genericErrHtml = renderToStaticMarkup(createElement(PlaybackError));
     assert.match(genericErrHtml, /Unsupported format/);
     assert.match(genericErrHtml, />Retry</);
+});
+
+test('UI search cleanup and blank helpers preserve console search ownership across lanes', async (t) => {
+    useCatalogStore.getState().choose('open-audio');
+    globalThis.window = {};
+    t.after(() => {
+        useSearchStore.getState().clearSearch();
+        useListeningPreferences.getState().setLanguages([]);
+        useCatalogStore.getState().choose('jiosaavn');
+        usePlayerStore.getState().clearQueue();
+        delete globalThis.window;
+    });
+
+    registerConsoleAPI();
+    const api = window.m14u;
+    const consoleTrack = { id: 'audius:console-1', title: 'Console Track', author: 'Console Artist', type: 'song' };
+    const altTrack = { id: 'jiosaavn:alt-1', title: 'Alt Track', author: 'Alt Artist', type: 'song' };
+    const requests = [];
+
+    t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+        const str = String(url);
+        if (str.includes('/api/search-suggestions')) {
+            return new Promise((resolve) => {
+                requests.push({ kind: 'suggest', signal: init.signal, resolve });
+            });
+        }
+        return Response.json([consoleTrack]);
+    });
+
+    // 1. Console search populates results; blank UI search and clearUiSearch preserve console state
+    const consoleResults = await api.search('believer');
+    assert.equal(consoleResults.length, 1);
+    assert.equal(useSearchStore.getState().searchOwner, 'console');
+    useSearchStore.setState({
+        discovery: { song: { title: 'Seed', author: 'Artist' }, alternatives: [altTrack], loading: false },
+    });
+
+    await searchWithResults('', 'all', { source: 'ui' });
+    useSearchStore.getState().clearUiSearch();
+    assert.equal(useSearchStore.getState().searchOwner, 'console');
+    assert.equal(useSearchStore.getState().query, 'believer');
+    assert.equal(useSearchStore.getState().results.length, 1);
+
+    const prevResolver = globalThis.resolveTestStream;
+    t.after(() => { globalThis.resolveTestStream = prevResolver; });
+    globalThis.resolveTestStream = async () => ({
+        title: 'Console Audio',
+        adaptiveFormats: [{ url: 'https://open.example.test/console.mp3', type: 'audio/mpeg', bitrate: 128000 }],
+    });
+
+    await api.playSearchResult(0);
+    assert.equal(usePlayerStore.getState().currentSong?.id, consoleTrack.id);
+    await api.playAlternative(0);
+    assert.equal(usePlayerStore.getState().currentSong?.id, altTrack.id);
+
+    // 2. Concurrent UI search + UI/console suggestions: blank UI search (clearUiSearchLane) preserves UI suggestions
+    const pendingUiSuggest = getSuggestionsWithResults('ui', { source: 'ui' });
+    await searchWithResults('ui-temp', 'all', { source: 'ui' });
+    assert.equal(useSearchStore.getState().searchOwner, 'ui');
+    assert.equal(useSearchStore.getState().suggestionsOwner, 'ui');
+    await searchWithResults('', 'all', { source: 'ui' });
+    assert.equal(requests[0].signal.aborted, false);
+    assert.equal(useSearchStore.getState().searchOwner, null);
+    assert.equal(useSearchStore.getState().suggestionsOwner, 'ui');
+    requests[0].resolve(Response.json(['ui suggestion']));
+    await pendingUiSuggest;
+    assert.deepEqual(useSearchStore.getState().suggestions, ['ui suggestion']);
+
+    requests.length = 0;
+    const pendingConsoleSuggest = getSuggestionsWithResults('con', { source: 'console' });
+    await searchWithResults('ui-query', 'all', { source: 'ui' });
+    const genBeforeClear = useSearchStore.getState().searchGeneration;
+    assert.equal(useSearchStore.getState().searchOwner, 'ui');
+    assert.equal(useSearchStore.getState().suggestionsOwner, 'console');
+
+    await getSuggestionsWithResults('', { source: 'ui' });
+    useSearchStore.getState().clearUiSearch();
+    assert.equal(requests[0].signal.aborted, false);
+    assert.equal(useSearchStore.getState().searchOwner, null);
+    assert.equal(useSearchStore.getState().suggestionsOwner, 'console');
+    assert.ok(useSearchStore.getState().searchGeneration > genBeforeClear);
+
+    requests[0].resolve(Response.json(['console suggestion']));
+    await pendingConsoleSuggest;
+    assert.deepEqual(useSearchStore.getState().suggestions, ['console suggestion']);
+
+    // 2b. Global clearSearch clears uiDebounce and both owners
+    useSearchStore.getState().setUiDebounce('lofi', useSearchStore.getState().searchGeneration);
+    assert.deepEqual(useSearchStore.getState().uiDebounce, {
+        term: 'lofi',
+        generation: useSearchStore.getState().searchGeneration,
+    });
+    useSearchStore.getState().clearSearch();
+    assert.equal(useSearchStore.getState().uiDebounce, null);
+    assert.equal(useSearchStore.getState().searchOwner, null);
+    assert.equal(useSearchStore.getState().suggestionsOwner, null);
+
+    // 3. Preference change preserves active searchOwner and resets suggestionsOwner; global clearSearch resets both
+    await searchWithResults('tamil hits', 'all', { source: 'ui' });
+    assert.equal(useSearchStore.getState().searchOwner, 'ui');
+    useListeningPreferences.getState().setLanguages(['tamil']);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(useSearchStore.getState().searchOwner, 'ui');
+    assert.equal(useSearchStore.getState().suggestionsOwner, null);
+
+    // 4. Console takeover increments searchGeneration even when console already owns the lane
+    await api.search('first-console');
+    const genConsole1 = useSearchStore.getState().searchGeneration;
+    await api.search('second-console');
+    const genConsole2 = useSearchStore.getState().searchGeneration;
+    assert.equal(useSearchStore.getState().searchOwner, 'console');
+    assert.ok(genConsole2 > genConsole1);
+
+    useSearchStore.getState().clearSearch();
+    assert.equal(useSearchStore.getState().searchOwner, null);
+    assert.equal(useSearchStore.getState().suggestionsOwner, null);
+    assert.deepEqual(useSearchStore.getState().results, []);
+});
+
+test('home discovery loaders distinguish fallback/aborts from cacheable successes', async (t) => {
+    const requestedUrls = [];
+    const seed = { id: 'dQw4w9WgXcQ', title: 'Seed', author: 'Artist', type: 'song' };
+
+    // 1. Aborted upNext never enters Step 2 fallback search (both rejection and empty-result abort cases)
+    const abortOnReject = new AbortController();
+    t.mock.method(globalThis, 'fetch', async (url) => {
+        requestedUrls.push(String(url));
+        if (String(url).includes('/api/up-next')) {
+            abortOnReject.abort();
+            throw new DOMException('Aborted', 'AbortError');
+        }
+        return Response.json([]);
+    });
+
+    const abortedRes = await getAndroidRecommendations(seed, [], abortOnReject.signal);
+    assert.equal(abortedRes.ok, false);
+    assert.equal(requestedUrls.length, 1);
+
+    requestedUrls.length = 0;
+    const abortOnEmpty = new AbortController();
+    t.mock.method(globalThis, 'fetch', async (url) => {
+        requestedUrls.push(String(url));
+        if (String(url).includes('/api/up-next')) {
+            abortOnEmpty.abort();
+            return Response.json([]);
+        }
+        return Response.json([{ id: '12345678901', title: 'Fallback', author: 'Artist', type: 'song' }]);
+    });
+
+    const abortedEmptyRes = await getAndroidRecommendations(seed, [], abortOnEmpty.signal);
+    assert.equal(abortedEmptyRes.ok, false);
+    assert.equal(requestedUrls.length, 1);
+
+    // 2. Non-aborted Android fallback returning tracks is cacheable (ok: true)
+    t.mock.method(globalThis, 'fetch', async (url) => {
+        if (String(url).includes('/api/up-next')) return Response.json([]);
+        return Response.json([{ id: '12345678901', title: 'Fallback', author: 'Artist', type: 'song' }]);
+    });
+    const fallbackOk = await getAndroidRecommendations(seed, []);
+    assert.equal(fallbackOk.ok, true);
+    assert.equal(fallbackOk.tracks.length, 1);
+
+    // 3. Open Audio returns ok: false with fallback tracks on failure, ok: true on valid discovery
+    t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+    const openFail = await getOpenAudioFeatured();
+    assert.equal(openFail.ok, false);
+    assert.deepEqual(openFail.tracks, FALLBACK_OPEN_TRACKS);
+
+    const openTrack = { id: 'audius:open-1', title: 'Open Track', author: 'Indie', type: 'song' };
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ openCatalog: true, tracks: [openTrack] }));
+    const openOk = await getOpenAudioFeatured();
+    assert.equal(openOk.ok, true);
+    assert.deepEqual(openOk.tracks, [openTrack]);
 });

@@ -19,7 +19,7 @@ async function enrichSaavnSearch(
   seedLookup: ReturnType<typeof findYouTubeSong>,
   results: TrackItem[],
   signal: AbortSignal,
-  hooks?: Pick<CatalogSearchInput, 'onMatch' | 'onDiscovery'>,
+  hooks?: Pick<CatalogSearchInput, 'onMatch' | 'onDiscovery' | 'onEnrichmentStateChange'>,
 ): Promise<void> {
   const timeout = timeoutAbortSignal(12000);
   const combined = anyAbortSignal([signal, timeout.signal]);
@@ -78,6 +78,9 @@ async function enrichSaavnSearch(
     if (discovery && !signal.aborted) {
       hooks?.onDiscovery?.({ ...discovery, loading: false });
     }
+    if (!signal.aborted) {
+      hooks?.onEnrichmentStateChange?.(false);
+    }
   }
 }
 
@@ -86,7 +89,7 @@ function toUniqueSuggestionTitles(tracks: TrackItem[]): string[] {
 }
 
 export async function searchCatalog(input: CatalogSearchInput): Promise<CatalogSearchItem[]> {
-  const { query, filter = 'all', languages = '', signal, onMatch, onDiscovery } = input;
+  const { query, filter = 'all', languages = '', signal, onMatch, onDiscovery, onEnrichmentStateChange } = input;
   const route = resolveCatalogSearchRoute();
 
   if (route.kind === 'android-jiosaavn-fallback') {
@@ -109,7 +112,8 @@ export async function searchCatalog(input: CatalogSearchInput): Promise<CatalogS
 
     const results = rankSongsByLanguage(await primary, languages, query);
     signal.throwIfAborted();
-    void enrichSaavnSearch(seed, results, signal, { onMatch, onDiscovery });
+    onEnrichmentStateChange?.(true);
+    void enrichSaavnSearch(seed, results, signal, { onMatch, onDiscovery, onEnrichmentStateChange });
     return results;
   }
 

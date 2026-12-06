@@ -8,12 +8,14 @@ See [iOS readiness](IOS-READINESS.md) for what a future Capacitor iOS build can 
 
 ## UI and state
 
-[`main.tsx`](../m14u/web/src/main.tsx) initializes the player store and console API before mounting React with `BrowserRouter`. [`App.tsx`](../m14u/web/src/App.tsx) declares the routes. [`AppShell`](../m14u/web/src/components/layout/AppShell.tsx) renders Home, Search, and Favorites; Now Playing and Queue are routed pages. The lazy Now Playing page shows [`NowPlayingSkeleton.tsx`](../m14u/web/src/pages/NowPlayingSkeleton.tsx) while its code loads.
+[`main.tsx`](../m14u/web/src/main.tsx) initializes the player store and console API before mounting React with `BrowserRouter`. [`App.tsx`](../m14u/web/src/App.tsx) owns all lazy-loaded route components inside [`AppShell`](../m14u/web/src/components/layout/AppShell.tsx): Home (`/`) renders under a stable React `<Activity>` boundary (mounted on first visit to `/`, preserving shelf state while cleaning up effects and deferring updates off-route), while Search, Favorites, Now Playing, Queue, and 404 unmount cleanly via `<Routes>` inside isolated [`RouteErrorBoundary`](../m14u/web/src/components/layout/RouteErrorBoundary.tsx) and [`RouteScrollContainer`](../m14u/web/src/components/layout/RouteScroll.tsx) wrappers. The lazy Now Playing page shows [`NowPlayingSkeleton.tsx`](../m14u/web/src/pages/NowPlayingSkeleton.tsx) while its code loads.
 
 - [`playerStore.ts`](../m14u/web/src/stores/playerStore.ts) exposes player actions and owns browser audio and persisted state. [`queue.ts`](../m14u/web/src/lib/modules/playback/queue.ts) handles queue edits, [`nativeBridge.ts`](../m14u/web/src/lib/modules/playback/nativeBridge.ts) owns serialized Android commands, snapshots, and lookahead scheduling, and [`failover.ts`](../m14u/web/src/lib/modules/playback/failover.ts) tracks per-row fallback without changing saved track IDs.
 - [`uiStore.ts`](../m14u/web/src/stores/uiStore.ts) owns UI preferences and panel state. [`web/src/lib/stores/`](../m14u/web/src/lib/stores/) contains the search and catalog-list stores.
 - [`saavnFallback.ts`](../m14u/web/src/services/jiosaavn/saavnFallback.ts) (`useSaavnFallbackStore`) owns Android YouTube-to-JioSaavn fallback state, outage mode, single-flight recovery probing, and persisted opt-out (`m14u-android-saavn-fallback`), rendered in `AppShell` by [`AndroidFallbackNotice.tsx`](../m14u/web/src/components/player/AndroidFallbackNotice.tsx) and controlled via `m14u.fallback.*` ([console API](CONSOLE-API.md)).
 - [`lyrics.ts`](../m14u/web/src/services/lyrics.ts) fetches lyrics separately from LRCLIB.
+
+Home reuses its rendered shelf markup across an unchanged reveal. Its scroll container restores the saved position once the active discovery lanes are ready and contains card menu portals so they hide with Home. Home cards prefer compact cover candidates and use asynchronous decoding for lazy artwork. Scrollable song artwork creates its image element near the viewport (when `IntersectionObserver` is available) so offscreen image loads do not retain removed route trees or slow down route switches.
 
 ## Catalog metadata
 

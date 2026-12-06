@@ -6,8 +6,8 @@
  * Psychology: Spatial consistency — users always know where everything lives.
  */
 
-import { useState, useEffect } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useState, useEffect, type ReactNode } from 'react';
+import { matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { ResizeHandle } from './ResizeHandle';
 import { MobileNav } from './MobileNav';
@@ -28,29 +28,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { routerRef } from '@/lib/testing/router-ref';
 import { AnimatePresence, motion } from 'framer-motion';
 
-import { HomePage } from '@/pages/HomePage';
-import { SearchPage } from '@/pages/SearchPage';
-import { FavoritesPage } from '@/pages/FavoritesPage';
-
-function KeepAliveRoute({ path, children }: { path: string; children: React.ReactNode }) {
-    const location = useLocation();
-    const isActive = location.pathname === path;
-    const [isMounted, setIsMounted] = useState(isActive);
-
-    if (isActive && !isMounted) {
-        setIsMounted(true);
-    }
-
-    if (!isMounted) return null;
-
-    return (
-        <div style={{ display: isActive ? 'block' : 'none' }} className="h-full w-full overflow-y-auto scrollbar-thin">
-            {children}
-        </div>
-    );
-}
-
-export function AppShell() {
+export function AppShell({ children }: { children?: ReactNode }) {
     useKeyboardShortcuts();
     useMediaSession();
 
@@ -81,9 +59,8 @@ export function AppShell() {
         return () => window.removeEventListener('resize', handleResize);
     }, []);
 
-    const isNowPlaying = location.pathname === '/now-playing';
+    const isNowPlaying = matchPath('/now-playing', location.pathname) !== null;
     const showRightPanel = !isNowPlaying && (isQueueOpen || isLyricsOpen) && !!currentSong;
-    const isKeepAliveRoute = ['/', '/search', '/favorites'].includes(location.pathname);
 
     const availableForPanels = Math.max(0, viewportWidth - PANEL_WIDTHS.MAIN_MIN);
     const effectiveSidebarWidth = clampPanelWidth(
@@ -160,22 +137,7 @@ export function AppShell() {
                     <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
                         <AndroidFallbackNotice variant="banner" />
                         <div className="relative min-h-0 flex-1 overflow-hidden">
-                            <KeepAliveRoute path="/">
-                                <HomePage />
-                            </KeepAliveRoute>
-                            <KeepAliveRoute path="/search">
-                                <SearchPage />
-                            </KeepAliveRoute>
-                            <KeepAliveRoute path="/favorites">
-                                <FavoritesPage />
-                            </KeepAliveRoute>
-
-                            <div
-                                style={{ display: isKeepAliveRoute ? 'none' : 'block' }}
-                                className="h-full w-full overflow-y-auto scrollbar-thin"
-                            >
-                                <Outlet />
-                            </div>
+                            {children ?? <Outlet />}
 
                             <AndroidFallbackNotice variant="toast" isNowPlaying={isNowPlaying} />
                         </div>
@@ -209,10 +171,10 @@ export function AppShell() {
                 </div>
 
                 {/* Player bar */}
-                {currentSong && location.pathname !== '/now-playing' && <PlayerBar />}
+                {currentSong && !isNowPlaying && <PlayerBar />}
 
                 {/* Mobile bottom nav */}
-                {location.pathname !== '/now-playing' && (
+                {!isNowPlaying && (
                     <div className="block md:hidden">
                         <MobileNav />
                     </div>

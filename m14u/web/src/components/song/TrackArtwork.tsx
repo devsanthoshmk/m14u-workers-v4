@@ -1,4 +1,41 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+
+const pendingArtwork = new WeakMap<Element, () => void>();
+let artworkObserver: IntersectionObserver | undefined;
+let observedCount = 0;
+
+function observeArtwork(placeholder: HTMLElement, load: () => void) {
+    const observer = artworkObserver ??= new IntersectionObserver((entries, currentObserver) => {
+        for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const start = pendingArtwork.get(entry.target);
+            if (pendingArtwork.delete(entry.target)) {
+                observedCount = Math.max(0, observedCount - 1);
+            }
+            currentObserver.unobserve(entry.target);
+            start?.();
+        }
+        if (observedCount === 0 && artworkObserver === currentObserver) {
+            currentObserver.disconnect();
+            artworkObserver = undefined;
+        }
+    }, { rootMargin: '160px' });
+    if (!pendingArtwork.has(placeholder)) {
+        observedCount++;
+    }
+    pendingArtwork.set(placeholder, load);
+    observer.observe(placeholder);
+    return () => {
+        if (pendingArtwork.delete(placeholder)) {
+            observedCount = Math.max(0, observedCount - 1);
+        }
+        observer.unobserve(placeholder);
+        if (observedCount === 0 && artworkObserver === observer) {
+            observer.disconnect();
+            artworkObserver = undefined;
+        }
+    };
+}
 
 // Muted tints for the charcoal surfaces, with small shifts from the amber mark.
 const artworkPalette = [
@@ -30,7 +67,22 @@ export function TrackArtwork({ seed, sources, className, lazy }: {
     const key = JSON.stringify([seed, sources]);
     const index = failure.key === key ? failure.index : 0;
     const src = sources[index];
-    return src ? <img key={src} src={src} alt="" className={className} loading={lazy ? 'lazy' : undefined}
+    const deferArtwork = Boolean(lazy) && typeof IntersectionObserver !== 'undefined';
+    const [loadArtwork, setLoadArtwork] = useState(false);
+    const placeholderRef = useRef<HTMLSpanElement>(null);
+
+    useEffect(() => {
+        const placeholder = placeholderRef.current;
+        if (!placeholder) return;
+        // Defer offscreen image creation until near the viewport so pending loads do not retain unmounted DOM.
+        return observeArtwork(placeholder, () => setLoadArtwork(true));
+    }, [deferArtwork, loadArtwork, src]);
+
+    if (src && deferArtwork && !loadArtwork) {
+        return <span ref={placeholderRef} aria-hidden="true" className={`block ${className ?? ''}`} />;
+    }
+
+    return src ? <img key={src} src={src} alt="" className={className} loading={lazy && !deferArtwork ? 'lazy' : undefined} decoding={lazy ? 'async' : undefined}
         onError={() => setFailure({ key, index: index + 1 })} />
         : <TrackArtworkFallback seed={seed} className={className} />;
 }
