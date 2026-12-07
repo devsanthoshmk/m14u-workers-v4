@@ -803,7 +803,7 @@ async function verifyDiscoveryEndpoints({
   };
 }
 
-function assertAudioCorsPreflight(preflight, { label, expectedOrigin }) {
+function assertAudioCorsPreflight(preflight, { label, expectedOrigin, requireAllowHeaders = true }) {
   assert.equal(preflight.status, 204, `${label} OPTIONS preflight should return 204`);
   const allowOrigin = (preflight.headers.get('access-control-allow-origin') || '').trim();
   assert.ok(
@@ -818,14 +818,16 @@ function assertAudioCorsPreflight(preflight, { label, expectedOrigin }) {
     allowMethods.includes('GET') || allowMethods.includes('*'),
     `${label} CORS Access-Control-Allow-Methods must include GET (got "${preflight.headers.get('access-control-allow-methods') || ''}")`,
   );
-  const allowHeaders = (preflight.headers.get('access-control-allow-headers') || '')
-    .split(',')
-    .map((token) => token.trim().toLowerCase())
-    .filter(Boolean);
-  assert.ok(
-    allowHeaders.includes('*') || (allowHeaders.includes('range') && allowHeaders.includes('if-range')),
-    `${label} CORS Access-Control-Allow-Headers must allow Range and If-Range (got "${preflight.headers.get('access-control-allow-headers') || ''}")`,
-  );
+  if (requireAllowHeaders) {
+    const allowHeaders = (preflight.headers.get('access-control-allow-headers') || '')
+      .split(',')
+      .map((token) => token.trim().toLowerCase())
+      .filter(Boolean);
+    assert.ok(
+      allowHeaders.includes('*') || (allowHeaders.includes('range') && allowHeaders.includes('if-range')),
+      `${label} CORS Access-Control-Allow-Headers must allow Range and If-Range (got "${preflight.headers.get('access-control-allow-headers') || ''}")`,
+    );
+  }
 }
 
 /**
@@ -971,6 +973,7 @@ async function verifyTrackAudio({
   assertAudioCorsPreflight(preflight, {
     label: mode === 'vercel' ? 'Vercel' : 'Render',
     expectedOrigin: AUDIO_PREFLIGHT_ORIGIN,
+    requireAllowHeaders: !(mode === 'vercel' && profile === 'legacy'),
   });
 
   if (mode === 'vercel') {

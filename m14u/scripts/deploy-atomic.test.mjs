@@ -2237,6 +2237,75 @@ test('verifyJioSaavnLive enforces redirect:manual with bypass, oversized 206 str
     /Access-Control-Allow-Headers must allow Range and If-Range/,
   );
 
+  // Legacy Vercel OPTIONS /api/audio/:id omits Access-Control-Allow-Headers (matches jiosaavn-api/api/audio/[id].js),
+  // whereas unified Vercel profiles still enforce Access-Control-Allow-Headers for Range and If-Range.
+  const makeVercelCorsFetch = ({ includeAllowHeaders = false, includeVersion = false } = {}) => async (url, init = {}) => {
+    const u = new URL(url);
+    if (u.hostname === 'aac.saavncdn.com') {
+      return new Response(null, { status: 403 });
+    }
+    if (u.pathname === '/api/version' && includeVersion) {
+      return Response.json({
+        success: true,
+        data: {
+          contractVersion: 1,
+          commit: 'sha_v_base',
+          mode: 'redirect',
+          capabilities: ['search', 'audio', 'version'],
+        },
+      });
+    }
+    if (u.pathname === '/api/search/songs') {
+      return new Response(JSON.stringify({ success: true, data: { results: [{ id: 's1' }, { id: 's2' }] } }), {
+        status: 200,
+        headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
+      });
+    }
+    if (u.pathname.startsWith('/api/audio/') && init.method === 'OPTIONS') {
+      const headers = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+      };
+      if (includeAllowHeaders) {
+        headers['access-control-allow-headers'] = 'Range, If-Range, Content-Type';
+      }
+      return new Response(null, { status: 204, headers });
+    }
+    if (u.pathname.startsWith('/api/audio/')) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          'access-control-allow-origin': '*',
+          location: 'https://aac.saavncdn.com/96/legacy.mp4',
+        },
+      });
+    }
+    throw new Error(`Unexpected ${url}`);
+  };
+
+  const legacyVercelOk = await verifyJioSaavnLive({
+    origin: 'https://vercel.example',
+    mode: 'vercel',
+    profile: 'legacy',
+    retryOptions: { attempts: 1, delayMs: 0 },
+    fetchImpl: makeVercelCorsFetch({ includeAllowHeaders: false }),
+  });
+  assert.equal(legacyVercelOk.profile, 'legacy');
+  assert.equal(legacyVercelOk.songId, 's1');
+  assert.deepEqual(legacyVercelOk.verifiedTracks, ['s1', 's2']);
+
+  await assert.rejects(
+    verifyJioSaavnLive({
+      origin: 'https://vercel.example',
+      mode: 'vercel',
+      profile: 'unified-baseline',
+      expectedCommit: 'sha_v_base',
+      retryOptions: { attempts: 1, delayMs: 0 },
+      fetchImpl: makeVercelCorsFetch({ includeAllowHeaders: false, includeVersion: true }),
+    }),
+    /Vercel CORS Access-Control-Allow-Headers must allow Range and If-Range/,
+  );
+
   await assert.rejects(
     verifyJioSaavnLive({
       origin: 'https://render.example',
