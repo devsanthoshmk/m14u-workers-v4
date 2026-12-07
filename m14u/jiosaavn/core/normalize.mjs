@@ -459,7 +459,6 @@ const BROWSE_MODULE_KEYS = [
   'new_albums',
   'browse_discover',
   'top_playlists',
-  'radio',
   'promo:vx:data:76',
 ];
 

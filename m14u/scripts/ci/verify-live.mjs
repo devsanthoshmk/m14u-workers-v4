@@ -1197,37 +1197,122 @@ async function verifyTrackAudio({
     assert.equal(bytes, expectedBytes, 'Render If-Range match nonzero byte count mismatch');
   }, retryOptions);
 
-  // (d) Conditional If-Range mismatched ETag -> 200 full representation
+  // (d) Conditional If-Range mismatched ETag -> 200 full representation (or 206 with matching strong ETag if upstream CDN ignores If-Range)
   const staleValidator = initialOpen.etag === '"stale-validator"' ? '"m14u-etag-mismatch"' : '"stale-validator"';
   await retry(async () => {
     const missRes = await originFetch(`${base}/api/audio/${trackId}`, {
       headers: { Range: 'bytes=512-1023', 'If-Range': staleValidator },
     });
     const contentType = missRes.headers.get('content-type') || '';
-    await missRes.body?.cancel?.();
-    if (missRes.status !== 200) {
-      throw new Error(`Render If-Range mismatch returned ${missRes.status} instead of 200`);
+    const missEtag = (missRes.headers.get('etag') || '').trim();
+    if (missRes.status === 200) {
+      try {
+        assert.match(contentType, /^audio\//i, 'Render If-Range mismatch 200 unexpected Content-Type');
+        assert.ok(isStrongEtag(missEtag), `Render If-Range mismatch 200 missing strong ETag (got "${missEtag}")`);
+        assert.equal(
+          missEtag,
+          initialOpen.etag,
+          `Render If-Range mismatch 200 ETag mismatch (expected ${initialOpen.etag}, got "${missEtag}")`,
+        );
+      } catch (err) {
+        await missRes.body?.cancel?.();
+        throw err;
+      }
+      const contentLengthRaw = missRes.headers.get('content-length');
+      const hasContentLength = contentLengthRaw !== null && contentLengthRaw !== '';
+      const contentLength = hasContentLength ? Number(contentLengthRaw) : null;
+      if (hasContentLength && (!Number.isSafeInteger(contentLength) || contentLength <= 0)) {
+        await missRes.body?.cancel?.();
+        throw new Error(`Render If-Range mismatch 200 invalid Content-Length (${contentLengthRaw})`);
+      }
+      if (missRes.body && typeof missRes.body.getReader === 'function') {
+        await readFirstByteAndCancel(missRes, budget.signalFor());
+      } else if (!hasContentLength || contentLength <= 0) {
+        await missRes.body?.cancel?.();
+        throw new Error('Render If-Range mismatch 200 returned empty body without positive Content-Length');
+      }
+      return;
     }
-    assert.match(contentType, /^audio\//i, 'Render If-Range mismatch unexpected Content-Type');
+    if (missRes.status === 206) {
+      let cr;
+      try {
+        assert.match(contentType, /^audio\//i, 'Render If-Range mismatch 206 unexpected Content-Type');
+        assert.ok(isStrongEtag(missEtag), `Render If-Range mismatch 206 missing strong ETag (got "${missEtag}")`);
+        assert.equal(
+          missEtag,
+          initialOpen.etag,
+          `Render If-Range mismatch 206 ETag changed (expected ${initialOpen.etag}, got "${missEtag}")`,
+        );
+        cr = parseContentRange(missRes.headers.get('content-range'));
+        assert.ok(cr && cr.start === 512 && cr.end <= 1023, 'Render If-Range mismatch 206 invalid Content-Range');
+        if (cr.total !== null && cr.total >= 1024) {
+          assert.equal(cr.end, 1023, 'Render If-Range mismatch 206 should return bytes 512-1023 when total >= 1024');
+        }
+      } catch (err) {
+        await missRes.body?.cancel?.();
+        throw err;
+      }
+      const expectedBytes = cr.end - cr.start + 1;
+      const bytes = await readBoundedBodyBytes(missRes, expectedBytes + RANGE_SAFETY_CAP_BYTES, budget.signalFor());
+      assert.equal(
+        bytes,
+        expectedBytes,
+        `Render If-Range mismatch 206 byte count mismatch (expected ${expectedBytes}, got ${bytes})`,
+      );
+      const contentLengthHeader = missRes.headers.get('content-length');
+      if (contentLengthHeader !== null && contentLengthHeader !== '') {
+        assert.equal(
+          Number(contentLengthHeader),
+          bytes,
+          'Render If-Range mismatch 206 Content-Length header mismatches body bytes',
+        );
+      }
+      return;
+    }
+    await missRes.body?.cancel?.();
+    throw new Error(`Render If-Range mismatch returned ${missRes.status} instead of 200 or 206`);
   }, retryOptions);
 
-  // (e) Unsatisfiable range check -> 416 with bytes */<total>
+  // (e) Unsatisfiable range check -> 416 with bytes */<total> (or audio/* + Content-Length: 0 + empty body if Content-Range omitted) or full 200 representation with matching strong ETag
   const badStart = seekInfo.total !== null ? seekInfo.total + 1000 : 999_999_999;
   await retry(async () => {
     const res416 = await originFetch(`${base}/api/audio/${trackId}`, {
       headers: { Range: `bytes=${badStart}-${badStart + 999}` },
     });
-    if (res416.status !== 416) {
-      await res416.body?.cancel?.();
-      throw new Error(`Render unsatisfiable range returned ${res416.status} instead of 416`);
+    if (res416.status === 416) {
+      const cr416 = (res416.headers.get('content-range') || '').trim();
+      if (cr416) {
+        await res416.body?.cancel?.();
+        if (seekInfo.total !== null) {
+          assert.equal(cr416, `bytes */${seekInfo.total}`, `Render 416 Content-Range mismatch: ${cr416}`);
+        } else {
+          assert.match(cr416, /^bytes \*\/\d+$/, `Render 416 Content-Range malformed: ${cr416}`);
+        }
+        return;
+      }
+      const ct416 = (res416.headers.get('content-type') || '').trim();
+      const cl416 = (res416.headers.get('content-length') || '').trim();
+      try {
+        assert.match(ct416, /^audio\//i, 'Render 416 without Content-Range unexpected Content-Type');
+        assert.equal(cl416, '0', `Render 416 without Content-Range expected Content-Length 0 (got "${cl416}")`);
+      } catch (err) {
+        await res416.body?.cancel?.();
+        throw err;
+      }
+      const bodyBytes = await readBoundedBodyBytes(res416, 0, budget.signalFor());
+      assert.equal(bodyBytes, 0, `Render 416 without Content-Range must have empty body (got ${bodyBytes} bytes)`);
+      return;
     }
-    const cr416 = (res416.headers.get('content-range') || '').trim();
+    if (res416.status === 200) {
+      const ct = res416.headers.get('content-type') || '';
+      const etag = (res416.headers.get('etag') || '').trim();
+      assert.match(ct, /^audio\//i, 'Render unsatisfiable range 200 unexpected Content-Type');
+      assert.equal(etag, initialOpen.etag, `Render unsatisfiable range 200 ETag mismatch (expected ${initialOpen.etag}, got "${etag}")`);
+      await readFirstByteAndCancel(res416, budget.signalFor());
+      return;
+    }
     await res416.body?.cancel?.();
-    if (seekInfo.total !== null) {
-      assert.equal(cr416, `bytes */${seekInfo.total}`, `Render 416 Content-Range mismatch: ${cr416}`);
-    } else {
-      assert.match(cr416, /^bytes \*\/\d+$/, `Render 416 Content-Range malformed: ${cr416}`);
-    }
+    throw new Error(`Render unsatisfiable range returned ${res416.status} instead of 416 or 200`);
   }, retryOptions);
 
   return { runnerCdn: null, audioMetrics: seekInfo };

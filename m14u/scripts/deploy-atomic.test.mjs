@@ -3,6 +3,17 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { createRouter } from '../jiosaavn/core/routes.mjs';
 import { createWebServer } from '../jiosaavn/web.mjs';
+import {
+  createLiveCdnResponder,
+  htmlJsonResponse,
+  jsonResponse,
+  makeLiveBrowseModules,
+  makeLiveChannelDetails,
+  makeLiveCharts,
+  makeLiveLaunchData,
+  makeLiveSongRaw,
+  makeLiveTrending,
+} from '../jiosaavn/test/fixtures/live-scrubbed.mjs';
 import { runCloudflareAtomicDeploy } from './ci/cloudflare-atomic.mjs';
 import { assertMainFreshness, detectTargets, parseNulSeparatedPaths } from './ci/detect-targets.mjs';
 import {
@@ -2517,83 +2528,34 @@ test('Render cutover rejects missing pre_config_deploy_id when settings deploy i
   );
 });
 
-test('verifyJioSaavnLive runs directly against real createRouter (Vercel) and real createWebServer (Render) with mocked upstream api.php and CDN', async (t) => {
-  const SAMPLE_ENCRYPTED =
-    'ID2ieOjCrwfgWvL5sXl4B1ImC5QfbsDyTWrUwuHXjMMcXND7DnB3C5v5B08HlbdfsVtiIilAEQnqtQKUDxHFlhw7tS9a8Gtq';
+test('offline verifier contract: verifyJioSaavnLive runs directly against real createRouter (Vercel) and real createWebServer (Render) with live-scrubbed upstream api.php and CDN', async (t) => {
+  // Offline verifier contract test: exercises real createRouter + real createWebServer
+  // against scrubbed live-derived api.php headers/shapes and Azure/PoP CDN edge branches.
   const AUDIO_BYTES = new Uint8Array(4096);
   for (let i = 0; i < AUDIO_BYTES.length; i++) AUDIO_BYTES[i] = i % 251;
   const CDN_ETAG = '"real-router-cdn-etag"';
+  let cdnResponder = createLiveCdnResponder({
+    bytes: AUDIO_BYTES,
+    etag: CDN_ETAG,
+    backend: 'azure',
+    outOfRangeMode: '200',
+  });
 
   const mockUpstreamFetch = async (url, init = {}) => {
     const u = new URL(url);
     if (u.hostname === 'aac.saavncdn.com') {
-      const range = init.headers?.range || init.headers?.Range || '';
-      const ifRange = init.headers?.['if-range'] || init.headers?.['If-Range'] || '';
-      if (init.method === 'HEAD') {
-        return new Response(null, {
-          status: 200,
-          headers: { 'content-type': 'audio/mp4', 'content-length': '4096', 'accept-ranges': 'bytes', etag: CDN_ETAG },
-        });
-      }
-      if (!range) {
-        return new Response(AUDIO_BYTES, {
-          status: 200,
-          headers: { 'content-type': 'audio/mp4', 'content-length': '4096', 'accept-ranges': 'bytes', etag: CDN_ETAG },
-        });
-      }
-      if (ifRange && ifRange !== CDN_ETAG) {
-        return new Response(AUDIO_BYTES, {
-          status: 200,
-          headers: { 'content-type': 'audio/mp4', 'content-length': '4096', 'accept-ranges': 'bytes', etag: CDN_ETAG },
-        });
-      }
-      const m = range.match(/^bytes=(\d+)-(\d+)$/i);
-      if (!m) return new Response('Bad Range', { status: 416, headers: { 'content-range': 'bytes */4096' } });
-      const start = Number(m[1]);
-      const end = Number(m[2]);
-      if (start >= AUDIO_BYTES.length) {
-        return new Response('Range Not Satisfiable', {
-          status: 416,
-          headers: { 'content-type': 'text/plain', 'content-range': `bytes */${AUDIO_BYTES.length}` },
-        });
-      }
-      const clampedEnd = Math.min(end, AUDIO_BYTES.length - 1);
-      const slice = AUDIO_BYTES.subarray(start, clampedEnd + 1);
-      return new Response(slice, {
-        status: 206,
-        headers: {
-          'content-type': 'audio/mp4',
-          'content-range': `bytes ${start}-${clampedEnd}/${AUDIO_BYTES.length}`,
-          'content-length': String(slice.byteLength),
-          'accept-ranges': 'bytes',
-          etag: CDN_ETAG,
-        },
-      });
+      return cdnResponder(url, init);
     }
 
     assert.equal(u.hostname, 'www.jiosaavn.com');
     const op = u.searchParams.get('__call');
     const cookie = String(init.headers?.cookie || '');
+    const isMultiCookie = cookie.includes('hindi') && cookie.includes('tamil');
     const cookieLang = cookie.includes('tamil') ? 'tamil' : 'hindi';
-    const makeSong = (id, title, lang = 'hindi') => ({
-      id,
-      title,
-      type: 'song',
-      language: lang,
-      perma_url: `https://www.jiosaavn.com/song/x/${id}`,
-      image: 'http://c.saavncdn.com/1/art_150x150.jpg',
-      more_info: {
-        album_id: 'alb1',
-        album: 'Album &amp; One',
-        duration: '180',
-        '320kbps': 'true',
-        encrypted_media_url: SAMPLE_ENCRYPTED,
-        artistMap: { primary_artists: [], featured_artists: [], artists: [] },
-      },
-    });
+    const makeSong = (id, title, lang = 'hindi') => makeLiveSongRaw({ id, title, language: lang });
 
     if (op === 'search.getResults') {
-      return Response.json({
+      return jsonResponse({
         total: 2,
         start: 0,
         results: [makeSong('search_1', 'Search &amp; One', 'hindi'), makeSong('search_2', 'Search Two', 'hindi')],
@@ -2601,71 +2563,59 @@ test('verifyJioSaavnLive runs directly against real createRouter (Vercel) and re
     }
     if (op === 'song.getDetails') {
       const pid = u.searchParams.get('pids');
-      return Response.json({ songs: [makeSong(pid, `Song ${pid}`, 'hindi')] });
+      return jsonResponse({ songs: [makeSong(pid, `Song ${pid}`, 'hindi')] });
     }
     if (op === 'content.getTrending') {
       const reqLang = u.searchParams.get('entity_language');
       assert.ok(reqLang, 'content.getTrending requires entity_language');
-      return Response.json([makeSong(`tr_${reqLang}_1`, `Trending ${reqLang}`, reqLang)]);
+      return htmlJsonResponse(makeLiveTrending({ language: reqLang }));
     }
     if (op === 'content.getCharts') {
-      return Response.json([
-        {
-          id: `${cookieLang}_chart_1`,
-          title: `${cookieLang} Top Chart`,
-          type: 'playlist',
-          language: cookieLang,
-          perma_url: `https://www.jiosaavn.com/featured/chart/${cookieLang}_chart_1`,
-          image: 'http://c.saavncdn.com/1/c_150x150.jpg',
-        },
-      ]);
+      return htmlJsonResponse(
+        isMultiCookie
+          ? [
+              ...makeLiveCharts({ language: 'hindi', includeMissingLanguage: false }),
+              ...makeLiveCharts({ language: 'tamil' }),
+            ]
+          : makeLiveCharts({ language: cookieLang }),
+      );
     }
     if (op === 'webapi.getLaunchData') {
-      return Response.json({
-        new_trending: [makeSong('tr_anon_1', 'Anon Trending', 'hindi')],
-        top_playlists: [
-          {
-            id: `${cookieLang}_fp_1`,
-            title: `${cookieLang} Featured`,
-            type: 'playlist',
-            language: cookieLang,
-            perma_url: `https://www.jiosaavn.com/featured/fp/${cookieLang}_fp_1`,
-            image: 'http://c.saavncdn.com/1/fp_150x150.jpg',
-          },
-          ...(cookie.includes('hindi') && cookie.includes('tamil')
-            ? [{ id: 'hindi_fp_1', title: 'Hindi Featured', type: 'playlist', language: 'hindi' }]
-            : []),
-        ],
-        'promo:vx:data:76': [
-          {
-            id: `${cookieLang}_mood_pl_1`,
-            title: `${cookieLang} Chill`,
-            type: 'playlist',
-            language: cookieLang,
-            more_info: { sub_type: 'mood', tags: { mood: ['chill'] } },
-          },
-          {
-            id: `${cookieLang}_genre_pl_1`,
-            title: `${cookieLang} Pop`,
-            type: 'playlist',
-            language: cookieLang,
-            more_info: { sub_type: 'genre', tags: { genre: ['pop'] } },
-          },
-        ],
+      const base = makeLiveLaunchData({
+        language: cookieLang,
+        newTrending: [makeSong('tr_anon_1', 'Anon Trending', 'hindi')],
       });
+      if (isMultiCookie) {
+        base.top_playlists = [
+          ...makeLiveLaunchData({ language: 'hindi' }).top_playlists,
+          ...makeLiveLaunchData({ language: 'tamil' }).top_playlists,
+        ];
+      }
+      return jsonResponse(base);
     }
     if (op === 'content.getBrowseModules') {
-      return Response.json({
-        browse_discover: [
-          { id: `${cookieLang}_ch_mood`, title: 'Chill', more_info: { sub_type: 'mood', tags: { mood: ['chill'] } } },
-          { id: `${cookieLang}_ch_genre`, title: 'Pop', more_info: { sub_type: 'genre', tags: { genre: ['pop'] } } },
-        ],
-      });
+      return htmlJsonResponse(makeLiveBrowseModules({ language: cookieLang }));
+    }
+    if (op === 'channel.getDetails') {
+      const cid = u.searchParams.get('channel_id');
+      const chLang = cid.includes('tamil') ? 'tamil' : 'hindi';
+      const details = makeLiveChannelDetails({ channelId: cid, language: chLang });
+      if (isMultiCookie) {
+        details.top_playlists.push({
+          id: `ch_${cid}_tamil_pl`,
+          title: `tamil Channel ${cid} Mix`,
+          type: 'playlist',
+          language: 'tamil',
+          perma_url: `https://www.jiosaavn.com/featured/ch/ch_${cid}_tamil_pl`,
+          image: 'http://c.saavncdn.com/1/ch_150x150.jpg',
+        });
+      }
+      return htmlJsonResponse(details);
     }
     if (op === 'playlist.getDetails') {
       const listid = u.searchParams.get('listid');
-      const lang = listid.startsWith('tamil') ? 'tamil' : 'hindi';
-      return Response.json({
+      const lang = listid.includes('tamil') ? 'tamil' : 'hindi';
+      return jsonResponse({
         id: listid,
         title: `Playlist ${listid}`,
         type: 'playlist',
@@ -2674,10 +2624,10 @@ test('verifyJioSaavnLive runs directly against real createRouter (Vercel) and re
       });
     }
     if (op === 'webradio.createEntityStation') {
-      return Response.json({ stationid: 'st_real_1' });
+      return jsonResponse({ stationid: 'st_real_1' });
     }
     if (op === 'webradio.getSong') {
-      return Response.json({
+      return jsonResponse({
         stationid: 'st_real_1',
         0: { song: makeSong('search_1', 'Seed Song', 'hindi') },
         1: { song: makeSong('sug_real_1', 'Suggestion &amp; One', 'hindi') },
@@ -2741,16 +2691,16 @@ test('verifyJioSaavnLive runs directly against real createRouter (Vercel) and re
   assert.equal(vercelResult.runnerCdn.initialEtag, CDN_ETAG);
   assert.equal(vercelResult.runnerCdn.nonzeroBytes, 512);
   assert.equal(vercelResult.discovery.playlistDetailDependency, 'render');
-  assert.equal(vercelResult.discovery.trendingNoCookieCount, 2);
-  assert.equal(vercelResult.discovery.trendingMultilingualCount, 2);
+  assert.equal(vercelResult.discovery.trendingNoCookieCount, 3);
+  assert.equal(vercelResult.discovery.trendingMultilingualCount, 4);
   assert.equal(vercelResult.discovery.suggestionsCount, 2);
   assert.equal(vercelResult.discovery.verifiedAudioTrackId, 'tr_hindi_1');
   assert.deepEqual(vercelResult.discovery.verifiedAudioByCategory, {
     trending: 'tr_hindi_1',
     featuredPlaylist: 'pl_song_hindi_fp_1',
     chart: 'pl_song_hindi_chart_1',
-    mood: 'pl_song_hindi_mood_pl_1',
-    genre: 'pl_song_hindi_genre_pl_1',
+    mood: 'pl_song_ch_hindi_ch_mood_pl1',
+    genre: 'pl_song_ch_hindi_ch_genre_pl1',
     suggestions: 'sug_real_1',
   });
   assert.equal(vercelResult.discovery.cdnPlaybackConfirmed, true);
@@ -2859,16 +2809,306 @@ test('verifyJioSaavnLive runs directly against real createRouter (Vercel) and re
   assert.equal(renderResult.audioMetrics.bytes, 512);
   assert.equal(renderResult.discovery.playlistDetailVerified, true);
   assert.equal(renderResult.discovery.playlistDetailDependency, 'self');
-  assert.equal(renderResult.discovery.trendingNoCookieCount, 2);
-  assert.equal(renderResult.discovery.trendingMultilingualCount, 2);
+  assert.equal(renderResult.discovery.trendingNoCookieCount, 3);
+  assert.equal(renderResult.discovery.trendingMultilingualCount, 4);
   assert.equal(renderResult.discovery.suggestionsCount, 2);
   assert.equal(renderResult.discovery.verifiedAudioTrackId, 'tr_hindi_1');
   assert.deepEqual(renderResult.discovery.verifiedAudioByCategory, {
     trending: 'tr_hindi_1',
     featuredPlaylist: 'pl_song_hindi_fp_1',
     chart: 'pl_song_hindi_chart_1',
-    mood: 'pl_song_hindi_mood_pl_1',
-    genre: 'pl_song_hindi_genre_pl_1',
+    mood: 'pl_song_ch_hindi_ch_mood_pl1',
+    genre: 'pl_song_ch_hindi_ch_genre_pl1',
     suggestions: 'sug_real_1',
   });
+
+  // Also exercise PoP CDN branch (ignores stale If-Range with 206 + audio 416 omitting Content-Range)
+  cdnResponder = createLiveCdnResponder({
+    bytes: AUDIO_BYTES,
+    etag: CDN_ETAG,
+    backend: 'pop',
+    outOfRangeMode: '416-audio-no-cr',
+  });
+  const popRenderResult = await verifyJioSaavnLive({
+    origin: renderLoopbackOrigin,
+    mode: 'render',
+    profile: 'unified-baseline',
+    expectedCommit: 'sha_real_render',
+    retryOptions: { attempts: 1, delayMs: 0 },
+    log: () => {},
+  });
+  assert.equal(popRenderResult.audioMetrics.etag, CDN_ETAG);
+  assert.equal(popRenderResult.audioMetrics.bytes, 512);
+});
+
+test('verifyJioSaavnLive enforces strict Render stale If-Range 200/206 and omitted Content-Range 416 contracts', async () => {
+  const etag = '"strict-etag-1"';
+  const makeStrictRenderFetch = ({
+    staleIfRangeResponse = () =>
+      new Response(new Uint8Array(4096), {
+        status: 200,
+        headers: { 'content-type': 'audio/mp4', 'content-length': '4096', etag },
+      }),
+    outOfRangeResponse = () =>
+      new Response(null, {
+        status: 416,
+        headers: { 'content-type': 'audio/mp4', 'content-length': '0' },
+      }),
+  } = {}) => async (url, init = {}) => {
+    const { pathname } = new URL(url);
+    if (pathname === '/healthz') return Response.json({ ok: true });
+    if (pathname === '/api/version') {
+      return Response.json({
+        success: true,
+        data: {
+          contractVersion: 1,
+          commit: 'sha_strict',
+          mode: 'relay',
+          capabilities: ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists'],
+        },
+      });
+    }
+    if (pathname === '/api/search/songs') {
+      return new Response(
+        JSON.stringify({ success: true, data: { results: [{ id: 's_strict_1' }, { id: 's_strict_2' }] } }),
+        {
+          status: 200,
+          headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
+        },
+      );
+    }
+    if (pathname.startsWith('/api/audio/') && init.method === 'OPTIONS') {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+          'access-control-allow-headers': 'Range, If-Range, Content-Type',
+        },
+      });
+    }
+    if (pathname.startsWith('/api/audio/')) {
+      const range = init.headers?.Range || '';
+      const ifRange = init.headers?.['If-Range'];
+      if (!range) {
+        return new Response(new Uint8Array(4096), {
+          status: 200,
+          headers: { 'content-type': 'audio/mp4', 'content-length': '4096', etag },
+        });
+      }
+      if (range === 'bytes=5096-6095') {
+        return outOfRangeResponse();
+      }
+      if (range === 'bytes=512-1023' && ifRange === etag) {
+        return new Response(new Uint8Array(512), {
+          status: 206,
+          headers: {
+            'content-type': 'audio/mp4',
+            'content-range': 'bytes 512-1023/4096',
+            'content-length': '512',
+            etag,
+          },
+        });
+      }
+      if (range === 'bytes=512-1023' && ifRange && ifRange !== etag) {
+        return staleIfRangeResponse();
+      }
+      if (range === 'bytes=512-1023') {
+        return new Response(new Uint8Array(512), {
+          status: 206,
+          headers: {
+            'content-type': 'audio/mp4',
+            'content-range': 'bytes 512-1023/4096',
+            'content-length': '512',
+            etag,
+          },
+        });
+      }
+    }
+    throw new Error(`Unexpected URL ${url}`);
+  };
+
+  // Positive baselines: stale If-Range 200 + 416 without Content-Range (audio/mp4 + Content-Length: 0 + empty body),
+  // and stale If-Range 206 with exact 512-byte body.
+  const okStale200 = await verifyJioSaavnLive({
+    origin: 'https://render.example',
+    mode: 'render',
+    profile: 'unified-baseline',
+    expectedCommit: 'sha_strict',
+    retryOptions: { attempts: 1, delayMs: 0 },
+    fetchImpl: makeStrictRenderFetch(),
+    log: () => {},
+  });
+  assert.equal(okStale200.audioMetrics.etag, etag);
+
+  const okStale206 = await verifyJioSaavnLive({
+    origin: 'https://render.example',
+    mode: 'render',
+    profile: 'unified-baseline',
+    expectedCommit: 'sha_strict',
+    retryOptions: { attempts: 1, delayMs: 0 },
+    fetchImpl: makeStrictRenderFetch({
+      staleIfRangeResponse: () =>
+        new Response(new Uint8Array(512), {
+          status: 206,
+          headers: {
+            'content-type': 'audio/mp4',
+            'content-range': 'bytes 512-1023/4096',
+            'content-length': '512',
+            etag,
+          },
+        }),
+    }),
+    log: () => {},
+  });
+  assert.equal(okStale206.audioMetrics.bytes, 512);
+
+  // 1. Stale If-Range 200 fails on mismatched ETag, weak/missing ETag, non-audio Content-Type, or empty body
+  for (const [label, staleIfRangeResponse, expectedErr] of [
+    [
+      'mismatched ETag',
+      () =>
+        new Response(new Uint8Array(4096), {
+          status: 200,
+          headers: { 'content-type': 'audio/mp4', 'content-length': '4096', etag: '"different-etag"' },
+        }),
+      /If-Range mismatch 200 ETag mismatch/,
+    ],
+    [
+      'weak ETag',
+      () =>
+        new Response(new Uint8Array(4096), {
+          status: 200,
+          headers: { 'content-type': 'audio/mp4', 'content-length': '4096', etag: 'W/"weak"' },
+        }),
+      /If-Range mismatch 200 missing strong ETag/,
+    ],
+    [
+      'non-audio Content-Type',
+      () =>
+        new Response('<html>oops</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html', etag },
+        }),
+      /If-Range mismatch 200 unexpected Content-Type/,
+    ],
+    [
+      'zero Content-Length',
+      () =>
+        new Response(null, {
+          status: 200,
+          headers: { 'content-type': 'audio/mp4', 'content-length': '0', etag },
+        }),
+      /If-Range mismatch 200 invalid Content-Length/,
+    ],
+    [
+      'empty body without Content-Length',
+      () =>
+        new Response(new Uint8Array(0), {
+          status: 200,
+          headers: { 'content-type': 'audio/mp4', etag },
+        }),
+      /stream ended with 0 bytes/,
+    ],
+  ]) {
+    await assert.rejects(
+      verifyJioSaavnLive({
+        origin: 'https://render.example',
+        mode: 'render',
+        profile: 'unified-baseline',
+        expectedCommit: 'sha_strict',
+        retryOptions: { attempts: 1, delayMs: 0 },
+        fetchImpl: makeStrictRenderFetch({ staleIfRangeResponse }),
+        log: () => {},
+      }),
+      expectedErr,
+      `Expected stale If-Range 200 (${label}) to fail`,
+    );
+  }
+
+  // 2. Stale If-Range 206 fails when actual returned byte count !== cr.end - cr.start + 1
+  for (const [label, bodyBytes, contentLengthHeader] of [
+    ['truncated body without Content-Length', 256, null],
+    ['empty body without Content-Length', 0, null],
+    ['oversized body', 2048, null],
+    ['Content-Length mismatches body', 256, '256'],
+  ]) {
+    await assert.rejects(
+      verifyJioSaavnLive({
+        origin: 'https://render.example',
+        mode: 'render',
+        profile: 'unified-baseline',
+        expectedCommit: 'sha_strict',
+        retryOptions: { attempts: 1, delayMs: 0 },
+        fetchImpl: makeStrictRenderFetch({
+          staleIfRangeResponse: () => {
+            const headers = {
+              'content-type': 'audio/mp4',
+              'content-range': 'bytes 512-1023/4096',
+              etag,
+            };
+            if (contentLengthHeader !== null) headers['content-length'] = contentLengthHeader;
+            return new Response(new Uint8Array(bodyBytes), { status: 206, headers });
+          },
+        }),
+        log: () => {},
+      }),
+      /206 byte count mismatch|exceeded bounded byte cap/,
+      `Expected stale If-Range 206 (${label}) to fail`,
+    );
+  }
+
+  // 3. Out-of-range 416 omitting Content-Range fails on non-audio Content-Type, missing/non-zero Content-Length, or non-empty body
+  for (const [label, outOfRangeResponse, expectedErr] of [
+    [
+      'non-audio Content-Type',
+      () =>
+        new Response(null, {
+          status: 416,
+          headers: { 'content-type': 'text/plain', 'content-length': '0' },
+        }),
+      /416 without Content-Range unexpected Content-Type/,
+    ],
+    [
+      'missing Content-Length',
+      () =>
+        new Response(null, {
+          status: 416,
+          headers: { 'content-type': 'audio/mp4' },
+        }),
+      /416 without Content-Range expected Content-Length 0/,
+    ],
+    [
+      'non-zero Content-Length with body',
+      () =>
+        new Response('Range Not Satisfiable', {
+          status: 416,
+          headers: { 'content-type': 'audio/mp4', 'content-length': '21' },
+        }),
+      /416 without Content-Range expected Content-Length 0/,
+    ],
+    [
+      'non-empty body despite Content-Length 0',
+      () =>
+        new Response('oops', {
+          status: 416,
+          headers: { 'content-type': 'audio/mp4', 'content-length': '0' },
+        }),
+      /exceeded bounded byte cap/,
+    ],
+  ]) {
+    await assert.rejects(
+      verifyJioSaavnLive({
+        origin: 'https://render.example',
+        mode: 'render',
+        profile: 'unified-baseline',
+        expectedCommit: 'sha_strict',
+        retryOptions: { attempts: 1, delayMs: 0 },
+        fetchImpl: makeStrictRenderFetch({ outOfRangeResponse }),
+        log: () => {},
+      }),
+      expectedErr,
+      `Expected 416 without Content-Range (${label}) to fail`,
+    );
+  }
 });

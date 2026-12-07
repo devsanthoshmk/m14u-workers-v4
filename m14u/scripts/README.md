@@ -8,6 +8,12 @@
   - `pnpm test:resolver` — [`resolver-signing.test.mjs`](resolver-signing.test.mjs)
   - `pnpm test:resolver:smoke` — [`resolver-smoke.test.mjs`](resolver-smoke.test.mjs) (deterministic harness around [`resolver-smoke.mjs`](resolver-smoke.mjs); pass `--live` to `node scripts/resolver-smoke.mjs --live` for advisory live YouTube probing)
   - `pnpm test:deploy` — [`deploy-atomic.test.mjs`](deploy-atomic.test.mjs) (unit tests for the atomic CI/CD deploy and rollback scripts under `scripts/ci/`)
+  - `pnpm test:live` — [`saavn-live.integration.mjs`](saavn-live.integration.mjs) (networked zero-mock live JioSaavn integration suite; kept separate from offline `pnpm test`)
+- **Zero-mock live JioSaavn harness ([`saavn-live.integration.mjs`](saavn-live.integration.mjs)):**
+  - Starts ephemeral local loopback HTTP listeners for the unified Render server ([`createWebServer`](../jiosaavn/web.mjs)) and a Vercel HTTP wrapper around [`createRouter`](../jiosaavn/core/routes.mjs), hitting real `https://www.jiosaavn.com/api.php` and `https://aac.saavncdn.com` with zero mocks (no UI dev server or deploy tokens needed).
+  - Uses a Vite SSR module loader (`createServer`) to execute [`jiosaavn.ts`](../web/src/services/jiosaavn/jiosaavn.ts), [`saavnDiscovery.ts`](../web/src/services/jiosaavn/saavnDiscovery.ts), and [`homeDiscovery.ts`](../web/src/services/homeDiscovery.ts) directly against the loopback origins.
+  - Reuses [`ci/verify-live.mjs`](ci/verify-live.mjs) (`verifyJioSaavnLive` / `probeOriginProfile`) and [`../jiosaavn/scripts/diagnose-saavn.mjs`](../jiosaavn/scripts/diagnose-saavn.mjs) (`--live`) to assert discovery categories, CDN `206` strong `ETag` ranges, regional/`urdu` language controls, `channel.getDetails` enrichment, and catalog routes.
+  - Separates `[LIVE_EVIDENCE_UNAVAILABLE]` (blocked network vantage, Akamai `403`, or `429` rate limits) from genuine contract failures, and guarantees deterministic cleanup of the Vite SSR instance and both loopback HTTP servers so the Node test runner exits cleanly.
 - [Manual console smoke check](manual/console-api-smoke.js) runs in `dev-browser`, not Node or CI. With the app already running at `http://localhost:5173`, run `dev-browser --browser m14u-test < scripts/manual/console-api-smoke.js` from `m14u/`.
 
 ## Build, resolver, and release

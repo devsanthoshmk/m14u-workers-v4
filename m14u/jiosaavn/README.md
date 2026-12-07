@@ -27,11 +27,24 @@ node jiosaavn/scripts/diagnose-saavn.mjs --local
 # Run bounded live diagnostics across api.php, CDN, Vercel, and Render
 node jiosaavn/scripts/diagnose-saavn.mjs
 
+# Run live diagnostics against a started local origin (or add --live)
+node jiosaavn/scripts/diagnose-saavn.mjs --live --origin http://127.0.0.1:10000
+
+# Run the zero-mock live integration suite (requires network; separate from offline pnpm test)
+pnpm test:live
+
 # Start the unified Render server locally on PORT || 10000
 node --conditions=production jiosaavn/start.mjs
 ```
 
-From `m14u/jiosaavn/`, drop the leading `jiosaavn/` prefix (e.g., `node --test test/*.test.mjs`, `node --conditions=production start.mjs`).
+From `m14u/jiosaavn/`, drop the leading `jiosaavn/` prefix (e.g., `node --test test/*.test.mjs`, `node --conditions=production start.mjs`; run `pnpm test:live` from `m14u/`).
+
+### Zero-mock live integration (`pnpm test:live`)
+
+Alongside `node jiosaavn/scripts/diagnose-saavn.mjs --live`, `pnpm test:live` (`node --test scripts/saavn-live.integration.mjs` via [`../scripts/saavn-live.integration.mjs`](../scripts/saavn-live.integration.mjs)) tests the unified Vercel router, Render server, and Vite SSR web discovery clients against live `https://www.jiosaavn.com/api.php` and `https://aac.saavncdn.com` without mocks, UI dev servers, or deploy tokens:
+
+- **Expected evidence:** All 6 discovery categories (`trending`, `featuredPlaylist`, `chart`, `mood`, `genre`, `suggestions`), CDN `206` byte-range requests with matching strong `ETag` (and Render range relay), regional & `urdu` language controls, `channel.getDetails` browse enrichment, and catalog routes (`/api/songs`, `/api/albums`, `/api/playlists`, `/api/artists`, `/api/search/*`).
+- **Triage (`[LIVE_EVIDENCE_UNAVAILABLE]` vs. contract failure):** `[LIVE_EVIDENCE_UNAVAILABLE]` indicates a blocked vantage or upstream throttling (e.g., Akamai `403` / `errors.edgesuite.net` or `429` rate limits) rather than a code defect; see [`AGENTS.md`](AGENTS.md) for escalation rules. Schema, DES, header, or client normalization errors fail as contract regressions.
 
 ## Upstream payload validation
 

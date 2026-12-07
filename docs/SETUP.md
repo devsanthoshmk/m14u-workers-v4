@@ -55,6 +55,14 @@ node jiosaavn/scripts/diagnose-saavn.mjs --local
 node jiosaavn/scripts/diagnose-saavn.mjs
 ```
 
+To run the zero-mock live integration suite against real `https://www.jiosaavn.com/api.php` and `https://aac.saavncdn.com` locally, run from `m14u/`:
+
+```bash
+pnpm test:live
+```
+
+`pnpm test:live` (`node --test scripts/saavn-live.integration.mjs`) requires outbound network access, needs no UI dev server (`pnpm dev`) or deploy tokens (`VERCEL_TOKEN`, `RENDER_API_KEY`), and spins up ephemeral loopback HTTP listeners for the unified Vercel router and Render server alongside a Vite SSR loader for the web client modules. It stays strictly separate from offline `pnpm test` and CI's `node:24` read-only `--network none` Docker deployment gates.
+
 ### Vercel JioSaavn search & redirect
 
 During `prepare`, the legacy [`jiosaavn/jiosaavn-api/`](../m14u/jiosaavn/jiosaavn-api/) directory remains the live Vercel deployment. At `vercel-cutover` / `unified`, CI deploys [`m14u/jiosaavn/`](../m14u/jiosaavn/README.md) (`Node 24.x`, [`vercel.json`](../m14u/jiosaavn/vercel.json) pinned to `bom1` with `maxDuration: 15`, and `.vercelignore` excluding `test/`, `scripts/`, `docs/`, and legacy `jiosaavn-api/` + `render/`). Both expose **primary** JioSaavn search (`/api/search/songs`, supporting `format=normalized` on unified builds) and primary audio resolution (`/api/audio/:id`, redirecting `302` to `https://aac.saavncdn.com/...`), while unified builds also advertise capabilities at `/api/version` and serve `/api/songs`, `/api/songs/:id`, `/api/songs/:id/suggestions`, `/api/trending`, and `/api/browse`.

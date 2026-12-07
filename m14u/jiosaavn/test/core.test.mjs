@@ -25,11 +25,19 @@ import {
   normalizeTrendingResponse,
 } from '../core/normalize.mjs';
 import { createRouter, parseShareLinkToken } from '../core/routes.mjs';
+import {
+  HTML_JSON_HEADERS,
+  SAMPLE_DECRYPTED_96,
+  SAMPLE_ENCRYPTED,
+  htmlJsonResponse,
+  jsonResponse,
+  makeLiveBrowseModules,
+  makeLiveChannelDetails,
+  makeLiveCharts,
+  makeLiveLaunchData,
+} from './fixtures/live-scrubbed.mjs';
 
-const SAMPLE_ENCRYPTED =
-  'ID2ieOjCrwfgWvL5sXl4B1ImC5QfbsDyTWrUwuHXjMMcXND7DnB3C5v5B08HlbdfsVtiIilAEQnqtQKUDxHFlhw7tS9a8Gtq';
-const SAMPLE_DECRYPTED =
-  'https://aac.saavncdn.com/492/dd1ec018cd423c146070a80942d37257_96.mp4';
+const SAMPLE_DECRYPTED = SAMPLE_DECRYPTED_96;
 
 test('decrypts standard FIPS DES block vector and multi-block Saavn vector', () => {
   const key = Buffer.from('133457799BBCDFF1', 'hex');
@@ -250,30 +258,34 @@ test('handles trending multi-language fan-out, strict discovery schemas, and web
       if (op === 'content.getTrending') {
         const lang = parsed.searchParams.get('entity_language');
         if (!lang) {
-          return Response.json({ error: 'entity_language required' }, { status: 400 });
+          return jsonResponse({ error: 'entity_language required' }, 400);
         }
         if (lang === 'malayalam') {
-          return Response.json('unexpected-non-array');
+          return htmlJsonResponse('unexpected-non-array');
         }
-        return Response.json([
+        return htmlJsonResponse([
           { id: `${lang}-1`, title: `Song ${lang}`, type: 'song', perma_url: 'https://www.jiosaavn.com/s/1' },
           { id: 'shared-1', title: 'Shared Song', type: 'song', language: lang, perma_url: 'https://www.jiosaavn.com/s/shared' },
           { id: 'wrong-lang-1', title: 'Contradicting Song', type: 'song', language: lang === 'hindi' ? 'tamil' : 'hindi', perma_url: 'https://www.jiosaavn.com/s/wrong' },
+          { id: `${lang}-pl-1`, title: `Trending ${lang} Mix`, type: 'playlist', perma_url: `https://www.jiosaavn.com/featured/${lang}/1` },
         ]);
       }
       if (op === 'webapi.getLaunchData') {
-        return Response.json({
-          new_trending: [
-            { id: 'anon-s1', title: 'Anon &amp; Song', type: 'song', language: 'hindi', perma_url: 'https://www.jiosaavn.com/s/anon1' },
-            { id: 'anon-p1', title: 'Anon Playlist', type: 'playlist', language: 'hindi', perma_url: 'https://www.jiosaavn.com/featured/p/anon-p1' },
-          ],
-          top_playlists: [
-            { id: 'anon-tp1', title: 'Top Playlist', language: 'hindi', perma_url: 'https://www.jiosaavn.com/featured/tp/anon-tp1' },
-          ],
-          new_albums: [
-            { id: 'anon-a1', title: 'Anon Album', language: 'hindi', perma_url: 'https://www.jiosaavn.com/album/a/anon-a1' },
-          ],
-        });
+        return jsonResponse(
+          makeLiveLaunchData({
+            language: 'hindi',
+            newTrending: [
+              { id: 'anon-s1', title: 'Anon &amp; Song', type: 'song', language: 'hindi', perma_url: 'https://www.jiosaavn.com/s/anon1' },
+              { id: 'anon-p1', title: 'Anon Playlist', type: 'playlist', language: 'hindi', perma_url: 'https://www.jiosaavn.com/featured/p/anon-p1' },
+            ],
+            topPlaylists: [
+              { id: 'anon-tp1', title: 'Top Playlist', language: 'hindi', perma_url: 'https://www.jiosaavn.com/featured/tp/anon-tp1' },
+            ],
+            newAlbums: [
+              { id: 'anon-a1', title: 'Anon Album', language: 'hindi', perma_url: 'https://www.jiosaavn.com/album/a/anon-a1' },
+            ],
+          }),
+        );
       }
       if (op === 'webradio.createEntityStation') {
         return Response.json({ stationid: 'st-123' });
@@ -395,21 +407,21 @@ test('handles trending multi-language fan-out, strict discovery schemas, and web
       originProfile: 'vercel',
       enableDiscovery: true,
       fetch: async (url) => {
-        const op = new URL(url).searchParams.get('__call');
+        const u = new URL(url);
+        const op = u.searchParams.get('__call');
         if (op === failingOp) {
           return new Response('unavailable', { status: 503 });
         }
         if (op === 'content.getCharts') {
-          return Response.json([{ id: 'ch1', title: 'Chart', type: 'playlist', language: 'hindi' }]);
+          return htmlJsonResponse(makeLiveCharts({ language: 'hindi' }));
         }
         if (op === 'content.getBrowseModules') {
-          return Response.json({
-            browse_discover: [{ id: 'ch_m', title: 'Chill', more_info: { sub_type: 'mood', tags: { mood: ['chill'] } } }],
-          });
+          return htmlJsonResponse(makeLiveBrowseModules({ language: 'hindi' }));
         }
-        return Response.json({
-          top_playlists: [{ id: 'fp1', title: 'Featured', type: 'playlist', language: 'hindi' }],
-        });
+        if (op === 'channel.getDetails') {
+          return htmlJsonResponse(makeLiveChannelDetails({ channelId: u.searchParams.get('channel_id'), language: 'hindi' }));
+        }
+        return jsonResponse(makeLiveLaunchData({ language: 'hindi' }));
       },
     });
     assert.equal(
@@ -424,6 +436,77 @@ test('handles trending multi-language fan-out, strict discovery schemas, and web
       );
     }
   }
+
+  // Live api.php quirks: HTTP 200 text/html JSON body, object/empty-id radio fields, untagged promo:vx:data:76 + editorial_language, and channel.getDetails browse enrichment
+  const liveQuirkRouter = createRouter({
+    mode: 'redirect',
+    originProfile: 'vercel',
+    enableDiscovery: true,
+    fetch: async (url) => {
+      const u = new URL(url);
+      const op = u.searchParams.get('__call');
+      if (op === 'content.getCharts') {
+        return htmlJsonResponse(makeLiveCharts({ language: 'tamil' }));
+      }
+      if (op === 'webapi.getLaunchData') {
+        return jsonResponse(makeLiveLaunchData({ language: 'tamil' }));
+      }
+      if (op === 'content.getBrowseModules') {
+        return htmlJsonResponse(makeLiveBrowseModules({ language: 'tamil' }));
+      }
+      if (op === 'channel.getDetails') {
+        const cid = u.searchParams.get('channel_id');
+        return htmlJsonResponse(makeLiveChannelDetails({ channelId: cid, language: 'tamil' }));
+      }
+      return jsonResponse({});
+    },
+  });
+  const liveQuirkRes = await liveQuirkRouter.handle({ method: 'GET', url: '/api/browse?language=tamil' });
+  assert.equal(liveQuirkRes.status, 200);
+  const liveQuirkBody = JSON.parse(liveQuirkRes.body);
+  assert.deepEqual(
+    liveQuirkBody.data.charts.map((c) => [c.id, c.language]),
+    [
+      ['tamil_chart_1', 'tamil'],
+      ['global_chart_untagged', null],
+    ],
+  );
+  assert.equal(liveQuirkBody.data.featuredPlaylists[0].id, 'tamil_fp_1');
+  assert.equal(liveQuirkBody.data.moods[0].items[0].id, 'ch_tamil_ch_mood_pl1');
+  assert.equal(liveQuirkBody.data.genres[0].items[0].id, 'ch_tamil_ch_genre_pl1');
+
+  // Legacy compatibility: tagged promo:vx:data:76 items still enrich mood/genre modules when channel.getDetails is absent
+  const legacyPromoRouter = createRouter({
+    mode: 'redirect',
+    originProfile: 'vercel',
+    enableDiscovery: true,
+    fetch: async (url) => {
+      const op = new URL(url).searchParams.get('__call');
+      if (op === 'content.getCharts') return htmlJsonResponse(makeLiveCharts({ language: 'tamil' }));
+      if (op === 'webapi.getLaunchData') {
+        return jsonResponse(makeLiveLaunchData({ language: 'tamil', includeLegacyTaggedPromo: true }));
+      }
+      if (op === 'content.getBrowseModules') {
+        return htmlJsonResponse(makeLiveBrowseModules({ language: 'tamil', includeLegacyTags: true }));
+      }
+      return jsonResponse({});
+    },
+  });
+  const legacyPromoBody = JSON.parse((await legacyPromoRouter.handle({ method: 'GET', url: '/api/browse?language=tamil' })).body);
+  assert.equal(legacyPromoBody.data.moods[0].items[0].id, 'pm_legacy_tamil');
+
+  // HTTP 200 text/html with actual HTML challenge page still triggers CHALLENGE -> 502
+  const html200Client = createSaavnClient({
+    fetch: async () =>
+      new Response('<html><body>Verify you are human</body></html>', {
+        status: 200,
+        headers: HTML_JSON_HEADERS,
+      }),
+  });
+  await assert.rejects(
+    () => html200Client.call('content.getTrending', { entity_language: 'hindi' }),
+    (err) => err instanceof UpstreamError && err.code === 'CHALLENGE',
+  );
 
   const sugRes = await router.handle({
     method: 'GET',
@@ -547,13 +630,57 @@ test('enforces exact lookup ID priority, strict discovery schemas, legacy search
   assert.equal(JSON.parse(exactRes.body).data[0].name, 'Direct Match');
   assert.equal((await lookupRouter.handle({ method: 'GET', url: '/api/songs/untagged' })).status, 502);
 
+  // 1b. Absent-song upstream { modules: { ... } } envelope -> 404, while { unexpected: [] } / { songs: [{}] } / invalid modules -> 502
+  const absentModulesPayload = {
+    modules: {
+      reco: { source: 'reco.getreco', position: 1, source_params: { pid: '00000000', language: 'hindi' } },
+      currentlyTrending: { source: 'content.getTrending', position: 2 },
+    },
+  };
+  const absentModulesRouter = createRouter({
+    mode: 'redirect',
+    originProfile: 'vercel',
+    fetch: async () => Response.json(absentModulesPayload),
+  });
+  for (const absentUrl of ['/api/songs/00000000', '/api/audio/00000000', '/api/songs?ids=00000000']) {
+    const absentRes = await absentModulesRouter.handle({ method: 'GET', url: absentUrl });
+    assert.equal(absentRes.status, 404, `Expected 404 for { modules } absent-song response on ${absentUrl}`);
+  }
+  const absentRelayRouter = createRouter({
+    mode: 'relay',
+    originProfile: 'render',
+    fetch: async () => Response.json(absentModulesPayload),
+  });
+  const absentRelayLookup = await absentRelayRouter.handle({ method: 'GET', url: '/api/audio/00000000' });
+  assert.equal(absentRelayLookup.relayLookup?.kind, 'not_found');
+
+  for (const malformedPayload of [
+    { unexpected: [] },
+    { songs: [{}] },
+    { modules: [] },
+    { modules: null },
+    { modules: absentModulesPayload.modules, unexpected: [] },
+  ]) {
+    const malformedRouter = createRouter({
+      mode: 'redirect',
+      originProfile: 'vercel',
+      fetch: async () => Response.json(malformedPayload),
+    });
+    for (const targetUrl of ['/api/songs/00000000', '/api/audio/00000000', '/api/songs?ids=00000000']) {
+      const res = await malformedRouter.handle({ method: 'GET', url: targetUrl });
+      assert.equal(res.status, 502, `Expected 502 for ${JSON.stringify(malformedPayload)} on ${targetUrl}`);
+    }
+  }
+
   // 2. Strict discovery validators & launchData rejection
   assert.equal(isValidBrowseModulePayload({ foo: 'bar' }), false);
   assert.equal(isValidBrowseModulePayload({}), false);
   assert.equal(isValidBrowseModulePayload({ new_trending: [{ id: {}, title: 'Bad' }] }), false);
   assert.equal(isValidBrowseModulePayload({ new_trending: [{ id: '   ', title: 'Whitespace' }] }), false);
   assert.equal(isValidBrowseModulePayload({ radio: [{}] }), false);
-  assert.equal(isValidBrowseModulePayload({ radio: [{ id: 'r1', title: 'Radio One' }] }), true);
+  assert.equal(isValidBrowseModulePayload({ top_playlists: [{}] }), false);
+  assert.equal(isValidBrowseModulePayload({ top_playlists: [{ id: 'pl1', title: 'Playlist One' }], radio: { featured_stations: [] } }), true);
+  assert.equal(isValidBrowseModulePayload({ top_playlists: [{ id: 'pl1', title: 'Playlist One' }], radio: [{ id: '', title: 'Skip' }] }), true);
   assert.equal(isValidBrowseModulePayload({ charts: [{ id: 'c1', title: 'Top 50' }] }), true);
   assert.equal(isValidBrowseChartsPayload({ foo: 'bar' }), false);
   assert.equal(isValidBrowseChartsPayload([{ id: 'c1' }]), false);

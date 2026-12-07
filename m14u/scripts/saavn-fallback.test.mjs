@@ -96,22 +96,19 @@ test('jiosaavn.ts preserves default isNative() guard and unlocks with { allowNat
         /JioSaavn is only available on the website/,
     );
 
-    t.mock.method(globalThis, 'fetch', async () => ({
-        ok: true,
-        json: async () => ({
-            success: true,
-            data: {
-                results: [
-                    {
-                        id: 'abc123',
-                        name: 'Faded (From &quot;Night&quot;) &amp; More &#039;Live&#039;',
-                        duration: 212,
-                        artists: { primary: [{ name: 'Alan &amp; Walker' }] },
-                        album: { name: 'Faded &#39;EP&#39;' },
-                    },
-                ],
-            },
-        }),
+    t.mock.method(globalThis, 'fetch', async () => Response.json({
+        success: true,
+        data: {
+            results: [
+                {
+                    id: 'abc123',
+                    name: 'Faded (From &quot;Night&quot;) &amp; More &#039;Live&#039;',
+                    duration: 212,
+                    artists: { primary: [{ name: 'Alan &amp; Walker' }] },
+                    album: { name: 'Faded &#39;EP&#39;' },
+                },
+            ],
+        },
     }));
 
     const tracks = await searchJioSaavn('Faded', controller.signal, 5, { allowNative: true });
@@ -1257,17 +1254,19 @@ test('/api/version cache handles 404 eviction, 60s TTL expiry, single-flight ded
                     return Response.json({ success: false, message: 'no suggestions found for the given song' }, { status: 404 });
                 }
                 if (primarySuggestMode === 'stalled-404') {
-                    return {
-                        status: 404,
-                        ok: false,
-                        json: () => new Promise((_resolve, reject) => {
-                            const timer = setTimeout(() => reject(new Error('stalled 404 body')), 10_000);
-                            init?.signal?.addEventListener('abort', () => {
-                                clearTimeout(timer);
-                                reject(new DOMException('Aborted', 'AbortError'));
-                            }, { once: true });
+                    return new Response(
+                        new ReadableStream({
+                            start(controller) {
+                                init?.signal?.addEventListener('abort', () => {
+                                    controller.error(new DOMException('Aborted', 'AbortError'));
+                                }, { once: true });
+                            },
+                            pull() {
+                                return new Promise(() => {});
+                            },
                         }),
-                    };
+                        { status: 404, headers: { 'content-type': 'application/json' } },
+                    );
                 }
                 return new Response('<html>404 Not Found</html>', { status: 404, headers: { 'content-type': 'text/html' } });
             }
@@ -1279,17 +1278,19 @@ test('/api/version cache handles 404 eviction, 60s TTL expiry, single-flight ded
         }
         if (url.pathname === '/api/trending') {
             if (url.origin === jioSaavnSearchOrigin && primaryTrending404 === 'stalled') {
-                return {
-                    status: 404,
-                    ok: false,
-                    json: () => new Promise((_resolve, reject) => {
-                        const timer = setTimeout(() => reject(new Error('stalled 404 body')), 10_000);
-                        init?.signal?.addEventListener('abort', () => {
-                            clearTimeout(timer);
-                            reject(new DOMException('Aborted', 'AbortError'));
-                        }, { once: true });
+                return new Response(
+                    new ReadableStream({
+                        start(controller) {
+                            init?.signal?.addEventListener('abort', () => {
+                                controller.error(new DOMException('Aborted', 'AbortError'));
+                            }, { once: true });
+                        },
+                        pull() {
+                            return new Promise(() => {});
+                        },
                     }),
-                };
+                    { status: 404, headers: { 'content-type': 'application/json' } },
+                );
             }
             if (url.origin === jioSaavnSearchOrigin && primaryTrending404) {
                 return Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 });

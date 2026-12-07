@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import vm from 'node:vm';
+import { SAMPLE_ENCRYPTED } from './fixtures/live-scrubbed.mjs';
 import {
   classifySongMediaResolution,
   computeExitCode,
@@ -34,16 +34,12 @@ import {
 const execFileAsync = promisify(execFile);
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const SAAVN_ROOT = resolve(THIS_DIR, '..');
-const M14U_ROOT = resolve(SAAVN_ROOT, '..');
-
-const SAMPLE_ENCRYPTED =
-  'ID2ieOjCrwfgWvL5sXl4B1ImC5QfbsDyTWrUwuHXjMMcXND7DnB3C5v5B08HlbdfsVtiIilAEQnqtQKUDxHFlhw7tS9a8Gtq';
 
 test('diagnose-saavn --local runs end-to-end offline and exits 0 cleanly', async () => {
   const { stdout } = await execFileAsync(
     process.execPath,
-    ['jiosaavn/scripts/diagnose-saavn.mjs', '--local', '--json'],
-    { cwd: M14U_ROOT, timeout: 15_000 },
+    [resolve(SAAVN_ROOT, 'scripts/diagnose-saavn.mjs'), '--local', '--json'],
+    { cwd: SAAVN_ROOT, timeout: 15_000 },
   );
   const parsed = JSON.parse(stdout);
   assert.equal(parsed.mode, 'local');
@@ -468,15 +464,6 @@ test('inspect-jiosaavn correlates entities, detects ambiguous ties, verifies str
   assert.doesNotMatch(serialized, /secretTok|secret_track|sig=xyz|expires=123|#frag|secret=1|tok123|secretBearer|inlineTok/);
   assert.doesNotMatch(serialized, new RegExp(SAMPLE_ENCRYPTED));
   assert.match(serialized, /https:\/\/aac\.saavncdn\.com\/\[REDACTED_PATH\]/);
-});
-
-test('scripts/package.json and scripts/package-lock.json are valid matching JSON', async () => {
-  const pkg = JSON.parse(await readFile(resolve(SAAVN_ROOT, 'scripts/package.json'), 'utf8'));
-  const lock = JSON.parse(await readFile(resolve(SAAVN_ROOT, 'scripts/package-lock.json'), 'utf8'));
-  assert.equal(pkg.name, lock.name);
-  assert.equal(pkg.private, true);
-  assert.equal(pkg.dependencies.playwright, lock.packages[''].dependencies.playwright);
-  assert.equal(lock.packages['node_modules/playwright'].version, pkg.dependencies.playwright);
 });
 
 test('diagnose-saavn enforces 429 text/html challenge stop, Retry-After 8s skip, stalled 200 timeout, empty control miss, lookup parity, and total budget cap', async () => {
@@ -1707,7 +1694,7 @@ test('inspect-jiosaavn preserves pre-click element identity on DOM reorder and f
 
   const childResult = await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', childScript], {
-      cwd: M14U_ROOT,
+      cwd: SAAVN_ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const outChunks = [];

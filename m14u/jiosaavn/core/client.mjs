@@ -42,6 +42,7 @@ const ALLOWED_OPERATIONS = Object.freeze({
   'content.getBrowseModules': { ctx: 'web6dot0' },
   'content.getCharts': { ctx: 'web6dot0' },
   'content.getTrending': { ctx: 'web6dot0' },
+  'channel.getDetails': { ctx: 'web6dot0' },
 });
 
 const ANONYMOUS_HEADERS = Object.freeze({
@@ -325,7 +326,11 @@ export async function readBoundedSnippet(response, maxBytes = 4096, signal = nul
 function looksLikeChallenge(status, contentType, bodyText) {
   const ct = (contentType || '').toLowerCase();
   const sample = bodyText.slice(0, 2048).trimStart().toLowerCase();
-  if (ct.includes('text/html') || sample.startsWith('<!doctype') || sample.startsWith('<html')) {
+  const isJsonLike = sample.startsWith('{') || sample.startsWith('[');
+  if (sample.startsWith('<!doctype') || sample.startsWith('<html')) {
+    return true;
+  }
+  if (ct.includes('text/html') && (status !== 200 || !isJsonLike)) {
     return true;
   }
   if (CHALLENGE_MARKERS.some((marker) => sample.includes(marker))) {
@@ -481,7 +486,7 @@ export function createSaavnClient({
             throw new UpstreamError('RATE_LIMITED', 'Upstream rate limited', { status, retryAfter });
           }
 
-          if (contentType.toLowerCase().includes('text/html')) {
+          if (!response.ok && contentType.toLowerCase().includes('text/html')) {
             await cancelStreamNonBlocking(response.body);
             throw new UpstreamError('CHALLENGE', 'Upstream challenge detected', { status });
           }
@@ -516,6 +521,9 @@ export function createSaavnClient({
           try {
             data = JSON.parse(rawText);
           } catch {
+            if (contentType.toLowerCase().includes('text/html')) {
+              throw new UpstreamError('CHALLENGE', 'Upstream challenge detected', { status });
+            }
             throw new UpstreamError('INVALID_JSON', 'Invalid upstream JSON payload', { status });
           }
 

@@ -15,6 +15,10 @@ Verify the discovery release on both production origins before building Pages wi
 
 Home uses search-based shelves and picks until the bundle carries approval for two distinct origins. After approval, each origin's `/api/version` must match its pinned commit, expected mode (`redirect` for Vercel, `relay` for Render), contract version 1, and all three discovery capabilities. For trending, browse, and For You suggestions, Home tries eligible Vercel first, then eligible Render within the same 4.5s slice. A rollback can leave one eligible origin. If both fail, shelves and For You use search-based picks, and Browse stays unavailable. Queue recommendations independently check the suggestions capability and retain their existing fallbacks.
 
+## Live loopback verification
+
+Run `pnpm test:live` (`node --test scripts/saavn-live.integration.mjs` via [`../../../../scripts/saavn-live.integration.mjs`](../../../../scripts/saavn-live.integration.mjs)) from `m14u/` to verify [`jiosaavn.ts`](jiosaavn.ts), [`saavnDiscovery.ts`](saavnDiscovery.ts), and [`../homeDiscovery.ts`](../homeDiscovery.ts) through a Vite SSR loader against ephemeral loopback Render and Vercel listeners backed by real `https://www.jiosaavn.com/api.php` and `https://aac.saavncdn.com` (zero mocks, no UI dev server or deploy tokens required). This networked suite stays separate from offline `pnpm test` and `pnpm test:ui`; see [`scripts/README.md`](../../../../scripts/README.md).
+
 ## Related docs and callers
 
 - Callers: [`catalog/search.ts`](../catalog/search.ts), [`catalog/policy.ts`](../catalog/policy.ts), [`catalogPlayback.ts`](../catalogPlayback.ts), [`homeDiscovery.ts`](../homeDiscovery.ts), [`getStreamData.ts`](../../lib/modules/getStreamData.ts), [`playerStore.ts`](../../stores/playerStore.ts), [`AndroidFallbackNotice.tsx`](../../components/player/AndroidFallbackNotice.tsx).

@@ -177,6 +177,8 @@ function isExactLookupSong(candidate, id) {
   return isPlainObject(candidate) && candidate.id === id;
 }
 
+const SONG_DETAILS_ENVELOPE_KEYS = new Set(['modules']);
+
 function isValidSongDetailsPayload(data, queriedIds = []) {
   if (isEmptyEntityPayload(data)) return true;
   if (!isPlainObject(data)) return false;
@@ -185,6 +187,14 @@ function isValidSongDetailsPayload(data, queriedIds = []) {
   }
   if (data.songs !== undefined) {
     return isEntityList(data.songs);
+  }
+  const keys = Object.keys(data);
+  if (
+    keys.length > 0 &&
+    keys.every((key) => SONG_DETAILS_ENVELOPE_KEYS.has(key)) &&
+    (data.modules === undefined || isPlainObject(data.modules))
+  ) {
+    return true;
   }
   return queriedIds.some((id) => Object.hasOwn(data, id) && isValidEntityRow(data[id]));
 }
@@ -1043,13 +1053,66 @@ export function createRouter({
           throw new UpstreamError('NETWORK_ERROR', 'JioSaavn upstream unavailable');
         }
 
-        const data = normalizeBrowseResponse({
+        let data = normalizeBrowseResponse({
           launchData,
           browseModules,
           chartsData,
           languages,
           type,
         });
+
+        // Live JioSaavn browse_discover channels store playlists behind channel.getDetails rather than embedded items[].
+        const needMoodEnrichment = (!type || type === 'moods') && !data.moods.some((mod) => mod.items.length > 0);
+        const needGenreEnrichment = (!type || type === 'genres') && !data.genres.some((mod) => mod.items.length > 0);
+        if ((needMoodEnrichment || needGenreEnrichment) && budget.remainingMs() > 100) {
+          const moodTargetIds = needMoodEnrichment
+            ? data.moods.slice(0, 2).map((m) => m.id).filter((id) => SAFE_ID_RE.test(id))
+            : [];
+          const genreTargetIds = needGenreEnrichment
+            ? data.genres.slice(0, 3).map((g) => g.id).filter((id) => SAFE_ID_RE.test(id))
+            : [];
+          const channelIds = [...new Set([...moodTargetIds, ...genreTargetIds])];
+          if (channelIds.length > 0) {
+            const fetchedChannels = await Promise.allSettled(
+              channelIds.map(async (channelId) => {
+                const res = await client.call('channel.getDetails', { channel_id: channelId }, { budget, languages });
+                return { channelId, data: res?.data };
+              }),
+            );
+            const itemsByChannel = new Map();
+            for (const entry of fetchedChannels) {
+              if (entry.status !== 'fulfilled') continue;
+              const rawChan = entry.value.data;
+              if (!isPlainObject(rawChan)) continue;
+              const playlists = Array.isArray(rawChan.top_playlists)
+                ? rawChan.top_playlists
+                : Array.isArray(rawChan.list)
+                  ? rawChan.list
+                  : [];
+              if (playlists.length > 0) {
+                itemsByChannel.set(entry.value.channelId, playlists);
+              }
+            }
+            if (itemsByChannel.size > 0) {
+              const attachItems = (obj) => {
+                if (!isPlainObject(obj) || !Array.isArray(obj.browse_discover)) return obj;
+                return {
+                  ...obj,
+                  browse_discover: obj.browse_discover.map((ch) =>
+                    itemsByChannel.has(ch?.id) ? { ...ch, items: itemsByChannel.get(ch.id) } : ch,
+                  ),
+                };
+              };
+              data = normalizeBrowseResponse({
+                launchData: attachItems(launchData),
+                browseModules: attachItems(browseModules),
+                chartsData,
+                languages,
+                type,
+              });
+            }
+          }
+        }
 
         return jsonResponse(
           200,

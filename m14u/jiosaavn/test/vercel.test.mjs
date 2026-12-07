@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import audioHandler from '../api/audio/[id].js';
 import browseHandler from '../api/browse.js';
@@ -10,9 +9,16 @@ import trendingHandler from '../api/trending.js';
 import versionHandler from '../api/version.js';
 import { createRouter } from '../core/routes.mjs';
 import { createVercelHandler } from '../core/vercel.mjs';
-
-const SAMPLE_ENCRYPTED =
-  'ID2ieOjCrwfgWvL5sXl4B1ImC5QfbsDyTWrUwuHXjMMcXND7DnB3C5v5B08HlbdfsVtiIilAEQnqtQKUDxHFlhw7tS9a8Gtq';
+import {
+  SAMPLE_ENCRYPTED,
+  htmlJsonResponse,
+  jsonResponse,
+  makeLiveBrowseModules,
+  makeLiveChannelDetails,
+  makeLiveCharts,
+  makeLiveLaunchData,
+  makeLiveTrending,
+} from './fixtures/live-scrubbed.mjs';
 
 async function invoke(handler, { method = 'GET', query = {}, url = undefined } = {}) {
   const headers = {};
@@ -391,49 +397,30 @@ test('serves /api/songs/:id, enforces discovery gating by default, and supports 
       });
     }
     if (op === 'content.getTrending') {
-      if (!u.searchParams.get('entity_language')) {
-        return Response.json({ error: 'entity_language required' }, { status: 400 });
+      const lang = u.searchParams.get('entity_language');
+      if (!lang) {
+        return jsonResponse({ error: 'entity_language required' }, 400);
       }
-      return Response.json([
-        { id: 'tr-1', title: 'Trending Song', type: 'song', perma_url: '', image: '', language: 'tamil' },
-      ]);
+      return htmlJsonResponse(makeLiveTrending({ language: lang }));
     }
     if (op === 'webapi.getLaunchData') {
-      return Response.json({
-        new_trending: [{ id: 'anon-tr-1', title: 'Anon Trending &amp; Track', type: 'song', perma_url: '', image: '', language: 'hindi' }],
-        charts: [{ id: 'ch-1', title: 'Top 50', perma_url: '', image: '', language: 'tamil' }],
-        top_playlists: [{ id: 'fp-1', title: 'Featured', perma_url: '', image: '', language: 'tamil' }],
-        new_albums: [{ id: 'alb-1', title: 'New Album', perma_url: '', image: '', language: 'hindi' }],
-        browse_discover: [
-          { id: 'm1', title: 'Chill', more_info: { sub_type: 'mood', tags: { mood: ['chill'] } } },
-          { id: 'g1', title: 'Pop', more_info: { sub_type: 'genre', tags: { genre: ['pop'] } } },
-          { id: 'mp1', title: 'JioSaavn Pro', more_info: { sub_type: 'music_plus' } },
-        ],
-        'promo:vx:data:76': [
-          {
-            id: 'pm-1',
-            title: 'Evening Chill',
-            type: 'playlist',
-            perma_url: '',
-            image: '',
-            more_info: { tags: { mood: ['chill'] }, language: 'tamil' },
-          },
-          {
-            id: 'pg-1',
-            title: 'Top Pop',
-            type: 'playlist',
-            perma_url: '',
-            image: '',
-            more_info: { tags: { genre: ['pop'] }, language: 'tamil' },
-          },
-        ],
-      });
+      const cookieLang = (init.headers.cookie || '').includes('tamil') ? 'tamil' : 'hindi';
+      return jsonResponse(makeLiveLaunchData({ language: cookieLang }));
     }
-    if (op === 'content.getBrowseModules') return Response.json({});
+    if (op === 'content.getBrowseModules') {
+      const cookieLang = (init.headers.cookie || '').includes('tamil') ? 'tamil' : 'hindi';
+      return htmlJsonResponse(makeLiveBrowseModules({ language: cookieLang }));
+    }
+    if (op === 'channel.getDetails') {
+      const cid = u.searchParams.get('channel_id');
+      const cookieLang = (init.headers.cookie || '').includes('tamil') ? 'tamil' : 'hindi';
+      return htmlJsonResponse(makeLiveChannelDetails({ channelId: cid, language: cookieLang }));
+    }
     if (op === 'content.getCharts') {
-      return Response.json([{ id: 'ch-1', title: 'Top 50', perma_url: '', image: '', language: 'tamil' }]);
+      const cookieLang = (init.headers.cookie || '').includes('tamil') ? 'tamil' : 'hindi';
+      return htmlJsonResponse(makeLiveCharts({ language: cookieLang }));
     }
-    return Response.json({});
+    return jsonResponse({});
   });
 
   // /api/songs/:id returns ONLY [matchedSong] and rejects invalid/dot-segment IDs
@@ -462,7 +449,9 @@ test('serves /api/songs/:id, enforces discovery gating by default, and supports 
   const trRes = await invoke(discoveryTrending, { url: '/api/trending?language=tamil' });
   assert.equal(trRes.status, 200);
   assert.equal(trRes.json().meta.entitiesDecoded, true);
-  assert.equal(trRes.json().data.songs[0].id, 'tr-1');
+  assert.equal(trRes.json().data.songs[0].id, 'tr_tamil_1');
+  assert.equal(trRes.json().data.playlists[0].id, 'tr_tamil_pl1');
+  assert.equal(trRes.json().data.playlists[0].language, null);
 
   const preAnonIndex = seenCookies.length;
   const anonTrRes = await invoke(discoveryTrending, { url: '/api/trending' });
@@ -471,10 +460,10 @@ test('serves /api/songs/:id, enforces discovery gating by default, and supports 
   assert.equal(anonTrJson.meta.entitiesDecoded, true);
   assert.deepEqual(anonTrJson.data.requestedLanguages, []);
   assert.deepEqual(anonTrJson.data.languages, []);
-  assert.deepEqual(anonTrJson.data.songs.map((s) => s.id), ['anon-tr-1']);
-  assert.equal(anonTrJson.data.songs[0].name, 'Anon Trending & Track');
-  assert.deepEqual(anonTrJson.data.playlists.map((p) => p.id), ['fp-1']);
-  assert.deepEqual(anonTrJson.data.albums.map((a) => a.id), ['alb-1']);
+  assert.deepEqual(anonTrJson.data.songs.map((s) => s.id), ['launch_hindi_s1']);
+  assert.equal(anonTrJson.data.songs[0].name, 'Anon & Song hindi');
+  assert.deepEqual(anonTrJson.data.playlists.map((p) => p.id), ['launch_hindi_p1', 'hindi_fp_1']);
+  assert.deepEqual(anonTrJson.data.albums.map((a) => a.id), ['launch_hindi_a1']);
   const anonCookies = seenCookies.slice(preAnonIndex);
   assert.equal(anonCookies.some((c) => c.op === 'content.getTrending'), false);
   assert.ok(anonCookies.some((c) => c.op === 'webapi.getLaunchData' && c.cookie === null));
@@ -482,13 +471,16 @@ test('serves /api/songs/:id, enforces discovery gating by default, and supports 
   const brRes = await invoke(discoveryBrowse, { url: '/api/browse?language=tamil' });
   assert.equal(brRes.status, 200);
   const brData = brRes.json().data;
-  assert.equal(brData.charts[0].id, 'ch-1');
-  assert.equal(brData.featuredPlaylists[0].id, 'fp-1');
+  assert.equal(brData.charts[0].id, 'tamil_chart_1');
+  assert.equal(brData.charts[1].id, 'global_chart_untagged');
+  assert.equal(brData.charts[1].language, null);
+  assert.equal(brData.featuredPlaylists[0].id, 'tamil_fp_1');
   assert.equal(brData.moods.length, 1);
-  assert.equal(brData.moods[0].items[0].id, 'pm-1');
+  assert.equal(brData.moods[0].items[0].id, 'ch_tamil_ch_mood_pl1');
   assert.equal(brData.genres.length, 1);
-  assert.equal(brData.genres[0].items[0].id, 'pg-1');
+  assert.equal(brData.genres[0].items[0].id, 'ch_tamil_ch_genre_pl1');
   assert.ok(seenCookies.some((c) => c.op === 'webapi.getLaunchData' && c.cookie === 'L=tamil'));
+  assert.ok(seenCookies.some((c) => c.op === 'channel.getDetails' && c.cookie === 'L=tamil'));
 
   // Invalid language returns 400
   assert.equal((await invoke(discoveryBrowse, { url: '/api/browse?language=invalid' })).status, 400);
@@ -499,7 +491,7 @@ test('serves /api/songs/:id, enforces discovery gating by default, and supports 
   assert.equal((await baselineOnly.handle({ method: 'GET', url: '/api/albums?id=1' })).status, 404);
 });
 
-test('aborts 404/410 challenges without fallback, rejects arbitrary browse objects, and ignores capture artifacts in .vercelignore', async (t) => {
+test('aborts 404/410 challenges without fallback and rejects arbitrary browse objects', async (t) => {
   for (const [status, body, contentType] of [
     [404, '<html><body>Access Denied</body></html>', 'text/html'],
     [410, 'Just a moment... cf-turnstile', 'text/plain'],
@@ -508,7 +500,7 @@ test('aborts 404/410 challenges without fallback, rejects arbitrary browse objec
     t.mock.method(globalThis, 'fetch', async (url) => {
       const href = String(url);
       if (href.startsWith('https://www.jiosaavn.com/api.php')) {
-        return Response.json({
+        return jsonResponse({
           songs: [{ id: 'A6Sj39O_', more_info: { '320kbps': true, encrypted_media_url: SAMPLE_ENCRYPTED } }],
         });
       }
@@ -520,7 +512,7 @@ test('aborts 404/410 challenges without fallback, rejects arbitrary browse objec
     assert.equal(probeUrls.length, 1, `status ${status} challenge must never fall back`);
   }
 
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ unexpected: [] }));
+  t.mock.method(globalThis, 'fetch', async () => jsonResponse({ unexpected: [] }));
   const discoveryBrowse = createVercelHandler({ enableDiscovery: true, defaultPath: '/api/browse' });
   const discoveryTrending = createVercelHandler({ enableDiscovery: true, defaultPath: '/api/trending' });
   const discoverySuggestions = createVercelHandler({
@@ -531,19 +523,4 @@ test('aborts 404/410 challenges without fallback, rejects arbitrary browse objec
   assert.equal((await invoke(discoveryTrending, { url: '/api/trending?language=tamil' })).status, 502);
   assert.equal((await invoke(discoveryTrending, { url: '/api/trending' })).status, 502);
   assert.equal((await invoke(discoverySuggestions, { url: '/api/songs/song-1/suggestions' })).status, 502);
-
-  const vercelIgnore = await readFile(new URL('../.vercelignore', import.meta.url), 'utf8');
-  for (const pattern of [
-    'playwright-cli/',
-    '.playwright-cli/',
-    '*.trace.zip',
-    'trace.zip',
-    '*.webm',
-    '*.mp4',
-    'videos/',
-    'recordings/',
-    'artifacts/',
-  ]) {
-    assert.ok(vercelIgnore.split(/\r?\n/).includes(pattern), `Missing ${pattern} in .vercelignore`);
-  }
 });

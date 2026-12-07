@@ -130,11 +130,15 @@ function validateCdnResponse(upstream, clientRange) {
   const contentType = (upstream.headers.get('content-type') || '').trim().toLowerCase();
 
   if (status === 416) {
-    if (contentType.includes('text/html')) {
+    if (contentType.includes('text/html') || clientRange.kind === 'none') {
       return { ok: false, expectedLength: null };
     }
     const contentRange = (upstream.headers.get('content-range') || '').trim();
-    if (!/^bytes \*\/(\d+|\*)$/i.test(contentRange)) {
+    if (contentRange) {
+      if (!/^bytes \*\/(\d+|\*)$/i.test(contentRange)) {
+        return { ok: false, expectedLength: null };
+      }
+    } else if (!/^audio\//i.test(contentType)) {
       return { ok: false, expectedLength: null };
     }
     return { ok: true, expectedLength: hasLength ? contentLength : null };

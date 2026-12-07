@@ -9,6 +9,7 @@ Start here when diagnosing, capturing, or repairing the unified JioSaavn service
 | Run all unit tests (offline) | `node --test jiosaavn/test/*.test.mjs` | `node --test test/*.test.mjs` |
 | Run offline diagnostics (`--local`) | `node jiosaavn/scripts/diagnose-saavn.mjs --local` | `node scripts/diagnose-saavn.mjs --local` |
 | Run live read-only diagnostics | `node jiosaavn/scripts/diagnose-saavn.mjs` | `node scripts/diagnose-saavn.mjs` |
+| Run zero-mock live integration suite | `pnpm test:live` | `pnpm --dir .. test:live` |
 | Start local Render server | `node --conditions=production jiosaavn/start.mjs` | `node --conditions=production start.mjs` |
 | Probe started local server | `node jiosaavn/scripts/diagnose-saavn.mjs --live --origin http://127.0.0.1:10000` | `node scripts/diagnose-saavn.mjs --live --origin http://127.0.0.1:10000` |
 | Run isolated browser capture | `node jiosaavn/scripts/inspect-jiosaavn.mjs` | `node scripts/inspect-jiosaavn.mjs` |
@@ -20,6 +21,9 @@ Add `--json` to `diagnose-saavn.mjs` for redacted JSON output instead of TSV.
 1. Run `node --test jiosaavn/test/*.test.mjs` (all core, Vercel, Render, and script unit tests run offline with zero packages).
 2. Run `node jiosaavn/scripts/diagnose-saavn.mjs --local` to verify DES-ECB known-answer vectors, in-process Vercel handler paths (`302`, `400`, search, `format=normalized`), and an ephemeral loopback Render server (`/healthz`, `/api/version`, `/api/audio/:id` `206` + `If-Range` + `416` + `HEAD`, and discovery routes).
 3. Run `node jiosaavn/scripts/diagnose-saavn.mjs` to execute the offline DES fixture followed by bounded read-only probes (`8s` probe deadline, separate Render warm allowance, `60s` total cap, max 1 retry except `429` honoring `Retry-After` only up to `5s` when it fits the remaining budget) across `api.php`, `aac.saavncdn.com`, `https://m14u-jiosaavn.vercel.app`, and `https://m14u-jiosaavn.onrender.com` (checking `/api/version` first and skipping discovery on legacy builds).
+4. Run `pnpm test:live` from `m14u/` (`node --test scripts/saavn-live.integration.mjs`, alongside `node jiosaavn/scripts/diagnose-saavn.mjs --live`) to verify the local unified Vercel/Render loopback listeners and Vite SSR web discovery modules directly against real `https://www.jiosaavn.com/api.php` and `https://aac.saavncdn.com` (kept separate from offline `pnpm test` and CI `--network none` gates):
+   - **Expected evidence:** all 6 discovery categories (`trending`, `featuredPlaylist`, `chart`, `mood`, `genre`, `suggestions`) with playlist click-through and audio coverage; CDN `HEAD` `200` / `GET` `Range` `206` with matching strong `ETag` (plus Render byte-range relay); regional & `urdu` language controls (clean anonymous, `hindi`, `tamil`, multilingual, regional differentiation, and `urdu` Hindi-fallback filtering); `channel.getDetails` enrichment for `browse_discover` mood/genre modules; and catalog routes (`/api/songs`, `/api/songs/:id`, `/api/albums`, `/api/playlists`, `/api/artists`, `/api/artists/:id`, `/api/artists/:id/songs`, `/api/artists/:id/albums`, and `/api/search/*`).
+   - **Blocked-vantage triage:** `[LIVE_EVIDENCE_UNAVAILABLE]` marks an environment/network block (such as Akamai Edge `403` / `errors.edgesuite.net`, HTTP `429` rate limits, or upstream challenge/network unavailability from the runner IP) rather than a contract failure. Schema drift, DES decryption failures, missing `entitiesDecoded`, invalid headers/status codes, or failing Vite SSR client behavior fail the suite directly and require contract fixes + offline regression tests.
 
 ### Exit codes (precedence order: `1 > 4 > 3 > 2 > 5 > 6 > 0`)
 
@@ -55,7 +59,7 @@ Add `--json` to `diagnose-saavn.mjs` for redacted JSON output instead of TSV.
 ## Step 4 — Verification & documentation
 
 1. Re-run `node --test jiosaavn/test/*.test.mjs` and `node jiosaavn/scripts/diagnose-saavn.mjs --local` from `m14u/`.
-2. Re-run `node jiosaavn/scripts/diagnose-saavn.mjs` (or `--live --origin ...` against a local `start.mjs` process) to confirm cross-origin recovery.
+2. Re-run `node jiosaavn/scripts/diagnose-saavn.mjs` (or `--live --origin ...` against a local `start.mjs` process) and `pnpm test:live` from `m14u/` (when network access permits) to confirm cross-origin and live upstream recovery.
 3. Record any newly proven upstream operations, parameter names, `Cookie: L=` findings, or schema changes in [`docs/jiosaavn-internals.md`](docs/jiosaavn-internals.md).
 
 ## Browser / WAF / geo escalation rules

@@ -6,31 +6,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createWebServer } from '../web.mjs';
+import {
+  GOLDEN_SONG_RAW,
+  SAMPLE_ENCRYPTED,
+  createGoldenCatalogFetch,
+  createLiveCdnResponder,
+  makeLiveSongRaw,
+} from './fixtures/live-scrubbed.mjs';
 
-const SAMPLE_ENCRYPTED =
-  'ID2ieOjCrwfgWvL5sXl4B1ImC5QfbsDyTWrUwuHXjMMcXND7DnB3C5v5B08HlbdfsVtiIilAEQnqtQKUDxHFlhw7tS9a8Gtq';
-const SAMPLE_SONG = {
-  id: 'track-01',
-  title: 'Test &amp; Song',
-  subtitle: 'Artist',
-  header_desc: 'Desc',
-  type: 'song',
-  perma_url: 'https://www.jiosaavn.com/song/test/track-01',
-  image: 'http://c.saavncdn.com/1/art_150x150.jpg',
-  language: 'hindi',
-  year: '2025',
-  play_count: '100',
-  explicit_content: '0',
-  more_info: {
-    album_id: 'alb-1',
-    album: 'Album One',
-    album_url: 'https://www.jiosaavn.com/album/a/alb-1',
-    duration: '120',
-    '320kbps': 'true',
-    encrypted_media_url: SAMPLE_ENCRYPTED,
-    artistMap: { primary_artists: [], featured_artists: [], artists: [] },
-  },
-};
+const SAMPLE_SONG = makeLiveSongRaw({ title: 'Test &amp; Song', duration: '120' });
 
 async function startFixtureServer(t, options = {}) {
   let dist = null;
@@ -170,6 +154,12 @@ test('relays 206 range, If-Range ETag match/mismatch, 416, HEAD, truncated strea
           headers: { 'content-type': 'text/plain' },
         });
       }
+      if (headers.range === 'bytes=102-') {
+        return new Response(null, {
+          status: 416,
+          headers: { 'content-type': 'audio/mp4', 'content-length': '0' },
+        });
+      }
       if (headers.range === 'bytes=0-5') {
         return new Response(new Uint8Array([0, 1, 2]), {
           status: 206,
@@ -281,11 +271,12 @@ test('relays 206 range, If-Range ETag match/mismatch, 416, HEAD, truncated strea
   assert.equal(headRes.headers.get('content-length'), '10');
   assert.equal(await headRes.text(), '');
 
-  // 416 with text/plain + valid Content-Range is allowed; 416 missing Content-Range is rejected (502)
+  // 416 with text/plain + valid Content-Range or audio/* without Content-Range is allowed; non-audio 416 missing Content-Range is rejected (502)
   const unsatisfiable = await request('/api/audio/track-01', { headers: { range: 'bytes=100-' } });
   assert.equal(unsatisfiable.status, 416);
   assert.equal(unsatisfiable.headers.get('content-range'), 'bytes */10');
   assert.equal((await request('/api/audio/track-01', { headers: { range: 'bytes=101-' } })).status, 502);
+  assert.equal((await request('/api/audio/track-01', { headers: { range: 'bytes=102-' } })).status, 416);
 
   // Truncated bytes=3-5 stream WITHOUT Content-Length aborts mid-transfer
   const truncRes = await request('/api/audio/track-01', {
@@ -298,6 +289,32 @@ test('relays 206 range, If-Range ETag match/mismatch, 416, HEAD, truncated strea
   const evilRes = await request('/api/audio/evil');
   assert.equal(evilRes.status, 502);
   assert.equal((await evilRes.json()).message, 'No playable audio URL');
+
+  // Live aac.saavncdn.com backend variations: Azure Blob (stale If-Range -> 200, out-of-range -> 200)
+  // vs CDN PoP (ignores If-Range -> 206 with strong ETag, out-of-range -> 416 audio/mp4 content-length: 0 without Content-Range)
+  const azureReq = await startFixtureServer(t, {
+    fetch: async () => Response.json({ songs: [SAMPLE_SONG] }),
+    fetchMedia: createLiveCdnResponder({ backend: 'azure', outOfRangeMode: '200', etag: '"az-etag"' }),
+  });
+  const azStale = await azureReq('/api/audio/track-01', { headers: { range: 'bytes=512-1023', 'if-range': '"stale"' } });
+  assert.equal(azStale.status, 200);
+  assert.equal((await azStale.arrayBuffer()).byteLength, 4096);
+  const azOor = await azureReq('/api/audio/track-01', { headers: { range: 'bytes=9000-9999' } });
+  assert.equal(azOor.status, 200);
+  assert.equal((await azOor.arrayBuffer()).byteLength, 4096);
+
+  const popReq = await startFixtureServer(t, {
+    fetch: async () => Response.json({ songs: [SAMPLE_SONG] }),
+    fetchMedia: createLiveCdnResponder({ backend: 'pop', outOfRangeMode: '416-audio-no-cr', etag: '"pop-etag"' }),
+  });
+  const popStale = await popReq('/api/audio/track-01', { headers: { range: 'bytes=512-1023', 'if-range': '"stale"' } });
+  assert.equal(popStale.status, 206);
+  assert.equal(popStale.headers.get('etag'), '"pop-etag"');
+  assert.equal((await popStale.arrayBuffer()).byteLength, 512);
+  const pop416 = await popReq('/api/audio/track-01', { headers: { range: 'bytes=9000-9999' } });
+  assert.equal(pop416.status, 416);
+  assert.equal(pop416.headers.get('content-range'), null);
+  assert.equal(pop416.headers.get('content-length'), '0');
 });
 
 test('enforces 503 text/html non-retry, transport non-fallback, and separate cdnHeaderTimeoutMs vs transfer ceiling', async (t) => {
@@ -359,251 +376,10 @@ test('enforces 503 text/html non-retry, transport non-fallback, and separate cdn
 test('preserves Render compatibility catalog routes, bounds, and share-link validation', async (t) => {
   const seenCalls = [];
   const request = await startFixtureServer(t, {
-    fetch: async (url) => {
-      const u = new URL(url);
-      const op = u.searchParams.get('__call');
-      seenCalls.push({ op, params: Object.fromEntries(u.searchParams) });
-      if (op === 'search.getResults') {
-        return Response.json({
-          total: '42',
-          start: '0',
-          results: [{ ...SAMPLE_SONG, title: 'A &amp;amp; B' }],
-        });
-      }
-      if (op === 'autocomplete.get') {
-        return Response.json({
-          topquery: {
-            data: [
-              {
-                id: 'tq1',
-                title: 'Top Song',
-                image: 'http://c.saavncdn.com/tq_150x150.jpg',
-                perma_url: 'https://www.jiosaavn.com/song/top/tq1',
-                type: 'song',
-                description: 'Desc',
-                more_info: { album: 'Top Alb', language: 'hindi', primary_artists: 'Arijit', singers: 'Arijit' },
-              },
-            ],
-            position: 0,
-          },
-          songs: {
-            data: [
-              {
-                id: 'sq1',
-                title: 'Search Song',
-                image: 'http://c.saavncdn.com/sq_150x150.jpg',
-                perma_url: 'https://www.jiosaavn.com/song/s/sq1',
-                type: 'song',
-                more_info: { album: 'Alb', language: 'hindi', primary_artists: 'Artist', singers: 'Artist' },
-              },
-            ],
-            position: 1,
-          },
-          albums: {
-            data: [
-              {
-                id: 'sa1',
-                title: 'Search Album',
-                image: 'http://c.saavncdn.com/sa_150x150.jpg',
-                perma_url: 'https://www.jiosaavn.com/album/sa/sa1',
-                type: 'album',
-                more_info: { music: 'Composer', year: '2024', song_pids: 's1', language: 'hindi' },
-              },
-            ],
-            position: 2,
-          },
-          artists: {
-            data: [
-              {
-                id: 'sar1',
-                title: 'Search Artist',
-                image: 'http://c.saavncdn.com/sar_150x150.jpg',
-                type: 'artist',
-                description: 'Singer',
-                position: 0,
-              },
-            ],
-            position: 3,
-          },
-          playlists: {
-            data: [
-              {
-                id: 'spl1',
-                title: 'Search Playlist',
-                image: 'http://c.saavncdn.com/spl_150x150.jpg',
-                perma_url: 'https://www.jiosaavn.com/featured/pl/spl1',
-                type: 'playlist',
-                more_info: { language: 'hindi' },
-              },
-            ],
-            position: 4,
-          },
-        });
-      }
-      if (op === 'search.getAlbumResults') {
-        return Response.json({
-          total: 1,
-          start: 0,
-          results: [
-            {
-              id: 'a1',
-              title: 'Album One',
-              header_desc: 'Desc',
-              perma_url: 'https://www.jiosaavn.com/album/a/a1',
-              year: '2024',
-              type: 'album',
-              play_count: '5',
-              language: 'hindi',
-              explicit_content: '0',
-              image: 'http://c.saavncdn.com/a1_150x150.jpg',
-              more_info: {
-                artistMap: {
-                  primary_artists: [
-                    { id: 'ar1', name: 'Artist', role: 'singer', image: 'http://c.saavncdn.com/ar1_150x150.jpg', type: 'artist', perma_url: 'https://www.jiosaavn.com/artist/a/ar1' },
-                  ],
-                  featured_artists: [],
-                  artists: [],
-                },
-              },
-            },
-          ],
-        });
-      }
-      if (op === 'search.getArtistResults') {
-        return Response.json({
-          total: 1,
-          start: 0,
-          results: [
-            {
-              id: 'ar1',
-              name: 'Artist',
-              role: 'singer',
-              image: 'http://c.saavncdn.com/ar1_150x150.jpg',
-              type: 'artist',
-              perma_url: 'https://www.jiosaavn.com/artist/a/ar1',
-            },
-          ],
-        });
-      }
-      if (op === 'search.getPlaylistResults') {
-        return Response.json({
-          total: 1,
-          start: 0,
-          results: [
-            {
-              id: 'pl1',
-              title: 'List',
-              type: 'playlist',
-              image: 'http://c.saavncdn.com/pl1_150x150.jpg',
-              perma_url: 'https://www.jiosaavn.com/featured/list/pl1',
-              explicit_content: '0',
-              more_info: { song_count: '2', language: 'hindi' },
-            },
-          ],
-        });
-      }
-      if (op === 'content.getAlbumDetails' || op === 'webapi.get') {
-        if (u.searchParams.get('type') === 'artist') {
-          return Response.json({
-            artistId: 'ar1',
-            name: 'Artist',
-            type: 'artist',
-            image: 'http://c.saavncdn.com/ar1_150x150.jpg',
-            perma_url: 'https://www.jiosaavn.com/artist/a/ar1',
-            topSongs: [SAMPLE_SONG],
-            topAlbums: [{ id: 'a1', title: 'Album', type: 'album', perma_url: 'https://www.jiosaavn.com/album/a/a1', image: 'http://c.saavncdn.com/a1_150x150.jpg', more_info: { artistMap: {} } }],
-          });
-        }
-        if (u.searchParams.get('type') === 'playlist') {
-          return Response.json({
-            id: 'pl1',
-            title: 'Playlist',
-            type: 'playlist',
-            perma_url: 'https://www.jiosaavn.com/featured/pl/pl1',
-            image: 'http://c.saavncdn.com/pl1_150x150.jpg',
-            list: [SAMPLE_SONG],
-            more_info: { artists: [{ id: 'ar1', name: 'Artist', role: 'singer', image: '', perma_url: '' }] },
-          });
-        }
-        return Response.json({
-          id: 'alb1',
-          title: 'Album',
-          type: 'album',
-          perma_url: 'https://www.jiosaavn.com/album/a/alb1',
-          image: 'http://c.saavncdn.com/alb1_150x150.jpg',
-          list: [SAMPLE_SONG],
-          more_info: {
-            song_count: '1',
-            artistMap: {
-              primary_artists: [{ id: 'ar1', name: 'Artist', role: 'singer', image: '', perma_url: '' }],
-              featured_artists: [],
-              artists: [],
-            },
-          },
-        });
-      }
-      if (op === 'playlist.getDetails') {
-        return Response.json({
-          id: 'pl1',
-          title: 'Playlist',
-          type: 'playlist',
-          perma_url: 'https://www.jiosaavn.com/featured/pl/pl1',
-          image: 'http://c.saavncdn.com/pl1_150x150.jpg',
-          list: [SAMPLE_SONG],
-          more_info: { artists: [{ id: 'ar1', name: 'Artist', role: 'singer', image: '', perma_url: '' }] },
-        });
-      }
-      if (op === 'artist.getArtistPageDetails') {
-        return Response.json({
-          artistId: 'ar1',
-          name: 'Artist',
-          type: 'artist',
-          image: 'http://c.saavncdn.com/ar1_150x150.jpg',
-          perma_url: 'https://www.jiosaavn.com/artist/a/ar1',
-          topSongs: [SAMPLE_SONG],
-          topAlbums: [{ id: 'a1', title: 'Album', type: 'album', perma_url: 'https://www.jiosaavn.com/album/a/a1', image: 'http://c.saavncdn.com/a1_150x150.jpg', more_info: { artistMap: {} } }],
-        });
-      }
-      if (op === 'artist.getArtistMoreSong') {
-        return Response.json({ topSongs: { total: 1, songs: [SAMPLE_SONG] } });
-      }
-      if (op === 'artist.getArtistMoreAlbum') {
-        return Response.json({
-          topAlbums: {
-            total: 1,
-            albums: [
-              {
-                id: 'a1',
-                title: 'Artist Album',
-                type: 'album',
-                perma_url: 'https://www.jiosaavn.com/album/a/a1',
-                image: 'http://c.saavncdn.com/a1_150x150.jpg',
-                more_info: { song_count: '1', artistMap: { primary_artists: [], featured_artists: [], artists: [] } },
-              },
-            ],
-          },
-        });
-      }
-      if (op === 'song.getDetails') {
-        return Response.json({ songs: [SAMPLE_SONG] });
-      }
-      if (op === 'webradio.createEntityStation') {
-        const entityId = JSON.parse(u.searchParams.get('entity_id') || '[]')[0];
-        if (entityId === 'fail-station') return Response.json({});
-        return Response.json({ stationid: entityId === 'empty-station' ? 'st-empty' : 'st-ok' });
-      }
-      if (op === 'webradio.getSong') {
-        const sid = u.searchParams.get('stationid');
-        if (sid === 'st-empty') return Response.json({ stationid: 'st-empty' });
-        return Response.json({
-          stationid: 'st-ok',
-          0: { song: { ...SAMPLE_SONG, id: 'seed-1', title: 'Seed' } },
-          1: { song: { ...SAMPLE_SONG, id: 'rec-1', title: 'First &amp; Rec' } },
-          2: { song: { ...SAMPLE_SONG, id: 'rec-1', title: 'Dup Rec' } },
-        });
-      }
-      return Response.json({});
-    },
+    fetch: createGoldenCatalogFetch({
+      includeAutocompleteSections: true,
+      onSearchParams: (entry) => seenCalls.push(entry),
+    }),
   });
 
   const songSearch = await request('/api/search/songs?query=believer');
@@ -612,16 +388,16 @@ test('preserves Render compatibility catalog routes, bounds, and share-link vali
   assert.equal(songSearchJson.meta, undefined);
   assert.equal(songSearchJson.data.total, '42');
   assert.equal(songSearchJson.data.start, '0');
-  assert.equal(songSearchJson.data.results[0].name, 'A &amp;amp; B');
-  assert.equal(songSearchJson.data.results[0].duration, 120);
-  assert.deepEqual(Object.keys(songSearchJson.data.results[0].artists), ['primary', 'featured', 'all']);
+  assert.equal(songSearchJson.data.results[0].name, 'A &amp;amp; B &#039;26&#039;');
+  assert.equal(songSearchJson.data.results[0].duration, 185);
+  assert.deepEqual(Object.keys(songSearchJson.data.results[0].artists), ['primary', 'featured']);
   assert.equal(songSearchJson.data.results[0].downloadUrl.length, 5);
   assert.equal(seenCalls.at(-1).params.n, '10');
 
   const normSongSearch = await (await request('/api/search/songs?query=believer&format=normalized')).json();
   assert.deepEqual(normSongSearch.meta, { entitiesDecoded: true });
   assert.equal(normSongSearch.data.total, 42);
-  assert.equal(normSongSearch.data.results[0].name, 'A &amp; B');
+  assert.equal(normSongSearch.data.results[0].name, "A &amp; B '26'");
 
   // Legacy Render /api/songs/:id/suggestions parity vs format=normalized
   const failedStation = await request('/api/songs/fail-station/suggestions');
@@ -657,20 +433,20 @@ test('preserves Render compatibility catalog routes, bounds, and share-link vali
   const albumSearch = await albumSearchRes.json();
   assert.equal(albumSearch.data.total, 1);
   assert.equal(albumSearch.data.start, 0);
-  assert.equal(albumSearch.data.results[0].id, 'a1');
-  assert.equal(albumSearch.data.results[0].name, 'Album One');
-  assert.equal(albumSearch.data.results[0].url, 'https://www.jiosaavn.com/album/a/a1');
+  assert.equal(albumSearch.data.results[0].id, 'g-alb-1');
+  assert.equal(albumSearch.data.results[0].name, 'A &amp;amp; B Album');
+  assert.equal(albumSearch.data.results[0].url, 'https://www.jiosaavn.com/album/one/g-alb-1');
   assert.equal(albumSearch.data.results[0].image.length, 3);
-  assert.equal(albumSearch.data.results[0].artists.primary[0].id, 'ar1');
+  assert.equal(albumSearch.data.results[0].artists.primary[0].id, 'g-ar-1');
 
   const artistSearchRes = await request('/api/search/artists?query=test');
   assert.equal(artistSearchRes.status, 200);
   const artistSearch = await artistSearchRes.json();
-  assert.equal(artistSearch.data.total, 1);
-  assert.equal(artistSearch.data.start, 0);
-  assert.equal(artistSearch.data.results[0].id, 'ar1');
-  assert.equal(artistSearch.data.results[0].name, 'Artist');
-  assert.equal(artistSearch.data.results[0].url, 'https://www.jiosaavn.com/artist/a/ar1');
+  assert.equal(artistSearch.data.total, '7');
+  assert.equal(artistSearch.data.start, '0');
+  assert.equal(artistSearch.data.results[0].id, 'g-ar-1');
+  assert.equal(artistSearch.data.results[0].name, 'Tom &amp; Jerry');
+  assert.equal(artistSearch.data.results[0].url, 'https://www.jiosaavn.com/artist/tj/g-ar-1');
   assert.equal(artistSearch.data.results[0].image.length, 3);
 
   const playlistSearchRes = await request('/api/search/playlists?query=test');
@@ -678,30 +454,30 @@ test('preserves Render compatibility catalog routes, bounds, and share-link vali
   const playlistSearch = await playlistSearchRes.json();
   assert.equal(playlistSearch.data.total, 1);
   assert.equal(playlistSearch.data.start, 0);
-  assert.equal(playlistSearch.data.results[0].id, 'pl1');
-  assert.equal(playlistSearch.data.results[0].name, 'List');
-  assert.equal(playlistSearch.data.results[0].url, 'https://www.jiosaavn.com/featured/list/pl1');
+  assert.equal(playlistSearch.data.results[0].id, 'g-pl-1');
+  assert.equal(playlistSearch.data.results[0].name, 'Hits &amp; Mix');
+  assert.equal(playlistSearch.data.results[0].url, 'https://www.jiosaavn.com/featured/hits/g-pl-1');
   assert.equal(playlistSearch.data.results[0].image.length, 3);
 
-  const albumRes = await request('/api/albums?id=alb1');
+  const albumRes = await request('/api/albums?id=g-alb-1');
   assert.equal(albumRes.status, 200);
   const albumJson = await albumRes.json();
-  assert.equal(albumJson.data.id, 'alb1');
-  assert.equal(albumJson.data.name, 'Album');
-  assert.equal(albumJson.data.url, 'https://www.jiosaavn.com/album/a/alb1');
+  assert.equal(albumJson.data.id, 'g-alb-1');
+  assert.equal(albumJson.data.name, 'A &amp;amp; B Album');
+  assert.equal(albumJson.data.url, 'https://www.jiosaavn.com/album/one/g-alb-1');
   assert.equal(albumJson.data.image.length, 3);
-  assert.equal(albumJson.data.artists.primary[0].id, 'ar1');
-  assert.equal(albumJson.data.songs[0].id, 'track-01');
+  assert.equal(albumJson.data.artists.primary[0].id, 'g-ar-1');
+  assert.equal(albumJson.data.songs[0].id, 'g-song-1');
 
-  const playlistRes = await request('/api/playlists?id=pl1');
+  const playlistRes = await request('/api/playlists?id=g-pl-1');
   assert.equal(playlistRes.status, 200);
   const playlistJson = await playlistRes.json();
-  assert.equal(playlistJson.data.id, 'pl1');
-  assert.equal(playlistJson.data.name, 'Playlist');
-  assert.equal(playlistJson.data.url, 'https://www.jiosaavn.com/featured/pl/pl1');
+  assert.equal(playlistJson.data.id, 'g-pl-1');
+  assert.equal(playlistJson.data.name, 'Hits &amp; Mix');
+  assert.equal(playlistJson.data.url, 'https://www.jiosaavn.com/featured/hits/g-pl-1');
   assert.equal(playlistJson.data.image.length, 3);
-  assert.equal(playlistJson.data.artists[0].id, 'ar1');
-  assert.equal(playlistJson.data.songs[0].id, 'track-01');
+  assert.equal(playlistJson.data.artists[0].id, 'g-ar-1');
+  assert.equal(playlistJson.data.songs[0].id, 'g-song-1');
 
   assert.equal((await request('/api/playlists')).status, 400);
   assert.equal((await request('/api/playlists?link=https://evil.com/featured/x/pl1')).status, 400);
@@ -710,46 +486,46 @@ test('preserves Render compatibility catalog routes, bounds, and share-link vali
     200,
   );
 
-  for (const artistPath of ['/api/artists?id=ar1', '/api/artists/ar1']) {
+  for (const artistPath of ['/api/artists?id=g-ar-1', '/api/artists/g-ar-1']) {
     const artistRes = await request(artistPath);
     assert.equal(artistRes.status, 200);
     const artistJson = await artistRes.json();
-    assert.equal(artistJson.data.id, 'ar1');
-    assert.equal(artistJson.data.name, 'Artist');
-    assert.equal(artistJson.data.url, 'https://www.jiosaavn.com/artist/a/ar1');
+    assert.equal(artistJson.data.id, 'g-ar-1');
+    assert.equal(artistJson.data.name, 'Tom &amp; Jerry');
+    assert.equal(artistJson.data.url, 'https://www.jiosaavn.com/artist/tj/g-ar-1');
     assert.equal(artistJson.data.image.length, 3);
-    assert.equal(artistJson.data.topSongs[0].id, 'track-01');
-    assert.equal(artistJson.data.topAlbums[0].id, 'a1');
+    assert.equal(artistJson.data.topSongs[0].id, 'g-song-1');
+    assert.equal(artistJson.data.topAlbums[0].id, 'g-alb-1');
   }
 
-  const artistSongsRes = await request('/api/artists/ar1/songs');
+  const artistSongsRes = await request('/api/artists/g-ar-1/songs');
   assert.equal(artistSongsRes.status, 200);
   const artistSongs = await artistSongsRes.json();
   assert.equal(artistSongs.data.total, 1);
-  assert.equal(artistSongs.data.songs[0].id, 'track-01');
-  assert.equal(artistSongs.data.songs[0].name, 'Test &amp; Song');
+  assert.equal(artistSongs.data.songs[0].id, 'g-song-1');
+  assert.equal(artistSongs.data.songs[0].name, 'A &amp;amp; B &#039;26&#039;');
   assert.equal(artistSongs.data.songs[0].image.length, 3);
-  assert.equal(artistSongs.data.songs[0].url, 'https://www.jiosaavn.com/song/test/track-01');
-  assert.deepEqual(Object.keys(artistSongs.data.songs[0].artists), ['primary', 'featured', 'all']);
+  assert.equal(artistSongs.data.songs[0].url, 'https://www.jiosaavn.com/song/ab/g-song-1');
+  assert.deepEqual(Object.keys(artistSongs.data.songs[0].artists), ['primary', 'featured']);
 
-  const artistAlbumsRes = await request('/api/artists/ar1/albums');
+  const artistAlbumsRes = await request('/api/artists/g-ar-1/albums');
   assert.equal(artistAlbumsRes.status, 200);
   const artistAlbums = await artistAlbumsRes.json();
   assert.equal(artistAlbums.data.total, 1);
-  assert.equal(artistAlbums.data.albums[0].id, 'a1');
-  assert.equal(artistAlbums.data.albums[0].name, 'Artist Album');
+  assert.equal(artistAlbums.data.albums[0].id, 'g-alb-1');
+  assert.equal(artistAlbums.data.albums[0].name, 'A &amp;amp; B Album');
   assert.equal(artistAlbums.data.albums[0].image.length, 3);
-  assert.equal(artistAlbums.data.albums[0].url, 'https://www.jiosaavn.com/album/a/a1');
-  assert.deepEqual(Object.keys(artistAlbums.data.albums[0].artists), ['primary', 'featured', 'all']);
+  assert.equal(artistAlbums.data.albums[0].url, 'https://www.jiosaavn.com/album/one/g-alb-1');
+  assert.deepEqual(Object.keys(artistAlbums.data.albums[0].artists), []);
 
-  const songsByIdRes = await request('/api/songs?ids=track-01');
+  const songsByIdRes = await request('/api/songs?ids=g-song-1');
   assert.equal(songsByIdRes.status, 200);
   const songsById = await songsByIdRes.json();
-  assert.equal(songsById.data[0].id, 'track-01');
-  assert.equal(songsById.data[0].name, 'Test &amp; Song');
-  assert.equal(songsById.data[0].url, 'https://www.jiosaavn.com/song/test/track-01');
+  assert.equal(songsById.data[0].id, 'g-song-1');
+  assert.equal(songsById.data[0].name, 'A &amp;amp; B &#039;26&#039;');
+  assert.equal(songsById.data[0].url, 'https://www.jiosaavn.com/song/ab/g-song-1');
   assert.equal(songsById.data[0].image.length, 3);
-  assert.deepEqual(Object.keys(songsById.data[0].artists), ['primary', 'featured', 'all']);
+  assert.deepEqual(Object.keys(songsById.data[0].artists), ['primary', 'featured']);
   assert.equal((await request('/api/songs')).status, 400);
 
   // Upstream HTTP 200 { error } / { status: 'failure' } maps to 502 instead of 404 or 200 []
@@ -870,44 +646,6 @@ test('aborts 404/410 CDN challenges, rejects bodyless GET 206/200, omits missing
 });
 
 test('enforces exact legacy golden parity, format=normalized deltas, anonymous trending, and 502 schema drift rejection across all Render routes', async (t) => {
-  const goldenSongRaw = {
-    id: 'g-song-1',
-    title: 'A &amp;amp; B &#039;26&#39;',
-    type: 'song',
-    year: '2025',
-    perma_url: 'https://www.jiosaavn.com/song/ab/g-song-1',
-    image: 'http://c.saavncdn.com/1/song_150x150.jpg',
-    language: ' hindi ',
-    play_count: '420',
-    explicit_content: '1',
-    more_info: {
-      release_date: '2025-01-15',
-      duration: '185',
-      label: 'Label &amp; Co',
-      has_lyrics: 'true',
-      lyrics_id: 'lyr-1',
-      copyright_text: 'Copyright &amp; 2025',
-      album_id: 'g-alb-1',
-      album: 'Album &amp; One',
-      album_url: 'https://www.jiosaavn.com/album/one/g-alb-1',
-      encrypted_media_url: SAMPLE_ENCRYPTED,
-      artistMap: {
-        primary_artists: [
-          {
-            id: 'g-ar-1',
-            name: 'Tom &amp; Jerry',
-            role: 'singer',
-            image: 'http://c.saavncdn.com/1/ar_50x50.jpg',
-            type: 'artist',
-            perma_url: 'https://www.jiosaavn.com/artist/tj/g-ar-1',
-          },
-        ],
-        featured_artists: [],
-        // artists omitted intentionally to verify missing-vs-empty artist group parity
-      },
-    },
-  };
-
   const expectedImgs = (path) => [
     { quality: '50x50', url: `https://c.saavncdn.com/1/${path}_50x50.jpg` },
     { quality: '150x150', url: `https://c.saavncdn.com/1/${path}_150x150.jpg` },
@@ -930,7 +668,7 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
   });
   const expectedSong = (decode) => ({
     id: 'g-song-1',
-    name: decode ? "A &amp; B '26'" : 'A &amp;amp; B &#039;26&#39;',
+    name: decode ? "A &amp; B '26'" : GOLDEN_SONG_RAW.title,
     type: 'song',
     year: '2025',
     releaseDate: '2025-01-15',
@@ -958,184 +696,10 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
   const trendingCalls = [];
   const req = await startFixtureServer(t, {
     enableDiscovery: true,
-    fetch: async (url, init) => {
-      const u = new URL(url);
-      const op = u.searchParams.get('__call');
-      if (op === 'search.getResults') {
-        return Response.json({ total: '42', start: '0', results: [goldenSongRaw] });
-      }
-      if (op === 'autocomplete.get') {
-        return Response.json({
-          topquery: {
-            data: [
-              {
-                id: 'tq1',
-                title: 'A &amp;amp; B',
-                image: 'http://c.saavncdn.com/1/tq_150x150.jpg',
-                perma_url: 'https://www.jiosaavn.com/song/tq/tq1',
-                type: 'song',
-                description: 'Desc &amp; More',
-                more_info: { album: 'Alb &amp; 1', language: ' hindi ', primary_artists: 'A &amp; B', singers: 'A &amp; B' },
-              },
-            ],
-            position: 0,
-          },
-          songs: { data: [], position: 1 },
-          albums: { data: [], position: 2 },
-          artists: { data: [], position: 3 },
-          playlists: { data: [], position: 4 },
-        });
-      }
-      if (op === 'search.getAlbumResults') {
-        return Response.json({
-          total: 1,
-          start: 0,
-          results: [
-            {
-              id: 'g-alb-1',
-              title: 'A &amp;amp; B Album',
-              header_desc: 'Desc &amp; 1',
-              perma_url: 'https://www.jiosaavn.com/album/one/g-alb-1',
-              year: '2025',
-              type: 'album',
-              play_count: '50',
-              language: ' tamil ',
-              explicit_content: '0',
-              image: 'http://c.saavncdn.com/1/alb_150x150.jpg',
-              more_info: { artistMap: { primary_artists: goldenSongRaw.more_info.artistMap.primary_artists, featured_artists: [] } },
-            },
-          ],
-        });
-      }
-      if (op === 'search.getArtistResults') {
-        return Response.json({
-          total: '7',
-          start: '0',
-          results: [goldenSongRaw.more_info.artistMap.primary_artists[0]],
-        });
-      }
-      if (op === 'search.getPlaylistResults') {
-        return Response.json({
-          total: 1,
-          start: 0,
-          results: [
-            {
-              id: 'g-pl-1',
-              title: 'Hits &amp; Mix',
-              type: 'playlist',
-              image: 'http://c.saavncdn.com/1/pl_150x150.jpg',
-              perma_url: 'https://www.jiosaavn.com/featured/hits/g-pl-1',
-              explicit_content: '1',
-              more_info: { song_count: '10', language: ' hindi ' },
-            },
-          ],
-        });
-      }
-      if (op === 'song.getDetails') {
-        return Response.json({ songs: [goldenSongRaw] });
-      }
-      if (op === 'webapi.get' && u.searchParams.get('type') === 'song') {
-        return Response.json({ songs: [goldenSongRaw] });
-      }
-      if (op === 'content.getAlbumDetails' || (op === 'webapi.get' && u.searchParams.get('type') === 'album')) {
-        return Response.json({
-          id: 'g-alb-1',
-          title: 'A &amp;amp; B Album',
-          header_desc: 'Desc &amp; 1',
-          type: 'album',
-          year: '2025',
-          play_count: '50',
-          language: ' tamil ',
-          explicit_content: '0',
-          perma_url: 'https://www.jiosaavn.com/album/one/g-alb-1',
-          image: 'http://c.saavncdn.com/1/alb_150x150.jpg',
-          list: [goldenSongRaw],
-          more_info: { song_count: '1', artistMap: { primary_artists: goldenSongRaw.more_info.artistMap.primary_artists, featured_artists: [] } },
-        });
-      }
-      if (op === 'playlist.getDetails' || (op === 'webapi.get' && u.searchParams.get('type') === 'playlist')) {
-        return Response.json({
-          id: 'g-pl-1',
-          title: 'Hits &amp; Mix',
-          header_desc: 'Best &amp; Hits',
-          type: 'playlist',
-          year: '2025',
-          play_count: '99',
-          language: ' hindi ',
-          explicit_content: '0',
-          perma_url: 'https://www.jiosaavn.com/featured/hits/g-pl-1',
-          image: 'http://c.saavncdn.com/1/pl_150x150.jpg',
-          list_count: '1',
-          list: [goldenSongRaw],
-          more_info: { artists: goldenSongRaw.more_info.artistMap.primary_artists },
-        });
-      }
-      if (op === 'artist.getArtistPageDetails' || (op === 'webapi.get' && u.searchParams.get('type') === 'artist')) {
-        return Response.json({
-          artistId: 'g-ar-1',
-          name: 'Tom &amp; Jerry',
-          urls: { overview: 'https://www.jiosaavn.com/artist/tj/g-ar-1' },
-          type: 'artist',
-          follower_count: '12',
-          image: 'http://c.saavncdn.com/1/ar_50x50.jpg',
-          topSongs: [goldenSongRaw],
-          topAlbums: [
-            {
-              id: 'g-alb-1',
-              title: 'A &amp;amp; B Album',
-              header_desc: 'Desc &amp; 1',
-              type: 'album',
-              perma_url: 'https://www.jiosaavn.com/album/one/g-alb-1',
-              image: 'http://c.saavncdn.com/1/alb_150x150.jpg',
-              more_info: { song_count: '1', artistMap: {} },
-            },
-          ],
-          singles: [],
-          similarArtists: [],
-        });
-      }
-      if (op === 'artist.getArtistMoreSong') {
-        return Response.json({ topSongs: { total: 1, songs: [goldenSongRaw] } });
-      }
-      if (op === 'artist.getArtistMoreAlbum') {
-        return Response.json({
-          topAlbums: {
-            total: 1,
-            albums: [
-              {
-                id: 'g-alb-1',
-                title: 'A &amp;amp; B Album',
-                header_desc: 'Desc &amp; 1',
-                type: 'album',
-                language: ' tamil ',
-                perma_url: 'https://www.jiosaavn.com/album/one/g-alb-1',
-                image: 'http://c.saavncdn.com/1/alb_150x150.jpg',
-                more_info: { song_count: '1', artistMap: {} },
-              },
-            ],
-          },
-        });
-      }
-      if (op === 'webradio.createEntityStation') return Response.json({ stationid: 'st-g' });
-      if (op === 'webradio.getSong') {
-        return Response.json({ stationid: 'st-g', 0: { song: goldenSongRaw } });
-      }
-      if (op === 'content.getTrending') {
-        const lang = u.searchParams.get('entity_language');
-        trendingCalls.push({ op, lang, cookie: init?.headers?.cookie || null });
-        if (!lang) return Response.json({ error: 'entity_language required' }, { status: 400 });
-        return Response.json([{ ...goldenSongRaw, language: lang }]);
-      }
-      if (op === 'webapi.getLaunchData') {
-        trendingCalls.push({ op, lang: null, cookie: init?.headers?.cookie || null });
-        return Response.json({
-          new_trending: [goldenSongRaw],
-          top_playlists: [{ id: 'g-pl-1', title: 'Hits &amp; Mix', perma_url: '', image: '', language: 'hindi' }],
-          new_albums: [{ id: 'g-alb-1', title: 'Album &amp; One', perma_url: '', image: '', language: 'hindi' }],
-        });
-      }
-      return Response.json({});
-    },
+    fetch: createGoldenCatalogFetch({
+      songRaw: GOLDEN_SONG_RAW,
+      onTrendingCall: (entry) => trendingCalls.push(entry),
+    }),
   });
 
   // Exact golden parity checks (legacy vs format=normalized)

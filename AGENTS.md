@@ -13,3 +13,7 @@
 
 - **Project:** Run project commands from `m14u/` and follow the nearest subsystem instructions.
 - **Hosting paths:** Read [setup](docs/SETUP.md) before moving deployment inputs. GitHub workflows and the Render Blueprint stay at the repository root; their paths start with `m14u/` when resolved from the checkout root.
+
+## Verification
+
+- **Offline suites vs. live JioSaavn integration:** `pnpm test`, `node --test jiosaavn/test/*.test.mjs`, `node jiosaavn/scripts/diagnose-saavn.mjs --local`, and the deployment workflow's `node:24` read-only `--network none` Docker container tests run completely offline. Keep `pnpm test:live` separate and run it from `m14u/` only when verifying real JioSaavn upstream (`https://www.jiosaavn.com/api.php`) and CDN (`https://aac.saavncdn.com`) behavior after changes to JioSaavn API routes, adapters, live verifiers, or discovery client modules. See [`m14u/AGENTS.md`](m14u/AGENTS.md#verification).
