@@ -7,6 +7,7 @@ Read the relevant docs below and the nearest local `AGENTS.md` / `README.md` **b
 - **Android:** Read [the Android guide](../docs/CAPACITOR.md) for bridge contracts, APK builds, or media-session behavior. Keep TypeScript and Kotlin plugin contracts in sync. Check both browser and native paths when changing queue or transport behavior.
 - **Resolver:** Read [live resolver setup](../docs/LIVE-RESOLVER-SETUP.md) when changing bundle signing, delivery, or fallback.
 - **Setup:** Read [setup](../docs/SETUP.md) when changing build-time variables, local API routing, or deployments. Use the [JioSaavn guide](../docs/jiosaavn/README.md) to distinguish the search and audio services before changing either.
+- **JioSaavn:** Start at [the JioSaavn repair playbook](jiosaavn/AGENTS.md) (and [the unified JioSaavn README](jiosaavn/README.md)) when diagnosing, capturing, or repairing the unified JioSaavn service under `jiosaavn/`. During the `prepare` phase, legacy `jiosaavn/jiosaavn-api/` and `jiosaavn/render/` still serve live traffic while `jiosaavn/` stages for cutover.
 - **Maintenance:** Read [the maintenance guide](../docs/MAINTENANCE.md) when adding a feature across layers, changing a compatibility fallback, or handling credentials.
 
 ## Console testing
@@ -15,4 +16,4 @@ For new UI actions, add a corresponding `m14u.*` command. Preserve the `.getStat
 
 ## Verification
 
-Run `pnpm lint` and `pnpm typecheck` for TypeScript changes, `pnpm test:ui` for UI or player regressions, and `pnpm build` for bundling or runtime-entry changes. For changes to Android playback, also verify the affected behavior on a device; browser tests do not exercise the native bridge. Confirm that affected `README.md`, `docs/`, and `AGENTS.md` files match your changes before finishing. Report checks you could not run.
+Run `pnpm lint` and `pnpm typecheck` for TypeScript changes, `pnpm test:ui` for UI or player regressions, `pnpm test:catalog`, `pnpm test:resolver`, `pnpm test:resolver:smoke`, and `pnpm test:deploy` for Worker/resolver/CI changes, `node --test jiosaavn/test/*.test.mjs` and `node jiosaavn/scripts/diagnose-saavn.mjs --local` for unified JioSaavn changes (plus `node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/{search,audio}.test.mjs` while legacy roots remain active in `prepare`), and `pnpm build` for bundling or runtime-entry changes. For changes to Android playback, also verify the affected behavior on a device; browser tests do not exercise the native bridge. Confirm that affected `README.md`, `docs/`, and `AGENTS.md` files match your changes before finishing. Report checks you could not run.

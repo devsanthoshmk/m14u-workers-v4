@@ -1,0 +1,1442 @@
+import {
+  DEFAULT_VERCEL_DEADLINE_MS,
+  RequestValidationError,
+  UpstreamError,
+  cancelStreamNonBlocking,
+  createSaavnClient,
+  looksLikeCdnChallenge,
+  parseLanguageCsv,
+  readBoundedSnippet,
+} from './client.mjs';
+import { selectAudioCandidates } from './des.mjs';
+import {
+  hasOnlyContradictingTrendingItems,
+  isValidBrowseChartsPayload,
+  isValidBrowseModulePayload,
+  isValidTrendingPayload,
+  normalizeAlbum,
+  normalizeArtist,
+  normalizeBrowseResponse,
+  normalizeLegacyVercelSearchSongs,
+  normalizePlaylist,
+  normalizeSearch,
+  normalizeSearchAlbums,
+  normalizeSearchArtists,
+  normalizeSearchPlaylists,
+  normalizeSearchSongs,
+  normalizeSong,
+  normalizeTrendingResponse,
+} from './normalize.mjs';
+
+const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const ALLOWED_SHARE_HOSTS = new Set(['www.jiosaavn.com', 'jiosaavn.com', 'www.saavn.com', 'saavn.com']);
+const MAX_LINK_LENGTH = 512;
+const SORT_KEYS = new Set(['popularity', 'latest', 'alphabetical']);
+const SORT_ORDERS = new Set(['asc', 'desc']);
+const TRENDING_TYPES = new Set(['songs', 'playlists', 'albums']);
+const BROWSE_TYPES = new Set(['charts', 'moods', 'genres', 'featuredPlaylists']);
+const BASE_VERCEL_CAPABILITIES = ['search', 'audio', 'version'];
+const DISCOVERY_CAPABILITIES = ['suggestions', 'trending', 'browse'];
+const BASE_RENDER_CAPABILITIES = ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists'];
+const RENDER_DISCOVERY_CAPABILITIES = ['trending', 'browse'];
+
+function buildBaseHeaders(originProfile) {
+  const headers = {
+    'access-control-allow-origin': '*',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  };
+  if (originProfile === 'render') {
+    headers['access-control-expose-headers'] =
+      'Accept-Ranges, Content-Length, Content-Range, ETag, Last-Modified';
+  }
+  return headers;
+}
+
+function jsonResponse(status, payload, { method = 'GET', originProfile = 'vercel', extraHeaders = {} } = {}) {
+  const headers = {
+    ...buildBaseHeaders(originProfile),
+    'content-type': 'application/json; charset=utf-8',
+    ...extraHeaders,
+  };
+  return {
+    status,
+    headers,
+    body: method === 'HEAD' ? null : JSON.stringify(payload),
+  };
+}
+
+function emptyResponse(status, { originProfile = 'vercel', extraHeaders = {} } = {}) {
+  return {
+    status,
+    headers: {
+      ...buildBaseHeaders(originProfile),
+      ...extraHeaders,
+    },
+    body: null,
+  };
+}
+
+function parseBoundedInt(raw, { defaultValue, min, max, zeroToDefault = false }) {
+  if (raw === null || raw === undefined || raw === '') return defaultValue;
+  if (!/^-?\d+$/.test(String(raw).trim())) return null;
+  const num = Number(raw);
+  if (!Number.isSafeInteger(num) || num < min || num > max) return null;
+  if (zeroToDefault && num === 0) return defaultValue;
+  return num;
+}
+
+function parseOptionalBoundedInt(searchParams, key, options) {
+  const values = searchParams.getAll(key);
+  if (values.length === 0) return options.defaultValue;
+  if (values.length > 1) return null;
+  return parseBoundedInt(values[0], options);
+}
+
+/**
+ * Strictly parse a JioSaavn/Saavn share link into its entity token without
+ * fetching the supplied URL or accepting foreign hosts.
+ */
+export function parseShareLinkToken(rawLink, entityType) {
+  if (typeof rawLink !== 'string') return null;
+  const trimmed = rawLink.trim();
+  if (!trimmed || trimmed.length > MAX_LINK_LENGTH || /[\u0000-\u001f\u007f\s\\#]/.test(trimmed)) {
+    return null;
+  }
+  const authMatch = trimmed.match(/^https:\/\/([^/?#]+)(?:[/?]|$)/);
+  if (!authMatch || !ALLOWED_SHARE_HOSTS.has(authMatch[1])) {
+    return null;
+  }
+  const parsed = URL.parse(trimmed);
+  if (
+    !parsed ||
+    parsed.protocol !== 'https:' ||
+    !ALLOWED_SHARE_HOSTS.has(parsed.hostname) ||
+    parsed.username ||
+    parsed.password ||
+    parsed.port ||
+    parsed.hash
+  ) {
+    return null;
+  }
+
+  let match = null;
+  if (entityType === 'song') {
+    match = parsed.pathname.match(/^\/song\/[^/]+\/([A-Za-z0-9_-]{1,64})\/?$/);
+  } else if (entityType === 'album') {
+    match = parsed.pathname.match(/^\/album\/[^/]+\/([A-Za-z0-9_-]{1,64})\/?$/);
+  } else if (entityType === 'artist') {
+    match = parsed.pathname.match(/^\/artist\/[^/]+\/([A-Za-z0-9_-]{1,64})\/?$/);
+  } else if (entityType === 'playlist') {
+    match = parsed.pathname.match(/^\/(?:featured|s\/playlist)\/(?:[^/]+\/)+([A-Za-z0-9_-]{1,64})\/?$/);
+  }
+  return match ? match[1] : null;
+}
+
+function parseOriginFormTarget(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return null;
+  if (!rawUrl.startsWith('/') || rawUrl.startsWith('//') || rawUrl.includes('\\')) return null;
+  const qIdx = rawUrl.indexOf('?');
+  const hIdx = rawUrl.indexOf('#');
+  if (hIdx !== -1 && (qIdx === -1 || hIdx < qIdx)) return null;
+  const rawPath = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx);
+  const parsed = URL.parse(`http://localhost${rawUrl}`);
+  if (!parsed) return null;
+  return { rawPath, pathname: parsed.pathname, searchParams: parsed.searchParams };
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isEmptyEntityPayload(data) {
+  return (Array.isArray(data) && data.length === 0) || (isPlainObject(data) && Object.keys(data).length === 0);
+}
+
+function isValidEntityRow(candidate) {
+  return isPlainObject(candidate) && typeof candidate.id === 'string' && candidate.id.trim().length > 0;
+}
+
+function isEntityList(value) {
+  return Array.isArray(value) && value.every(isValidEntityRow);
+}
+
+function hasValidOptionalEntityLists(data, keys) {
+  return keys.every((key) => data[key] == null || isEntityList(data[key]));
+}
+
+function isValidArtistDetailsPayload(data) {
+  return (
+    isPlainObject(data) &&
+    (isValidEntityRow(data) || (typeof data.artistId === 'string' && data.artistId.trim().length > 0)) &&
+    hasValidOptionalEntityLists(data, ['topSongs', 'topAlbums', 'singles', 'similarArtists'])
+  );
+}
+
+function isExactLookupSong(candidate, id) {
+  return isPlainObject(candidate) && candidate.id === id;
+}
+
+function isValidSongDetailsPayload(data, queriedIds = []) {
+  if (isEmptyEntityPayload(data)) return true;
+  if (!isPlainObject(data)) return false;
+  if (queriedIds.some((id) => Object.hasOwn(data, id) && isExactLookupSong(data[id], id))) {
+    return true;
+  }
+  if (data.songs !== undefined) {
+    return isEntityList(data.songs);
+  }
+  return queriedIds.some((id) => Object.hasOwn(data, id) && isValidEntityRow(data[id]));
+}
+
+function isValidWebApiSongPayload(data) {
+  if (isEmptyEntityPayload(data)) return true;
+  if (!isPlainObject(data)) return false;
+  return isEntityList(data.songs);
+}
+
+function isValidSuggestionsPayload(raw) {
+  if (!isPlainObject(raw)) return false;
+  if (Object.keys(raw).length === 0) return true;
+  const hasStationId = typeof raw.stationid === 'string' && raw.stationid.trim().length > 0;
+  const numericKeys = Object.keys(raw).filter((key) => /^\d+$/.test(key));
+  if (!hasStationId && numericKeys.length === 0) return false;
+  return numericKeys.every((key) => {
+    const slot = raw[key];
+    if (slot === null) return true;
+    return isPlainObject(slot) && isValidEntityRow(slot.song);
+  });
+}
+
+function isValidAutocompletePayload(data) {
+  if (!isPlainObject(data)) return false;
+  const sectionKeys = ['topquery', 'songs', 'albums', 'artists', 'playlists'];
+  const sections = sectionKeys.map((key) => data[key]).filter((section) => section != null);
+  return sections.length > 0 && sections.every(
+    (section) => isEmptyEntityPayload(section) || (
+      isPlainObject(section) && (
+        isEntityList(section.data) || (Object.hasOwn(section, 'data') && section.data === null)
+      )
+    ),
+  );
+}
+
+function decodedPayload(data, decode) {
+  return decode ? { success: true, meta: { entitiesDecoded: true }, data } : { success: true, data };
+}
+
+export function resolveSongFromLookup(payload, id) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  if (Array.isArray(payload.songs)) {
+    const exact = payload.songs.find((item) => isExactLookupSong(item, id));
+    if (exact) return exact;
+  }
+  if (Object.hasOwn(payload, id)) {
+    const direct = payload[id];
+    if (isExactLookupSong(direct, id)) return direct;
+  }
+  return null;
+}
+
+function isAcceptableAudioProbe(response) {
+  if (response.status !== 200 && response.status !== 206) return false;
+  const ct = (response.headers?.get?.('content-type') || '').trim().toLowerCase();
+  if (!/^audio\//.test(ct)) {
+    return false;
+  }
+  if (response.status === 206) {
+    const contentRange = (response.headers?.get?.('content-range') || '').trim();
+    const match = contentRange.match(/^bytes 0-0\/(\d+|\*)$/i);
+    if (!match) return false;
+    if (match[1] !== '*' && Number(match[1]) < 1) return false;
+  }
+  return true;
+}
+
+async function hasAtLeastOneMediaByte(response, signal) {
+  if (!response?.body || typeof response.body.getReader !== 'function') {
+    await cancelStreamNonBlocking(response?.body);
+    return false;
+  }
+  if (signal?.aborted) {
+    await cancelStreamNonBlocking(response.body);
+    throw signal.reason || new UpstreamError('TIMEOUT', 'JioSaavn audio lookup timed out');
+  }
+  const reader = response.body.getReader();
+  let onAbort = null;
+  const abortPromise = signal
+    ? new Promise((_, reject) => {
+        onAbort = () => reject(signal.reason || new UpstreamError('TIMEOUT', 'JioSaavn audio lookup timed out'));
+        signal.addEventListener('abort', onAbort, { once: true });
+      })
+    : null;
+  try {
+    while (true) {
+      const readPromise = reader.read();
+      if (abortPromise) readPromise.catch(() => {});
+      const { done, value } = abortPromise
+        ? await Promise.race([readPromise, abortPromise])
+        : await readPromise;
+      if (done) return false;
+      if (value && value.byteLength >= 1) return true;
+    }
+  } finally {
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+    await cancelStreamNonBlocking(reader);
+    try {
+      reader.releaseLock();
+    } catch {
+      // Ignore if stream lock is already released.
+    }
+  }
+}
+
+function reconcileFrameworkId(frameworkParams, pathId) {
+  if (!frameworkParams || frameworkParams.id === undefined || frameworkParams.id === null) {
+    return true;
+  }
+  return typeof frameworkParams.id === 'string' && frameworkParams.id === pathId;
+}
+
+function mapStandardUpstreamError(error) {
+  if (error instanceof RequestValidationError) {
+    return { status: error.status, message: error.message };
+  }
+  if (error instanceof UpstreamError && error.code === 'TIMEOUT') {
+    return { status: 504, message: 'JioSaavn upstream timed out' };
+  }
+  return { status: 502, message: 'JioSaavn upstream unavailable' };
+}
+
+/**
+ * Create the unified origin-aware JioSaavn API router.
+ */
+export function createRouter({
+  mode = 'redirect',
+  originProfile = 'vercel',
+  commitSha = 'dev',
+  enableDiscovery = false,
+  capabilities = null,
+  client: injectedClient = null,
+  fetch: fetchImpl = null,
+  fetchMedia = null,
+  now = () => Date.now(),
+  deadlineMs = DEFAULT_VERCEL_DEADLINE_MS,
+  probeTimeoutMs = 3000,
+} = {}) {
+  const defaultCapabilities =
+    originProfile === 'render'
+      ? enableDiscovery
+        ? [...BASE_RENDER_CAPABILITIES, ...RENDER_DISCOVERY_CAPABILITIES]
+        : BASE_RENDER_CAPABILITIES
+      : enableDiscovery
+        ? [...BASE_VERCEL_CAPABILITIES, ...DISCOVERY_CAPABILITIES]
+        : BASE_VERCEL_CAPABILITIES;
+  const capabilitySet = new Set(Array.isArray(capabilities) ? capabilities : defaultCapabilities);
+  const client = injectedClient || createSaavnClient({ fetch: fetchImpl, now, deadlineMs });
+  const doFetchMedia = (...args) => (fetchMedia ?? fetchImpl ?? globalThis.fetch)(...args);
+
+  async function probeAudioCandidates(candidates, budget) {
+    for (const candidate of candidates) {
+      if (budget.remainingMs() <= 50) {
+        throw new UpstreamError('TIMEOUT', 'JioSaavn audio lookup timed out');
+      }
+      const probeDeadline = Math.min(probeTimeoutMs, budget.remainingMs());
+      const probeController = new AbortController();
+      const probeTimer = setTimeout(() => {
+        probeController.abort(new DOMException('Audio probe timed out', 'TimeoutError'));
+      }, probeDeadline);
+
+      let probeOutcome;
+      try {
+        probeOutcome = await budget.runWithAttemptSignal(async (attemptSignal) => {
+          const combined = AbortSignal.any([attemptSignal, probeController.signal]);
+          const response = await doFetchMedia(candidate.url, {
+            method: 'GET',
+            redirect: 'error',
+            headers: {
+              range: 'bytes=0-0',
+              'accept-encoding': 'identity',
+            },
+            signal: combined,
+          });
+          if (isAcceptableAudioProbe(response)) {
+            const hasByte = await hasAtLeastOneMediaByte(response, combined);
+            return hasByte ? { kind: 'ok' } : { kind: 'abort' };
+          }
+          // Check challenge markers/content-type before 404/410 bitrate fallback.
+          if (response.status === 404 || response.status === 410) {
+            const ct = (response.headers?.get?.('content-type') || '').trim().toLowerCase();
+            if (ct.includes('text/html')) {
+              await cancelStreamNonBlocking(response.body);
+              return { kind: 'abort' };
+            }
+            const snippet = await readBoundedSnippet(response, 4096, combined);
+            if (combined.aborted) {
+              throw combined.reason || new UpstreamError('TIMEOUT', 'JioSaavn audio lookup timed out');
+            }
+            if (looksLikeCdnChallenge(ct, snippet)) {
+              return { kind: 'abort' };
+            }
+            return { kind: 'fallback' };
+          }
+          await cancelStreamNonBlocking(response.body);
+          return { kind: 'abort' };
+        });
+      } catch (error) {
+        if (error instanceof UpstreamError && error.code === 'TIMEOUT') {
+          throw error;
+        }
+        if (error?.name === 'TimeoutError' || probeController.signal.aborted) {
+          throw new UpstreamError('TIMEOUT', 'JioSaavn audio lookup timed out');
+        }
+        // Never fall back across bitrate candidates on transport errors.
+        return null;
+      } finally {
+        clearTimeout(probeTimer);
+      }
+
+      if (probeOutcome.kind === 'ok') {
+        return candidate;
+      }
+      if (probeOutcome.kind === 'fallback') {
+        continue;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  async function resolveAudioLookup({ id, signal }) {
+    const budget = client.createBudget(deadlineMs, signal);
+    try {
+      const { data } = await client.call('song.getDetails', { pids: id }, { budget });
+      if (!isValidSongDetailsPayload(data, [id])) {
+        throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected song lookup payload shape');
+      }
+      const song = resolveSongFromLookup(data, id);
+      if (!song) {
+        return { kind: 'not_found' };
+      }
+      const candidates = selectAudioCandidates(song);
+      if (candidates.length === 0) {
+        return { kind: 'no_media' };
+      }
+      return { kind: 'ok', song, candidates, budget };
+    } catch (error) {
+      return { kind: 'error', error };
+    }
+  }
+
+  async function handleAudioRedirect({ id, method, signal }) {
+    const lookup = await resolveAudioLookup({ id, signal });
+    if (lookup.kind === 'not_found') {
+      return jsonResponse(404, { success: false, message: 'Song not found' }, { method, originProfile });
+    }
+    if (lookup.kind === 'no_media') {
+      return jsonResponse(502, { success: false, message: 'No playable audio URL' }, { method, originProfile });
+    }
+    if (lookup.kind === 'error') {
+      const err = lookup.error;
+      if (err instanceof UpstreamError) {
+        if (err.code === 'TIMEOUT') {
+          return jsonResponse(504, { success: false, message: 'JioSaavn audio lookup timed out' }, { method, originProfile });
+        }
+        if (err.code === 'RESPONSE_TOO_LARGE') {
+          return jsonResponse(502, { success: false, message: 'Upstream response too large' }, { method, originProfile });
+        }
+        if (err.code === 'HTTP_ERROR' || err.code === 'RATE_LIMITED' || err.code === 'CHALLENGE' || err.code === 'UPSTREAM_ERROR') {
+          return jsonResponse(502, { success: false, message: 'JioSaavn lookup failed' }, { method, originProfile });
+        }
+      }
+      return jsonResponse(502, { success: false, message: 'JioSaavn audio unavailable' }, { method, originProfile });
+    }
+
+    try {
+      const chosen = await probeAudioCandidates(lookup.candidates, lookup.budget);
+      if (!chosen) {
+        return jsonResponse(502, { success: false, message: 'No playable audio URL' }, { method, originProfile });
+      }
+      return emptyResponse(302, {
+        originProfile,
+        extraHeaders: { location: chosen.url },
+      });
+    } catch (error) {
+      if (error instanceof UpstreamError && error.code === 'TIMEOUT') {
+        return jsonResponse(504, { success: false, message: 'JioSaavn audio lookup timed out' }, { method, originProfile });
+      }
+      return jsonResponse(502, { success: false, message: 'JioSaavn audio unavailable' }, { method, originProfile });
+    }
+  }
+
+  async function handle({ method = 'GET', url, frameworkParams = null, signal = null } = {}) {
+    const upperMethod = String(method || 'GET').toUpperCase();
+
+    if (upperMethod === 'OPTIONS') {
+      return emptyResponse(204, {
+        originProfile,
+        extraHeaders: {
+          'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+          'access-control-allow-headers': 'Range, If-Range, Content-Type',
+          'access-control-max-age': '86400',
+        },
+      });
+    }
+
+    if (upperMethod !== 'GET' && upperMethod !== 'HEAD') {
+      return jsonResponse(
+        405,
+        { success: false, message: 'Method not allowed' },
+        { method: upperMethod, originProfile, extraHeaders: { allow: 'GET, HEAD, OPTIONS' } },
+      );
+    }
+
+    const parsedTarget = parseOriginFormTarget(url);
+    if (!parsedTarget && !(frameworkParams && typeof frameworkParams === 'object')) {
+      return jsonResponse(400, { success: false, message: 'Invalid request URL' }, { method: upperMethod, originProfile });
+    }
+
+    const rawPath = parsedTarget ? parsedTarget.rawPath : '';
+    const searchParams = parsedTarget ? parsedTarget.searchParams : new URLSearchParams();
+    if (!parsedTarget && frameworkParams) {
+      for (const [k, v] of Object.entries(frameworkParams)) {
+        if (typeof v === 'string') searchParams.set(k, v);
+      }
+    }
+
+    // 1. /api/version
+    if (rawPath === '/api/version') {
+      if (!capabilitySet.has('version')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      return jsonResponse(
+        200,
+        {
+          success: true,
+          data: {
+            contractVersion: 1,
+            commit: commitSha,
+            mode,
+            capabilities: [...capabilitySet],
+          },
+        },
+        { method: upperMethod, originProfile },
+      );
+    }
+
+    // 2. /api/search/songs
+    if (rawPath === '/api/search/songs') {
+      if (!capabilitySet.has('search')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      const queryValues = searchParams.getAll('query');
+      const query = queryValues.length === 1 ? queryValues[0].trim() : '';
+      const defaultLimit = originProfile === 'vercel' ? 20 : 10;
+      const limit = parseOptionalBoundedInt(searchParams, 'limit', {
+        defaultValue: defaultLimit,
+        min: originProfile === 'render' ? 0 : 1,
+        max: 100,
+        zeroToDefault: originProfile === 'render',
+      });
+      const page = parseOptionalBoundedInt(searchParams, 'page', {
+        defaultValue: 0,
+        min: 0,
+        max: 1000,
+      });
+      if (!query || query.length > 300 || limit === null || page === null) {
+        return jsonResponse(
+          400,
+          { success: false, message: 'Invalid search parameters' },
+          { method: upperMethod, originProfile },
+        );
+      }
+
+      const normalizedFormat = searchParams.get('format') === 'normalized';
+      try {
+        const { data } = await client.call('search.getResults', { q: query, p: page, n: limit }, { signal });
+        if (!isPlainObject(data) || !isEntityList(data.results)) {
+          return jsonResponse(
+            502,
+            { success: false, message: 'JioSaavn search unavailable' },
+            { method: upperMethod, originProfile },
+          );
+        }
+        if (normalizedFormat) {
+          const normalized = normalizeSearchSongs(data, limit, { decode: true, preserveTotals: false });
+          return jsonResponse(
+            200,
+            { success: true, meta: { entitiesDecoded: true }, data: normalized },
+            { method: upperMethod, originProfile },
+          );
+        }
+        if (originProfile === 'vercel') {
+          const legacyVercel = normalizeLegacyVercelSearchSongs(data, limit);
+          return jsonResponse(200, { success: true, data: legacyVercel }, { method: upperMethod, originProfile });
+        }
+        const legacyRender = normalizeSearchSongs(data, limit, { decode: false, preserveTotals: true });
+        return jsonResponse(200, { success: true, data: legacyRender }, { method: upperMethod, originProfile });
+      } catch {
+        return jsonResponse(
+          502,
+          { success: false, message: 'JioSaavn search unavailable' },
+          { method: upperMethod, originProfile },
+        );
+      }
+    }
+
+    // 3. /api/audio/:id
+    if (rawPath === '/api/audio' || rawPath.startsWith('/api/audio/') || (!rawPath && frameworkParams?.id !== undefined)) {
+      if (!capabilitySet.has('audio')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      let rawId = '';
+      if (rawPath === '/api/audio' || rawPath.startsWith('/api/audio/')) {
+        const match = rawPath.match(/^\/api\/audio\/([A-Za-z0-9_-]{1,64})$/);
+        if (!match) {
+          return jsonResponse(400, { success: false, message: 'Invalid song ID' }, { method: upperMethod, originProfile });
+        }
+        const pathId = match[1];
+        const explicitIds = searchParams.getAll('id');
+        if (explicitIds.length > 1 || (explicitIds.length === 1 && explicitIds[0] !== pathId)) {
+          return jsonResponse(400, { success: false, message: 'Invalid song ID' }, { method: upperMethod, originProfile });
+        }
+        if (!reconcileFrameworkId(frameworkParams, pathId)) {
+          return jsonResponse(400, { success: false, message: 'Invalid song ID' }, { method: upperMethod, originProfile });
+        }
+        rawId = pathId;
+      } else if (!rawPath && typeof frameworkParams?.id === 'string') {
+        rawId = frameworkParams.id;
+      }
+
+      if (!SAFE_ID_RE.test(rawId)) {
+        return jsonResponse(400, { success: false, message: 'Invalid song ID' }, { method: upperMethod, originProfile });
+      }
+
+      if (mode === 'redirect') {
+        return handleAudioRedirect({ id: rawId, method: upperMethod, signal });
+      }
+
+      // In relay mode, return resolved candidates descriptor so web.mjs can handle streaming relay
+      const lookup = await resolveAudioLookup({ id: rawId, signal });
+      return { status: 200, relayLookup: lookup, songId: rawId };
+    }
+
+    // 4. /api/songs
+    if (rawPath === '/api/songs') {
+      const idsRaw = searchParams.get('ids');
+      const linkRaw = searchParams.get('link');
+      if (searchParams.getAll('ids').length > 1 || searchParams.getAll('link').length > 1) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+      if (!idsRaw && !linkRaw) {
+        return jsonResponse(
+          400,
+          { success: false, message: 'Either song IDs or link is required' },
+          { method: upperMethod, originProfile },
+        );
+      }
+
+      const decode = searchParams.get('format') === 'normalized';
+      try {
+        if (linkRaw) {
+          const token = parseShareLinkToken(linkRaw, 'song');
+          if (!token) {
+            return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+          }
+          const { data } = await client.call('webapi.get', { token, type: 'song' }, { signal });
+          if (!isValidWebApiSongPayload(data)) {
+            throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected song payload shape');
+          }
+          if (!Array.isArray(data?.songs) || data.songs.length === 0) {
+            return jsonResponse(404, { success: false, message: 'song not found' }, { method: upperMethod, originProfile });
+          }
+          const songs = data.songs.map((song) => normalizeSong(song, { decode }));
+          return jsonResponse(
+            200,
+            decodedPayload(songs, decode),
+            { method: upperMethod, originProfile },
+          );
+        }
+
+        const ids = idsRaw.split(',').map((s) => s.trim());
+        if (ids.length === 0 || ids.length > 50 || ids.some((id) => !SAFE_ID_RE.test(id))) {
+          return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+        }
+        const uniqueIds = [...new Set(ids)];
+        const { data } = await client.call('song.getDetails', { pids: uniqueIds.join(',') }, { signal });
+        if (!isValidSongDetailsPayload(data, uniqueIds)) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected song lookup payload shape');
+        }
+        const matched = uniqueIds.map((id) => resolveSongFromLookup(data, id)).filter(Boolean);
+        if (matched.length === 0) {
+          return jsonResponse(404, { success: false, message: 'song not found' }, { method: upperMethod, originProfile });
+        }
+        const songs = matched.map((song) => normalizeSong(song, { decode }));
+        return jsonResponse(
+          200,
+          decodedPayload(songs, decode),
+          { method: upperMethod, originProfile },
+        );
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
+      }
+    }
+
+    // 5. /api/songs/:id/suggestions
+    if (rawPath.startsWith('/api/songs/') && rawPath.endsWith('/suggestions')) {
+      if (!capabilitySet.has('suggestions')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      const match = rawPath.match(/^\/api\/songs\/([A-Za-z0-9_-]{1,64})\/suggestions$/);
+      if (!match || !reconcileFrameworkId(frameworkParams, match[1])) {
+        return jsonResponse(400, { success: false, message: 'Invalid song ID' }, { method: upperMethod, originProfile });
+      }
+      const songId = match[1];
+      const limit = parseOptionalBoundedInt(searchParams, 'limit', {
+        defaultValue: 10,
+        min: originProfile === 'render' ? 0 : 1,
+        max: 50,
+        zeroToDefault: originProfile === 'render',
+      });
+      if (limit === null) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+
+      let languages = [];
+      try {
+        languages = parseLanguageCsv(searchParams);
+      } catch (error) {
+        return jsonResponse(400, { success: false, message: error.message }, { method: upperMethod, originProfile });
+      }
+
+      const decode = searchParams.get('format') === 'normalized';
+      const legacyRender = originProfile === 'render' && !decode;
+      const budget = client.createBudget(deadlineMs, signal);
+      try {
+        let stationRes;
+        try {
+          stationRes = await client.call(
+            'webradio.createEntityStation',
+            {
+              entity_id: JSON.stringify([encodeURIComponent(songId)]),
+              entity_type: 'queue',
+            },
+            { budget, languages },
+          );
+        } catch (error) {
+          if (legacyRender && error instanceof UpstreamError && error.code === 'HTTP_ERROR') {
+            return jsonResponse(
+              500,
+              { success: false, message: 'could not create station' },
+              { method: upperMethod, originProfile },
+            );
+          }
+          throw error;
+        }
+        const stationId = stationRes?.data?.stationid;
+        if (typeof stationId !== 'string' || !stationId.trim()) {
+          if (legacyRender) {
+            return jsonResponse(
+              500,
+              { success: false, message: 'could not create station' },
+              { method: upperMethod, originProfile },
+            );
+          }
+          return jsonResponse(
+            502,
+            { success: false, message: 'JioSaavn upstream unavailable' },
+            { method: upperMethod, originProfile },
+          );
+        }
+
+        let suggestionsRes;
+        try {
+          suggestionsRes = await client.call(
+            'webradio.getSong',
+            {
+              stationid: stationId,
+              k: limit,
+            },
+            { budget, languages },
+          );
+        } catch (error) {
+          if (legacyRender && error instanceof UpstreamError && error.code === 'HTTP_ERROR') {
+            return jsonResponse(
+              404,
+              { success: false, message: 'no suggestions found for the given song' },
+              { method: upperMethod, originProfile },
+            );
+          }
+          throw error;
+        }
+        const raw = suggestionsRes?.data;
+        if (!isValidSuggestionsPayload(raw)) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected song suggestions payload shape');
+        }
+
+        if (legacyRender) {
+          const songs = [];
+          for (const [key, entry] of Object.entries(raw)) {
+            if (key === 'stationid' || !entry || typeof entry !== 'object') continue;
+            const candidate = entry.song;
+            if (!candidate || typeof candidate !== 'object') continue;
+            songs.push(normalizeSong(candidate, { decode: false }));
+            if (songs.length >= limit) break;
+          }
+          return jsonResponse(200, { success: true, data: songs }, { method: upperMethod, originProfile });
+        }
+
+        const seenIds = new Set([songId]);
+        const songs = [];
+        for (const [key, entry] of Object.entries(raw)) {
+          if (key === 'stationid' || !entry || typeof entry !== 'object') continue;
+          const candidate = entry.song;
+          if (!candidate || typeof candidate !== 'object' || typeof candidate.id !== 'string' || !candidate.id) {
+            continue;
+          }
+          if (seenIds.has(candidate.id)) continue;
+          seenIds.add(candidate.id);
+          songs.push(normalizeSong(candidate, { decode }));
+          if (songs.length >= limit) break;
+        }
+
+        if (songs.length === 0) {
+          return jsonResponse(
+            404,
+            { success: false, message: 'no suggestions found for the given song' },
+            { method: upperMethod, originProfile },
+          );
+        }
+
+        return jsonResponse(
+          200,
+          decode ? { success: true, meta: { entitiesDecoded: true }, data: songs } : { success: true, data: songs },
+          { method: upperMethod, originProfile },
+        );
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
+      }
+    }
+
+    // 6. /api/songs/:id
+    if (rawPath.startsWith('/api/songs/')) {
+      const match = rawPath.match(/^\/api\/songs\/([A-Za-z0-9_-]{1,64})$/);
+      if (!match || !reconcileFrameworkId(frameworkParams, match[1])) {
+        return jsonResponse(400, { success: false, message: 'Invalid song ID' }, { method: upperMethod, originProfile });
+      }
+      const songId = match[1];
+      const decode = searchParams.get('format') === 'normalized';
+      try {
+        const { data } = await client.call('song.getDetails', { pids: songId }, { signal });
+        if (!isValidSongDetailsPayload(data, [songId])) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected song lookup payload shape');
+        }
+        const matched = resolveSongFromLookup(data, songId);
+        if (!matched) {
+          return jsonResponse(404, { success: false, message: 'song not found' }, { method: upperMethod, originProfile });
+        }
+        const songs = [normalizeSong(matched, { decode })];
+        return jsonResponse(
+          200,
+          decodedPayload(songs, decode),
+          { method: upperMethod, originProfile },
+        );
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
+      }
+    }
+
+    // 7. /api/trending
+    if (rawPath === '/api/trending') {
+      if (!capabilitySet.has('trending')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      let languages;
+      try {
+        languages = parseLanguageCsv(searchParams);
+      } catch (error) {
+        return jsonResponse(400, { success: false, message: error.message }, { method: upperMethod, originProfile });
+      }
+      const typeValues = searchParams.getAll('type');
+      if (typeValues.length > 1) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+      const type = typeValues[0] || null;
+      if (type !== null && !TRENDING_TYPES.has(type)) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+
+      const entityTypeMap = { songs: 'song', playlists: 'playlist', albums: 'album' };
+      const budget = client.createBudget(deadlineMs, signal);
+
+      try {
+        if (languages.length === 0) {
+          const launchRes = await client.call('webapi.getLaunchData', {}, { budget, languages: [] });
+          if (!isValidBrowseModulePayload(launchRes.data)) {
+            throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected launch data payload shape');
+          }
+          const data = normalizeTrendingResponse({
+            trendingPayloads: [],
+            launchData: launchRes.data,
+            languages: [],
+            requestedLanguages: [],
+            failedLanguages: [],
+            type,
+          });
+          return jsonResponse(
+            200,
+            { success: true, meta: { entitiesDecoded: true }, data },
+            { method: upperMethod, originProfile },
+          );
+        }
+
+        const settled = await Promise.allSettled(
+          languages.map(async (lang) => {
+            const params = { entity_language: lang };
+            if (type) params.entity_type = entityTypeMap[type];
+            const res = await client.call('content.getTrending', params, {
+              budget,
+              languages: [lang],
+            });
+            if (!isValidTrendingPayload(res.data)) {
+              throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected trending payload shape');
+            }
+            if (hasOnlyContradictingTrendingItems(res.data, lang)) {
+              throw new UpstreamError('INVALID_PAYLOAD', 'Trending payload language mismatch');
+            }
+            return { language: lang, payload: res.data };
+          }),
+        );
+
+        const trendingPayloads = [];
+        const succeededLanguages = [];
+        const failedLanguages = [];
+        let firstError = null;
+        for (let i = 0; i < settled.length; i++) {
+          const item = settled[i];
+          const targetLang = languages[i];
+          if (item.status === 'fulfilled') {
+            trendingPayloads.push(item.value);
+            succeededLanguages.push(item.value.language);
+          } else {
+            failedLanguages.push(targetLang);
+            if (!firstError) firstError = item.reason;
+          }
+        }
+
+        if (trendingPayloads.length === 0) {
+          throw firstError || new UpstreamError('INVALID_PAYLOAD', 'Unexpected trending payload shape');
+        }
+
+        let launchData = null;
+        const normalizedPreview = normalizeTrendingResponse({
+          trendingPayloads,
+          languages: succeededLanguages,
+          requestedLanguages: languages,
+          failedLanguages,
+          type,
+        });
+        const hasAnyItems =
+          normalizedPreview.songs.length > 0 ||
+          normalizedPreview.playlists.length > 0 ||
+          normalizedPreview.albums.length > 0;
+
+        if (!hasAnyItems) {
+          const launchRes = await client.call('webapi.getLaunchData', {}, { budget, languages: succeededLanguages });
+          if (!isValidBrowseModulePayload(launchRes.data)) {
+            throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected launch data payload shape');
+          }
+          launchData = launchRes.data;
+        }
+
+        const data = launchData
+          ? normalizeTrendingResponse({
+              trendingPayloads,
+              launchData,
+              languages: succeededLanguages,
+              requestedLanguages: languages,
+              failedLanguages,
+              type,
+            })
+          : normalizedPreview;
+
+        return jsonResponse(
+          200,
+          { success: true, meta: { entitiesDecoded: true }, data },
+          { method: upperMethod, originProfile },
+        );
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
+      }
+    }
+
+    // 8. /api/browse
+    if (rawPath === '/api/browse') {
+      if (!capabilitySet.has('browse')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      let languages;
+      try {
+        languages = parseLanguageCsv(searchParams);
+      } catch (error) {
+        return jsonResponse(400, { success: false, message: error.message }, { method: upperMethod, originProfile });
+      }
+      const typeValues = searchParams.getAll('type');
+      if (typeValues.length > 1) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+      const type = typeValues[0] || null;
+      if (type !== null && !BROWSE_TYPES.has(type)) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+
+      const budget = client.createBudget(deadlineMs, signal);
+      try {
+        const needCharts = !type || type === 'charts';
+        const needLaunchOrModules = !type || type !== 'charts';
+        const needBrowseModules = !type || type === 'moods' || type === 'genres' || type === 'featuredPlaylists';
+
+        const [launchRes, modulesRes, chartsRes] = await Promise.allSettled([
+          needLaunchOrModules ? client.call('webapi.getLaunchData', {}, { budget, languages }) : Promise.resolve(null),
+          needBrowseModules ? client.call('content.getBrowseModules', {}, { budget, languages }) : Promise.resolve(null),
+          needCharts ? client.call('content.getCharts', {}, { budget, languages }) : Promise.resolve(null),
+        ]);
+
+        const launchData = launchRes.status === 'fulfilled' && launchRes.value ? launchRes.value.data : null;
+        const browseModules = modulesRes.status === 'fulfilled' && modulesRes.value ? modulesRes.value.data : null;
+        const chartsData = chartsRes.status === 'fulfilled' && chartsRes.value ? chartsRes.value.data : null;
+
+        if (needLaunchOrModules && launchRes.status === 'fulfilled' && !isValidBrowseModulePayload(launchData)) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Malformed browse launch data');
+        }
+        const isEmptyPlainObj =
+          Boolean(browseModules) &&
+          typeof browseModules === 'object' &&
+          !Array.isArray(browseModules) &&
+          Object.keys(browseModules).length === 0;
+        if (
+          needBrowseModules &&
+          modulesRes.status === 'fulfilled' &&
+          !(isEmptyPlainObj && launchData) &&
+          !isValidBrowseModulePayload(browseModules)
+        ) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Malformed browse modules');
+        }
+        if (needCharts && chartsRes.status === 'fulfilled' && !isValidBrowseChartsPayload(chartsData)) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Malformed browse charts');
+        }
+
+        const failedSubCall =
+          (needLaunchOrModules && launchRes.status === 'rejected' && launchRes.reason) ||
+          (needBrowseModules && modulesRes.status === 'rejected' && modulesRes.reason) ||
+          (needCharts && chartsRes.status === 'rejected' && chartsRes.reason) ||
+          null;
+        if (failedSubCall) {
+          throw failedSubCall;
+        }
+
+        if (!launchData && !browseModules && !chartsData) {
+          throw new UpstreamError('NETWORK_ERROR', 'JioSaavn upstream unavailable');
+        }
+
+        const data = normalizeBrowseResponse({
+          launchData,
+          browseModules,
+          chartsData,
+          languages,
+          type,
+        });
+
+        return jsonResponse(
+          200,
+          { success: true, meta: { entitiesDecoded: true }, data },
+          { method: upperMethod, originProfile },
+        );
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
+      }
+    }
+
+    // Render-only compatibility catalog routes below (404 on Vercel).
+    if (originProfile !== 'render') {
+      return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+    }
+
+    const decode = searchParams.get('format') === 'normalized';
+
+    // 9. /api/search
+    if (rawPath === '/api/search') {
+      if (!capabilitySet.has('search')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      const queryValues = searchParams.getAll('query');
+      const query = queryValues.length === 1 ? queryValues[0].trim() : '';
+      if (!query || query.length > 300) {
+        return jsonResponse(400, { success: false, message: 'Invalid search parameters' }, { method: upperMethod, originProfile });
+      }
+      try {
+        const { data } = await client.call('autocomplete.get', { query }, { signal });
+        if (!isValidAutocompletePayload(data)) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected search payload shape');
+        }
+        return jsonResponse(
+          200,
+          decodedPayload(normalizeSearch(data, { decode }), decode),
+          { method: upperMethod, originProfile },
+        );
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
+      }
+    }
+
+    // 10. /api/search/albums, /api/search/artists, /api/search/playlists
+    if (rawPath === '/api/search/albums' || rawPath === '/api/search/artists' || rawPath === '/api/search/playlists') {
+      if (!capabilitySet.has('search')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      const queryValues = searchParams.getAll('query');
+      const query = queryValues.length === 1 ? queryValues[0].trim() : '';
+      const page = parseOptionalBoundedInt(searchParams, 'page', { defaultValue: 0, min: 0, max: 1000 });
+      const limit = parseOptionalBoundedInt(searchParams, 'limit', {
+        defaultValue: 10,
+        min: 0,
+        max: 100,
+        zeroToDefault: true,
+      });
+      if (!query || query.length > 300 || page === null || limit === null) {
+        return jsonResponse(400, { success: false, message: 'Invalid search parameters' }, { method: upperMethod, originProfile });
+      }
+
+      const opMap = {
+        '/api/search/albums': ['search.getAlbumResults', normalizeSearchAlbums],
+        '/api/search/artists': ['search.getArtistResults', normalizeSearchArtists],
+        '/api/search/playlists': ['search.getPlaylistResults', normalizeSearchPlaylists],
+      };
+      const [operation, normalizer] = opMap[rawPath];
+      try {
+        const { data } = await client.call(operation, { q: query, p: page, n: limit }, { signal });
+        if (!isPlainObject(data) || !isEntityList(data.results)) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected search results payload shape');
+        }
+        return jsonResponse(
+          200,
+          decodedPayload(normalizer(data, limit, { decode }), decode),
+          { method: upperMethod, originProfile },
+        );
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
+      }
+    }
+
+    // 11. /api/albums
+    if (rawPath === '/api/albums') {
+      if (!capabilitySet.has('albums')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      const idRaw = searchParams.get('id');
+      const linkRaw = searchParams.get('link');
+      if (searchParams.getAll('id').length > 1 || searchParams.getAll('link').length > 1) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+      if (!idRaw && !linkRaw) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+      try {
+        let data;
+        if (linkRaw) {
+          const token = parseShareLinkToken(linkRaw, 'album');
+          if (!token) {
+            return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+          }
+          ({ data } = await client.call('webapi.get', { token, type: 'album' }, { signal }));
+        } else {
+          const id = idRaw.trim();
+          if (!SAFE_ID_RE.test(id)) {
+            return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+          }
+          ({ data } = await client.call('content.getAlbumDetails', { albumid: id }, { signal }));
+        }
+        if (isEmptyEntityPayload(data)) {
+          return jsonResponse(404, { success: false, message: 'album not found' }, { method: upperMethod, originProfile });
+        }
+        if (!isValidEntityRow(data) || (data.list != null && !isEntityList(data.list))) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected album payload shape');
+        }
+        return jsonResponse(
+          200,
+          decodedPayload(normalizeAlbum(data, { decode }), decode),
+          { method: upperMethod, originProfile },
+        );
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
+      }
+    }
+
+    // 12. /api/playlists
+    if (rawPath === '/api/playlists') {
+      if (!capabilitySet.has('playlists')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      const idRaw = searchParams.get('id');
+      const linkRaw = searchParams.get('link');
+      if (searchParams.getAll('id').length > 1 || searchParams.getAll('link').length > 1) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+      if (!idRaw && !linkRaw) {
+        return jsonResponse(
+          400,
+          { success: false, message: 'Either playlist ID or link is required' },
+          { method: upperMethod, originProfile },
+        );
+      }
+      const page = parseOptionalBoundedInt(searchParams, 'page', { defaultValue: 0, min: 0, max: 1000 });
+      const limit = parseOptionalBoundedInt(searchParams, 'limit', {
+        defaultValue: 10,
+        min: 0,
+        max: 100,
+        zeroToDefault: true,
+      });
+      if (page === null || limit === null) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+      try {
+        let data;
+        if (linkRaw) {
+          const token = parseShareLinkToken(linkRaw, 'playlist');
+          if (!token) {
+            return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+          }
+          ({ data } = await client.call('webapi.get', { token, n: limit, p: page, type: 'playlist' }, { signal }));
+        } else {
+          const id = idRaw.trim();
+          if (!SAFE_ID_RE.test(id)) {
+            return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+          }
+          ({ data } = await client.call('playlist.getDetails', { listid: id, n: limit, p: page }, { signal }));
+        }
+        if (isEmptyEntityPayload(data)) {
+          return jsonResponse(404, { success: false, message: 'playlist not found' }, { method: upperMethod, originProfile });
+        }
+        if (!isValidEntityRow(data) || (data.list != null && !isEntityList(data.list))) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected playlist payload shape');
+        }
+        const playlist = normalizePlaylist(data, { decode });
+        const sliced = {
+          ...playlist,
+          songCount: playlist.songs?.length || null,
+          songs: playlist.songs?.slice(0, limit) || [],
+        };
+        return jsonResponse(200, decodedPayload(sliced, decode), { method: upperMethod, originProfile });
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
+      }
+    }
+
+    // 13. /api/artists (collection)
+    if (rawPath === '/api/artists') {
+      if (!capabilitySet.has('artists')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      const idRaw = searchParams.get('id');
+      const linkRaw = searchParams.get('link');
+      if (searchParams.getAll('id').length > 1 || searchParams.getAll('link').length > 1) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+      if (!idRaw && !linkRaw) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+      const page = parseOptionalBoundedInt(searchParams, 'page', { defaultValue: 0, min: 0, max: 1000 });
+      const songCount = parseOptionalBoundedInt(searchParams, 'songCount', { defaultValue: 10, min: 0, max: 100, zeroToDefault: true });
+      const albumCount = parseOptionalBoundedInt(searchParams, 'albumCount', { defaultValue: 10, min: 0, max: 100, zeroToDefault: true });
+      const sortBy = searchParams.get('sortBy') || 'popularity';
+      const sortOrder = searchParams.get('sortOrder') || 'asc';
+      if (page === null || songCount === null || albumCount === null || !SORT_KEYS.has(sortBy) || !SORT_ORDERS.has(sortOrder)) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+      try {
+        let data;
+        if (linkRaw) {
+          const token = parseShareLinkToken(linkRaw, 'artist');
+          if (!token) {
+            return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+          }
+          ({ data } = await client.call(
+            'webapi.get',
+            { token, type: 'artist', n_song: songCount, n_album: albumCount, page, sort_order: sortOrder, category: sortBy },
+            { signal },
+          ));
+        } else {
+          const id = idRaw.trim();
+          if (!SAFE_ID_RE.test(id)) {
+            return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+          }
+          ({ data } = await client.call(
+            'artist.getArtistPageDetails',
+            { artistId: id, n_song: songCount, n_album: albumCount, page, sort_order: sortOrder, category: sortBy },
+            { signal },
+          ));
+        }
+        if (isEmptyEntityPayload(data)) {
+          return jsonResponse(404, { success: false, message: 'artist not found' }, { method: upperMethod, originProfile });
+        }
+        if (!isValidArtistDetailsPayload(data)) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected artist payload shape');
+        }
+        return jsonResponse(
+          200,
+          decodedPayload(normalizeArtist(data, { decode }), decode),
+          { method: upperMethod, originProfile },
+        );
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
+      }
+    }
+
+    // 14. /api/artists/:id/songs & /api/artists/:id/albums
+    if (rawPath.startsWith('/api/artists/') && (rawPath.endsWith('/songs') || rawPath.endsWith('/albums'))) {
+      if (!capabilitySet.has('artists')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      const isSongs = rawPath.endsWith('/songs');
+      const match = isSongs
+        ? rawPath.match(/^\/api\/artists\/([A-Za-z0-9_-]{1,64})\/songs$/)
+        : rawPath.match(/^\/api\/artists\/([A-Za-z0-9_-]{1,64})\/albums$/);
+      const artistId = match ? match[1] : null;
+      const page = parseOptionalBoundedInt(searchParams, 'page', { defaultValue: 0, min: 0, max: 1000 });
+      const sortBy = searchParams.get('sortBy') || 'popularity';
+      const sortOrder = searchParams.get('sortOrder') || 'desc';
+      if (!artistId || page === null || !SORT_KEYS.has(sortBy) || !SORT_ORDERS.has(sortOrder)) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+
+      try {
+        if (isSongs) {
+          const { data } = await client.call(
+            'artist.getArtistMoreSong',
+            { artistId, page, sort_order: sortOrder, category: sortBy },
+            { signal },
+          );
+          if (isEmptyEntityPayload(data)) {
+            return jsonResponse(404, { success: false, message: 'artist songs not found' }, { method: upperMethod, originProfile });
+          }
+          if (
+            !isPlainObject(data) ||
+            !isPlainObject(data.topSongs) ||
+            (data.topSongs.songs !== undefined && !isEntityList(data.topSongs.songs))
+          ) {
+            throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected artist songs payload shape');
+          }
+          return jsonResponse(
+            200,
+            decodedPayload(
+              {
+                total: Number(data.topSongs.total || 0),
+                songs: Array.isArray(data.topSongs.songs)
+                  ? data.topSongs.songs.map((s) => normalizeSong(s, { decode }))
+                  : [],
+              },
+              decode,
+            ),
+            { method: upperMethod, originProfile },
+          );
+        }
+
+        const { data } = await client.call(
+          'artist.getArtistMoreAlbum',
+          { artistId, page, sort_order: sortOrder, category: sortBy },
+          { signal },
+        );
+        if (isEmptyEntityPayload(data)) {
+          return jsonResponse(404, { success: false, message: 'artist albums not found' }, { method: upperMethod, originProfile });
+        }
+        if (
+          !isPlainObject(data) ||
+          !isPlainObject(data.topAlbums) ||
+          (data.topAlbums.albums !== undefined && !isEntityList(data.topAlbums.albums))
+        ) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected artist albums payload shape');
+        }
+        return jsonResponse(
+          200,
+          decodedPayload(
+            {
+              total: Number(data.topAlbums.total || 0),
+              albums: Array.isArray(data.topAlbums.albums)
+                ? data.topAlbums.albums.map((a) => normalizeAlbum(a, { decode }))
+                : [],
+            },
+            decode,
+          ),
+          { method: upperMethod, originProfile },
+        );
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
+      }
+    }
+
+    // 15. /api/artists/:id
+    if (rawPath.startsWith('/api/artists/')) {
+      if (!capabilitySet.has('artists')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
+      const match = rawPath.match(/^\/api\/artists\/([A-Za-z0-9_-]{1,64})$/);
+      const artistId = match ? match[1] : null;
+      const page = parseOptionalBoundedInt(searchParams, 'page', { defaultValue: 0, min: 0, max: 1000 });
+      const songCount = parseOptionalBoundedInt(searchParams, 'songCount', { defaultValue: 10, min: 0, max: 100, zeroToDefault: true });
+      const albumCount = parseOptionalBoundedInt(searchParams, 'albumCount', { defaultValue: 10, min: 0, max: 100, zeroToDefault: true });
+      const sortBy = searchParams.get('sortBy') || 'popularity';
+      const sortOrder = searchParams.get('sortOrder') || 'asc';
+      if (
+        !artistId ||
+        page === null ||
+        songCount === null ||
+        albumCount === null ||
+        !SORT_KEYS.has(sortBy) ||
+        !SORT_ORDERS.has(sortOrder)
+      ) {
+        return jsonResponse(400, { success: false, message: 'Invalid request parameters' }, { method: upperMethod, originProfile });
+      }
+
+      try {
+        const { data } = await client.call(
+          'artist.getArtistPageDetails',
+          { artistId, page, n_song: songCount, n_album: albumCount, sort_order: sortOrder, category: sortBy },
+          { signal },
+        );
+        if (isEmptyEntityPayload(data)) {
+          return jsonResponse(404, { success: false, message: 'artist not found' }, { method: upperMethod, originProfile });
+        }
+        if (!isValidArtistDetailsPayload(data)) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected artist payload shape');
+        }
+        return jsonResponse(
+          200,
+          decodedPayload(normalizeArtist(data, { decode }), decode),
+          { method: upperMethod, originProfile },
+        );
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
+      }
+    }
+
+    return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+  }
+
+  return {
+    handle,
+    resolveAudioLookup,
+    client,
+  };
+}

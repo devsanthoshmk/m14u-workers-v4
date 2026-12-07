@@ -214,7 +214,7 @@ test('switching providers cancels the previous search and normalizes JioSaavn re
     assert.equal(requests[0].signal.aborted, true);
     assert.deepEqual(state().results, []);
     const next = state().search('music');
-    assert.equal(requests[1].url, 'https://saavn.example.test/api/search/songs?query=music');
+    assert.equal(requests[1].url, 'https://saavn.example.test/api/search/songs?query=music&format=normalized');
     assert.match(requests[2].url, /catalog=youtube&f=song$/);
     requests[1].resolve(Response.json({ success: true, data: { results: [{ id: 'track-01', name: 'Song', language: 'Tamil' }] } }));
     await next;
@@ -473,6 +473,9 @@ test('JioSaavn recommendations preserve symmetric artist credits, dedupe IDs acr
 
     t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
         const url = new URL(input, 'https://example.test');
+        if (url.pathname === '/api/version') {
+            return new Response(null, { status: 404 });
+        }
         requests.push({ url: url.href, pathname: url.pathname, search: Object.fromEntries(url.searchParams) });
         if (mode === 'fast' && url.hostname === 'saavn.example.test' && url.pathname === '/api/search/songs') {
             if (url.searchParams.get('query') === 'Sabrina Carpenter') {
@@ -581,7 +584,7 @@ test('JioSaavn recommendations preserve symmetric artist credits, dedupe IDs acr
         controller.signal,
     );
     assert.deepEqual(fastPath.map(song => song.id), ['jiosaavn:one', 'jiosaavn:two', 'jiosaavn:live']);
-    assert.deepEqual(requests[0].search, { query: 'Sabrina Carpenter', limit: '20' });
+    assert.deepEqual(requests[0].search, { query: 'Sabrina Carpenter', limit: '20', format: 'normalized' });
 
     const excluded = await recommendSaavnTracks(
         { id: 'seed', title: 'Espresso', artist: 'Sabrina Carpenter', exclude: ['taste|sabrina carpenter'] },
@@ -613,7 +616,7 @@ test('JioSaavn recommendations preserve symmetric artist credits, dedupe IDs acr
     ]);
     assert.deepEqual(requests[2].search, { q: 'Good Luck Babe Chappell Roan', catalog: 'youtube', f: 'song' });
     assert.deepEqual(requests[3].search, { id: 'yt-seed-111' });
-    assert.deepEqual(requests[4].search, { query: 'Hot To Go Chappell Roan, Guest', limit: '5' });
+    assert.deepEqual(requests[4].search, { query: 'Hot To Go Chappell Roan, Guest', limit: '5', format: 'normalized' });
 
     // Multi-batch ID deduplication & excludeIds filtering before the 8-track cap (7 artist tracks + duplicate/excluded in batch 1 must still trigger batch 2).
     mode = 'multi-batch-dedupe';
@@ -661,8 +664,15 @@ test('JioSaavn refills only near the queue end and cancels on Clear, catalog swi
     const make = n => ({ id: `jiosaavn:s${n}`, title: `Song ${n}`, author: 'Artist', type: 'song' });
     const saavnRow = (id, name, artist = 'Artist') => ({ id, name, artists: { primary: [{ name: artist }] } });
     const requests = [];
-    t.mock.method(globalThis, 'fetch', (url, { signal }) => new Promise(resolve => requests.push({ url, signal, resolve })));
+    t.mock.method(globalThis, 'fetch', (url, { signal }) => {
+        if (String(url).includes('/api/version')) {
+            return Promise.resolve(new Response(null, { status: 404 }));
+        }
+        return new Promise(resolve => requests.push({ url, signal, resolve }));
+    });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
     const initial = startSaavnQueue(make(0));
+    await flush();
     requests[0].resolve(Response.json({
         success: true,
         data: {
@@ -676,13 +686,15 @@ test('JioSaavn refills only near the queue end and cancels on Clear, catalog swi
     }));
     await initial;
     assert.equal(requests.length, 1);
-    assert.match(requests[0].url, /\/api\/search\/songs\?query=Artist&limit=20$/);
+    assert.match(requests[0].url, /\/api\/search\/songs\?query=Artist&limit=20&format=normalized$/);
     assert.deepEqual(player().queue.map(row => row.song.id), Array.from({ length: 9 }, (_, i) => make(i).id));
     await player().playFromQueue(4);
+    await flush();
     assert.equal(requests.length, 1);
     await player().playFromQueue(5);
+    await flush();
     assert.equal(requests.length, 2);
-    assert.match(requests[1].url, /\/api\/search\/songs\?query=Artist&limit=20$/);
+    assert.match(requests[1].url, /\/api\/search\/songs\?query=Artist&limit=20&format=normalized$/);
     requests[1].resolve(Response.json({
         success: true,
         data: {
@@ -693,22 +705,24 @@ test('JioSaavn refills only near the queue end and cancels on Clear, catalog swi
             ],
         },
     }));
-    await new Promise(resolve => setImmediate(resolve));
+    await flush();
     assert.equal(player().queue.at(-1).song.id, 'jiosaavn:s16');
     assert.equal(player().queue.length, 17);
 
     // 1. Clear cancels in-flight refill.
     await player().playFromQueue(13);
+    await flush();
     player().clearQueue();
     assert.equal(requests[2].signal.aborted, true);
     requests[2].resolve(Response.json({ success: true, data: { results: [saavnRow('s17', 'Song 17')] } }));
-    await new Promise(resolve => setImmediate(resolve));
+    await flush();
     assert.deepEqual(player().queue, []);
 
     // 2. Switching catalogs cancels in-flight enrichment after artist search finishes.
     const switchSession = startSaavnQueue(make(20));
+    await flush();
     requests[3].resolve(Response.json({ success: true, data: { results: [saavnRow('s21', 'Song 21')] } }));
-    await new Promise(resolve => setImmediate(resolve));
+    await flush();
     assert.match(requests[4].url, /\/api\/search\?q=Song\+20\+Artist&catalog=youtube&f=song$/);
     assert.equal(requests[4].signal.aborted, false);
     useCatalogStore.getState().choose('open-audio');
@@ -720,6 +734,7 @@ test('JioSaavn refills only near the queue end and cancels on Clear, catalog swi
     // 3. Replacing the queue cancels the old refill session.
     useCatalogStore.getState().choose('jiosaavn');
     const replaceSession = startSaavnQueue(make(30));
+    await flush();
     assert.equal(requests[5].signal.aborted, false);
     await player().setQueue([make(99)], 0);
     assert.equal(requests[5].signal.aborted, true);

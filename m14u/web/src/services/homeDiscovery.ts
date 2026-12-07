@@ -2,8 +2,23 @@ import type { Song, TrackItem } from '@/types/music';
 import { API_BASE_URL } from '@/utils/constants';
 import { getCachedNativeCapabilities, isNative } from '@/lib/utils/platform';
 import type { NativeCapabilities } from '@/plugins/NativePlayback';
-import { jioSaavnSearchOrigin, searchJioSaavn } from '@/services/jiosaavn/jiosaavn';
-import { normalizeMusicLanguage, normalizeMusicLanguages, rankSongsByLanguage } from '@/lib/utils/musicLanguage';
+import {
+    DISCOVERY_SLICE_MS,
+    JIOSAAVN_DISCOVERY_LANGUAGES,
+    getJioSaavnBrowse,
+    getJioSaavnSuggestions,
+    getJioSaavnTrending,
+    isJioSaavnTrack,
+    jioSaavnSearchOrigin,
+    normalizeJioSaavnLanguage,
+    normalizeJioSaavnLanguageList,
+    searchJioSaavn,
+    type JioSaavnAlbumSummary,
+    type JioSaavnCategoryModule,
+    type JioSaavnPlaylistSummary,
+} from '@/services/jiosaavn/jiosaavn';
+import { normalizeMusicLanguages, rankSongsByLanguage } from '@/lib/utils/musicLanguage';
+import { canonicalSongTitle, songIdentityKeys } from '@/lib/utils/songIdentity';
 import { useListeningPreferences, MUSIC_LANGUAGES } from '@/stores/listeningPreferences';
 import type { WebCatalog } from '@/stores/catalogStore';
 import { toTrackItem } from '@/utils/trackMetadata';
@@ -151,15 +166,27 @@ export interface LanguageShelfData {
 
 const HOME_SAAVN_TRACK_LIMIT = 24;
 
+function dedupeTracksById(tracks: TrackItem[]): TrackItem[] {
+    const seen = new Set<string>();
+    const out: TrackItem[] = [];
+    for (const track of tracks) {
+        if (!track?.id || seen.has(track.id)) continue;
+        seen.add(track.id);
+        out.push(track);
+    }
+    return out;
+}
+
 export async function getJioSaavnShelves(
     languages: string[],
     signal?: AbortSignal
 ): Promise<LanguageShelfData[]> {
-    const langs = normalizeMusicLanguages(languages);
+    const langs = normalizeJioSaavnLanguageList(languages);
     if (langs.length === 0) return [];
 
-    const timeout = signal ? undefined : timeoutAbortSignal(20000);
-    const requestSignal = signal ?? timeout!.signal;
+    const outerTimeout = timeoutAbortSignal(20000);
+    const combined = anyAbortSignal([signal, outerTimeout.signal]);
+    const requestSignal = combined.signal;
     const results: LanguageShelfData[] = new Array(langs.length);
     const CONCURRENCY = 2; // Bounded concurrency so we do not overload the service
 
@@ -172,8 +199,23 @@ export async function getJioSaavnShelves(
             const opt = LOCALE_OPTIONS.find(o => o.value === lang);
             const label = opt ? opt.label : lang;
             try {
+                const trending = await getJioSaavnTrending({
+                    languages: [lang],
+                    type: 'songs',
+                    signal: requestSignal,
+                    timeoutMs: DISCOVERY_SLICE_MS,
+                    requireRolloutGate: true,
+                });
+                requestSignal.throwIfAborted();
+                if (trending && trending.songs.length > 0) {
+                    const tracks = rankSongsByLanguage(dedupeTracksById(trending.songs), lang).slice(0, HOME_SAAVN_TRACK_LIMIT);
+                    if (tracks.length > 0) {
+                        results[i] = { language: lang, label, tracks };
+                        continue;
+                    }
+                }
                 const query = `${lang} top songs`;
-                const tracks = await searchJioSaavn(query, requestSignal, HOME_SAAVN_TRACK_LIMIT);
+                const tracks = dedupeTracksById(await searchJioSaavn(query, requestSignal, HOME_SAAVN_TRACK_LIMIT));
                 const ranked = rankSongsByLanguage(tracks, lang, query);
                 results[i] = { language: lang, label, tracks: ranked };
             } catch (err) {
@@ -192,7 +234,8 @@ export async function getJioSaavnShelves(
         await Promise.all(workers);
         return results.filter(Boolean);
     } finally {
-        timeout?.cleanup();
+        combined.cleanup();
+        outerTimeout.cleanup();
     }
 }
 
@@ -200,15 +243,29 @@ export async function getJioSaavnGlobalTop(
     language?: string,
     signal?: AbortSignal
 ): Promise<TrackItem[]> {
-    const timeout = signal ? undefined : timeoutAbortSignal(15000);
-    const requestSignal = signal ?? timeout!.signal;
+    const outerTimeout = timeoutAbortSignal(15000);
+    const combined = anyAbortSignal([signal, outerTimeout.signal]);
+    const requestSignal = combined.signal;
     try {
-        const lang = language ? normalizeMusicLanguage(language) : '';
+        const lang = language ? normalizeJioSaavnLanguage(language) : '';
+        const trending = await getJioSaavnTrending({
+            languages: lang ? [lang] : [],
+            type: 'songs',
+            signal: requestSignal,
+            timeoutMs: DISCOVERY_SLICE_MS,
+            requireRolloutGate: true,
+        });
+        requestSignal.throwIfAborted();
+        if (trending && trending.songs.length > 0) {
+            const tracks = dedupeTracksById(trending.songs).slice(0, HOME_SAAVN_TRACK_LIMIT);
+            return lang ? rankSongsByLanguage(tracks, lang) : tracks;
+        }
         const query = lang ? `${lang} top songs` : 'trending songs';
-        const results = await searchJioSaavn(query, requestSignal, HOME_SAAVN_TRACK_LIMIT);
+        const results = dedupeTracksById(await searchJioSaavn(query, requestSignal, HOME_SAAVN_TRACK_LIMIT));
         return lang ? rankSongsByLanguage(results, lang, query) : results;
     } finally {
-        timeout?.cleanup();
+        combined.cleanup();
+        outerTimeout.cleanup();
     }
 }
 
@@ -216,27 +273,43 @@ export async function getJioSaavnLanguagePicks(
     languageOrLanguages?: string | string[],
     signal?: AbortSignal
 ): Promise<TrackItem[]> {
-    const langs = normalizeMusicLanguages(languageOrLanguages);
-    const timeout = signal ? undefined : timeoutAbortSignal(15000);
-    const requestSignal = signal ?? timeout!.signal;
+    const langs = normalizeJioSaavnLanguageList(languageOrLanguages);
+    const targetLangs = langs.slice(0, 3);
+    const outerTimeout = timeoutAbortSignal(15000);
+    const combined = anyAbortSignal([signal, outerTimeout.signal]);
+    const requestSignal = combined.signal;
 
     try {
+        const canUseTrending = targetLangs.length === 0 || targetLangs.every(lang => JIOSAAVN_DISCOVERY_LANGUAGES.has(lang));
+        if (canUseTrending) {
+            const trending = await getJioSaavnTrending({
+                languages: targetLangs,
+                type: 'songs',
+                signal: requestSignal,
+                timeoutMs: DISCOVERY_SLICE_MS,
+                requireRolloutGate: true,
+            });
+            requestSignal.throwIfAborted();
+            if (trending && trending.songs.length > 0) {
+                return rankSongsByLanguage(dedupeTracksById(trending.songs), targetLangs, '');
+            }
+        }
+
         // If no language preference, query general trending songs
         if (langs.length === 0) {
             const query = 'trending songs';
-            const results = await searchJioSaavn(query, requestSignal);
+            const results = dedupeTracksById(await searchJioSaavn(query, requestSignal));
             return rankSongsByLanguage(results, '', query);
         }
 
         // Single language preference
         if (langs.length === 1) {
             const query = `${langs[0]} top songs`;
-            const results = await searchJioSaavn(query, requestSignal);
+            const results = dedupeTracksById(await searchJioSaavn(query, requestSignal));
             return rankSongsByLanguage(results, langs, query);
         }
 
         // Multiple languages: fan out to at most 3 selected languages concurrently to prevent unbounded fanout
-        const targetLangs = langs.slice(0, 3);
         const settled = await Promise.allSettled(
             targetLangs.map(l => searchJioSaavn(`${l} top songs`, requestSignal))
         );
@@ -271,7 +344,131 @@ export async function getJioSaavnLanguagePicks(
 
         return rankSongsByLanguage(merged, langs, '');
     } finally {
-        timeout?.cleanup();
+        combined.cleanup();
+        outerTimeout.cleanup();
+    }
+}
+
+export interface JioSaavnBrowseDiscoveryData {
+    languages: string[];
+    charts: JioSaavnPlaylistSummary[];
+    moods: JioSaavnCategoryModule[];
+    genres: JioSaavnCategoryModule[];
+    featuredPlaylists: JioSaavnPlaylistSummary[];
+    albums?: JioSaavnAlbumSummary[];
+    ok: boolean;
+}
+
+export async function getJioSaavnBrowseDiscovery(
+    languageOrLanguages?: string | string[],
+    signal?: AbortSignal,
+): Promise<JioSaavnBrowseDiscoveryData> {
+    if (isNative()) throw new Error('JioSaavn is only available on the website');
+    const langs = normalizeJioSaavnLanguageList(languageOrLanguages).slice(0, 3);
+    if (signal?.aborted) {
+        return { languages: langs, charts: [], moods: [], genres: [], featuredPlaylists: [], ok: false };
+    }
+
+    const timeout = timeoutAbortSignal(10000);
+    const combined = signal ? anyAbortSignal([signal, timeout.signal]) : undefined;
+    const requestSignal = combined ? combined.signal : timeout.signal;
+    try {
+        const browse = await getJioSaavnBrowse({
+            languages: langs,
+            signal: requestSignal,
+            timeoutMs: DISCOVERY_SLICE_MS,
+            requireRolloutGate: true,
+        });
+        if (!browse || requestSignal.aborted) {
+            return { languages: langs, charts: [], moods: [], genres: [], featuredPlaylists: [], ok: false };
+        }
+        return {
+            languages: browse.languages,
+            charts: browse.charts,
+            moods: browse.moods,
+            genres: browse.genres,
+            featuredPlaylists: browse.featuredPlaylists,
+            ok: true,
+        };
+    } catch {
+        return { languages: langs, charts: [], moods: [], genres: [], featuredPlaylists: [], ok: false };
+    } finally {
+        combined?.cleanup();
+        timeout.cleanup();
+    }
+}
+
+export async function getJioSaavnForYou(options?: {
+    recentTracks?: Array<TrackItem | Song>;
+    languages?: string | string[];
+    limit?: number;
+    signal?: AbortSignal;
+}): Promise<{ seed: TrackItem | null; tracks: TrackItem[]; ok: boolean }> {
+    if (isNative()) throw new Error('JioSaavn is only available on the website');
+    const rawHistory = options?.recentTracks ?? (await import('@/stores/playerStore')).usePlayerStore.getState().listeningHistory.map(item => item.song);
+    const history = rawHistory.map(item => toTrackItem(item));
+    const saavnSeed = history.find(track => isJioSaavnTrack(track.id)) ?? null;
+    const langs = normalizeJioSaavnLanguageList(options?.languages ?? useListeningPreferences.getState().languages).slice(0, 3);
+    const limit = Math.max(1, Math.min(HOME_SAAVN_TRACK_LIMIT, options?.limit ?? 16));
+
+    if (options?.signal?.aborted) {
+        return { seed: saavnSeed, tracks: [], ok: false };
+    }
+
+    const excludedIds = new Set<string>(history.map(track => track.id));
+    const excludedKeys = new Set<string>(
+        history.flatMap(track => songIdentityKeys(track.title, track.author)),
+    );
+    const seedTitleKey = saavnSeed ? canonicalSongTitle(saavnSeed.title) : '';
+
+    const filterCandidates = (candidates: TrackItem[]) => {
+        const seenIds = new Set<string>(excludedIds);
+        const seenKeys = new Set<string>(excludedKeys);
+        const filtered: TrackItem[] = [];
+        for (const track of candidates) {
+            if (!track?.id || !isJioSaavnTrack(track.id) || seenIds.has(track.id)) continue;
+            if (seedTitleKey && canonicalSongTitle(track.title) === seedTitleKey) continue;
+            const keys = songIdentityKeys(track.title, track.author);
+            if (keys.some(key => seenKeys.has(key))) continue;
+            seenIds.add(track.id);
+            keys.forEach(key => seenKeys.add(key));
+            filtered.push(track);
+            if (filtered.length >= limit) break;
+        }
+        return rankSongsByLanguage(filtered, langs);
+    };
+
+    const timeout = timeoutAbortSignal(10000);
+    const combined = options?.signal ? anyAbortSignal([options.signal, timeout.signal]) : undefined;
+    const requestSignal = combined ? combined.signal : timeout.signal;
+    try {
+        if (saavnSeed) {
+            const suggestions = await getJioSaavnSuggestions(saavnSeed.id, {
+                limit: 20,
+                languages: langs,
+                signal: requestSignal,
+                timeoutMs: DISCOVERY_SLICE_MS,
+                requireRolloutGate: true,
+            });
+            if (requestSignal.aborted) {
+                return { seed: saavnSeed, tracks: [], ok: false };
+            }
+            const curated = filterCandidates(suggestions);
+            if (curated.length > 0) {
+                return { seed: saavnSeed, tracks: curated, ok: true };
+            }
+        }
+
+        const fallback = filterCandidates(await getJioSaavnLanguagePicks(langs, requestSignal));
+        if (requestSignal.aborted) {
+            return { seed: saavnSeed, tracks: [], ok: false };
+        }
+        return { seed: saavnSeed, tracks: fallback, ok: fallback.length > 0 };
+    } catch {
+        return { seed: saavnSeed, tracks: [], ok: false };
+    } finally {
+        combined?.cleanup();
+        timeout.cleanup();
     }
 }
 
@@ -358,7 +555,7 @@ export function getDiagnostics(provider: WebCatalog): ResolverDiagnostics {
             catalogName: 'JioSaavn',
             catalogSourceUrl: `${jioSaavnSearchOrigin}/api/search/songs`,
             listeningLanguage: langLabel,
-            streamPrimary: 'Render relay /api/audio/:id (AAC byte-ranges)',
+            streamPrimary: 'Vercel /api/audio/:id (302) → Render fallback (AAC byte-ranges)',
             liveResolverStatus: 'Web uses direct audio endpoints',
             audioEngine: 'HTML5 Audio (HTMLAudioElement)',
         };

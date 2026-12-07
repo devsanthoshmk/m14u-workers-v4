@@ -1,0 +1,8 @@
+{
+  "name": "m14u-jiosaavn",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.x || 24.x"
+  }
+}

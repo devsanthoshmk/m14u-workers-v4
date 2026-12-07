@@ -1,0 +1,8 @@
+{
+  "name": "m14u-jiosaavn-inspect",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.66.0-alpha-2026-11-18"
+  }
+}

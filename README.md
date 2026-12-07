@@ -46,6 +46,8 @@ pnpm test:resolver
 pnpm test:resolver:smoke
 pnpm test:deploy
 node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/{search,audio}.test.mjs
+node --test jiosaavn/test/*.test.mjs
+node jiosaavn/scripts/diagnose-saavn.mjs --local
 pnpm lint
 pnpm android:build        # Requires the Android SDK and JDK 21
 ```

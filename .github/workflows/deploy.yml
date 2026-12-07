@@ -32,6 +32,42 @@ on:
         description: Validate and build without deploying to production
         type: boolean
         default: false
+      migration_mode:
+        description: Optional JioSaavn rollout gate override (inherit uses repository variable or prepare)
+        type: choice
+        default: inherit
+        options:
+          - inherit
+          - prepare
+          - render-cutover
+          - vercel-cutover
+          - unified
+      verify_profile:
+        description: Optional live verification profile override
+        type: choice
+        default: auto
+        options:
+          - auto
+          - legacy
+          - unified-baseline
+          - discovery
+      pre_config_deploy_id:
+        description: Render deploy ID serving before dashboard settings change (required on every render-cutover dispatch)
+        type: string
+        default: ''
+      pre_config_profile:
+        description: Verification profile for pre_config_deploy_id (required on every render-cutover dispatch; not "none")
+        type: choice
+        default: none
+        options:
+          - none
+          - legacy
+          - unified-baseline
+          - discovery
+      pre_config_watermark:
+        description: Optional pre-settings watermark deploy ID or ISO timestamp for Render adoption
+        type: string
+        default: ''
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -52,80 +88,35 @@ jobs:
       deploy_vercel: ${{ steps.detect.outputs.deploy_vercel }}
       deploy_render: ${{ steps.detect.outputs.deploy_render }}
       should_deploy: ${{ steps.detect.outputs.should_deploy }}
+      vercel_dir: ${{ steps.detect.outputs.vercel_dir }}
+      vercel_profile: ${{ steps.detect.outputs.vercel_profile }}
+      render_profile: ${{ steps.detect.outputs.render_profile }}
+      migration_mode: ${{ steps.detect.outputs.migration_mode }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Detect affected deployment targets
         id: detect
         shell: bash
-        run: |
-          set -euo pipefail
-          deploy_cloudflare=false
-          deploy_vercel=false
-          deploy_render=false
-
-          if [[ "${{ github.event_name }}" == "pull_request" ]] || [[ "${{ inputs.dry_run }}" == "true" ]]; then
-            echo "deploy_cloudflare=false" >> "$GITHUB_OUTPUT"
-            echo "deploy_vercel=false" >> "$GITHUB_OUTPUT"
-            echo "deploy_render=false" >> "$GITHUB_OUTPUT"
-            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            case "${{ inputs.target }}" in
-              all)
-                deploy_cloudflare=true
-                deploy_vercel=true
-                deploy_render=true
-                ;;
-              cloudflare) deploy_cloudflare=true ;;
-              vercel) deploy_vercel=true ;;
-              render) deploy_render=true ;;
-            esac
-          elif [[ "${{ github.event_name }}" == "workflow_run" ]]; then
-            deploy_cloudflare=true
-          else
-            before="${{ github.event.before }}"
-            if [[ -z "$before" || "$before" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
-              changed=$(git diff-tree --no-commit-id --name-only -r HEAD)
-            else
-              changed=$(git diff --name-only "$before" "$GITHUB_SHA")
-            fi
-            echo "Changed files:"
-            echo "$changed"
-            while IFS= read -r file; do
-              [[ -z "$file" ]] && continue
-              case "$file" in
-                m14u/web/*|m14u/public/*|m14u/wrangler.toml|m14u/package.json|m14u/pnpm-lock.yaml|m14u/.env.production|m14u/eslint.config.js|m14u/scripts/*|.github/workflows/deploy.yml)
-                  deploy_cloudflare=true
-                  ;;
-              esac
-              case "$file" in
-                m14u/jiosaavn/jiosaavn-api/*|.github/workflows/deploy.yml)
-                  deploy_vercel=true
-                  ;;
-              esac
-              case "$file" in
-                m14u/jiosaavn/render/*|render.yaml|.github/workflows/deploy.yml)
-                  deploy_render=true
-                  ;;
-              esac
-            done <<< "$changed"
-          fi
-
-          should_deploy=false
-          if [[ "$deploy_cloudflare" == "true" || "$deploy_vercel" == "true" || "$deploy_render" == "true" ]]; then
-            should_deploy=true
-          fi
-
-          echo "deploy_cloudflare=$deploy_cloudflare" >> "$GITHUB_OUTPUT"
-          echo "deploy_vercel=$deploy_vercel" >> "$GITHUB_OUTPUT"
-          echo "deploy_render=$deploy_render" >> "$GITHUB_OUTPUT"
-          echo "should_deploy=$should_deploy" >> "$GITHUB_OUTPUT"
+        env:
+          GITHUB_BEFORE: ${{ github.event.before }}
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_MIGRATION_MODE: ${{ inputs.migration_mode }}
+          VAR_MIGRATION_MODE: ${{ vars.JIOSAAVN_MIGRATION_MODE }}
+          INPUT_VERIFY_PROFILE: ${{ inputs.verify_profile }}
+          INPUT_PRE_CONFIG_DEPLOY_ID: ${{ inputs.pre_config_deploy_id }}
+          INPUT_PRE_CONFIG_PROFILE: ${{ inputs.pre_config_profile }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node m14u/scripts/ci/detect-targets.mjs
 
   validate:
     needs: plan
@@ -138,6 +129,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Set up pnpm
@@ -166,8 +158,13 @@ jobs:
           pnpm test:resolver:smoke
           pnpm test:deploy
           node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/search.test.mjs jiosaavn/jiosaavn-api/audio.test.mjs
+          node --test jiosaavn/test/*.test.mjs
 
       - name: Build web bundle and dry-run Worker bundle
+        env:
+          VITE_JIOSAAVN_DISCOVERY: ${{ vars.VITE_JIOSAAVN_DISCOVERY }}
+          VITE_JIOSAAVN_VERCEL_COMMIT: ${{ vars.VITE_JIOSAAVN_VERCEL_COMMIT }}
+          VITE_JIOSAAVN_RENDER_COMMIT: ${{ vars.VITE_JIOSAAVN_RENDER_COMMIT }}
         run: |
           pnpm build
           node scripts/stage-resolver-assets.mjs
@@ -188,7 +185,7 @@ jobs:
       needs.validate.result == 'success'
     needs: [plan, validate]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     concurrency:
       group: jiosaavn-vercel-production
       cancel-in-progress: false
@@ -196,26 +193,48 @@ jobs:
       run:
         working-directory: m14u
     env:
-      JIOSAAVN_DIR: jiosaavn/jiosaavn-api
+      JIOSAAVN_DIR: ${{ needs.plan.outputs.vercel_dir }}
       VERCEL_ORG_ID: team_77ILB8M64NwJoweSmdODHF4j
       VERCEL_PROJECT_ID: prj_hiUfWODFRDUHdoq8geEVrAYflrNy
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
 
+      - name: Verify main freshness before Vercel mutation
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci/detect-targets.mjs --check-main-freshness vercel
+
       - name: Test Vercel adapter in isolated container
-        run: docker run --rm --network none --read-only -v "$PWD/$JIOSAAVN_DIR:/app:ro" -w /app node:24 node --test search.test.mjs audio.test.mjs
+        run: |
+          if [[ "$JIOSAAVN_DIR" == "jiosaavn" ]]; then
+            docker run --rm --network none --read-only -v "$PWD/jiosaavn:/app:ro" -w /app node:24 node --test test/core.test.mjs test/vercel.test.mjs
+          else
+            docker run --rm --network none --read-only -v "$PWD/$JIOSAAVN_DIR:/app:ro" -w /app node:24 node --test search.test.mjs audio.test.mjs
+          fi
 
       - name: Deploy and verify Vercel (with automatic rollback)
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_VERIFY_PROFILE: ${{ needs.plan.outputs.vercel_profile }}
+          VERCEL_PROTECTION_BYPASS: ${{ secrets.VERCEL_PROTECTION_BYPASS }}
+          VERCEL_RESULT_PATH: /tmp/vercel-deploy-result.json
         run: node scripts/ci/vercel-atomic.mjs
+
+      - name: Upload redacted Vercel deploy summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vercel-deploy-result
+          path: /tmp/vercel-deploy-result.json
+          if-no-files-found: ignore
 
   deploy-render:
     if: >-
@@ -224,7 +243,7 @@ jobs:
       needs.validate.result == 'success'
     needs: [plan, validate]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     concurrency:
       group: jiosaavn-render-production
       cancel-in-progress: false
@@ -234,21 +253,46 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.20.0'
+
+      - name: Verify main freshness before Render mutation
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci/detect-targets.mjs --check-main-freshness render
 
       - name: Test Render adapter
-        run: node --test jiosaavn/render/web.test.mjs
+        run: |
+          if [[ "${{ needs.plan.outputs.render_profile }}" == "legacy" ]]; then
+            node --test jiosaavn/render/web.test.mjs
+          else
+            node --test jiosaavn/test/core.test.mjs jiosaavn/test/render.test.mjs
+          fi
 
       - name: Deploy and verify Render (with automatic rollback)
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+          RENDER_VERIFY_PROFILE: ${{ needs.plan.outputs.render_profile }}
+          JIOSAAVN_MIGRATION_MODE: ${{ needs.plan.outputs.migration_mode }}
+          PRE_CONFIG_DEPLOY_ID: ${{ inputs.pre_config_deploy_id }}
+          PRE_CONFIG_PROFILE: ${{ inputs.pre_config_profile }}
+          PRE_CONFIG_WATERMARK: ${{ inputs.pre_config_watermark }}
+          RENDER_RESULT_PATH: /tmp/render-deploy-result.json
         run: node scripts/ci/render-atomic.mjs
+
+      - name: Upload redacted Render deploy summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-deploy-result
+          path: /tmp/render-deploy-result.json
+          if-no-files-found: ignore
 
   deploy-cloudflare:
     if: >-
@@ -267,7 +311,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - uses: pnpm/action-setup@v4
@@ -302,28 +346,68 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Download Vercel deploy result
+        if: always() && (needs.deploy-vercel.result == 'success' || needs.deploy-vercel.result == 'failure')
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: vercel-deploy-result
+          path: /tmp/report-vercel
+
+      - name: Download Render deploy result
+        if: always() && (needs.deploy-render.result == 'success' || needs.deploy-render.result == 'failure')
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: render-deploy-result
+          path: /tmp/report-render
+
       - name: Write deployment summary and enforce status
         shell: bash
         run: |
           set -euo pipefail
+          read_outcome() {
+            local file="$1"
+            local job_result="$2"
+            if [[ "$job_result" == "skipped" ]]; then
+              echo "skipped"
+              return
+            fi
+            if [[ -f "$file" ]]; then
+              node -e "const fs = require('fs'); try { const d = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); console.log(d.outcome || d.status || 'unresolved'); } catch { console.log('unresolved'); }" "$file"
+              return
+            fi
+            echo "unresolved"
+          }
+
+          VERCEL_OUTCOME="$(read_outcome /tmp/report-vercel/vercel-deploy-result.json "${{ needs.deploy-vercel.result }}")"
+          RENDER_OUTCOME="$(read_outcome /tmp/report-render/render-deploy-result.json "${{ needs.deploy-render.result }}")"
+
           {
             echo "## M14U Deployment Status (\`${GITHUB_SHA:0:7}\`)"
             echo ""
-            echo "| Stage / Target | Scheduled | Result |"
-            echo "| --- | --- | --- |"
-            echo "| Validate & Build | true | \`${{ needs.validate.result }}\` |"
-            echo "| JioSaavn Vercel (\`m14u-jiosaavn.vercel.app\`) | ${{ needs.plan.outputs.deploy_vercel }} | \`${{ needs.deploy-vercel.result }}\` |"
-            echo "| JioSaavn Render (\`m14u-jiosaavn.onrender.com\`) | ${{ needs.plan.outputs.deploy_render }} | \`${{ needs.deploy-render.result }}\` |"
-            echo "| Cloudflare Pages + Worker ACID (\`m14u.pages.dev\` + \`m14u-api\`) | ${{ needs.plan.outputs.deploy_cloudflare }} | \`${{ needs.deploy-cloudflare.result }}\` |"
+            echo "- Plan result: \`${{ needs.plan.result }}\`"
+            echo "- JioSaavn migration mode: \`${{ needs.plan.outputs.migration_mode }}\`"
+            echo ""
+            echo "| Stage / Target | Scheduled | Profile / Root | Job Result | Outcome |"
+            echo "| --- | --- | --- | --- | --- |"
+            echo "| Plan & Gate | true | - | \`${{ needs.plan.result }}\` | \`${{ needs.plan.result }}\` |"
+            echo "| Validate & Build | true | - | \`${{ needs.validate.result }}\` | \`${{ needs.validate.result }}\` |"
+            echo "| JioSaavn Vercel (\`m14u-jiosaavn.vercel.app\`) | ${{ needs.plan.outputs.deploy_vercel }} | \`${{ needs.plan.outputs.vercel_profile }}\` (\`${{ needs.plan.outputs.vercel_dir }}\`) | \`${{ needs.deploy-vercel.result }}\` | \`${VERCEL_OUTCOME}\` |"
+            echo "| JioSaavn Render (\`m14u-jiosaavn.onrender.com\`) | ${{ needs.plan.outputs.deploy_render }} | \`${{ needs.plan.outputs.render_profile }}\` | \`${{ needs.deploy-render.result }}\` | \`${RENDER_OUTCOME}\` |"
+            echo "| Cloudflare Pages + Worker ACID (\`m14u.pages.dev\` + \`m14u-api\`) | ${{ needs.plan.outputs.deploy_cloudflare }} | - | \`${{ needs.deploy-cloudflare.result }}\` | \`${{ needs.deploy-cloudflare.result }}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
+          echo "plan=${{ needs.plan.result }} validate=${{ needs.validate.result }} vercel=${{ needs.deploy-vercel.result }} (${VERCEL_OUTCOME}) render=${{ needs.deploy-render.result }} (${RENDER_OUTCOME}) cloudflare=${{ needs.deploy-cloudflare.result }}"
+
           for result in \
+            "${{ needs.plan.result }}" \
             "${{ needs.validate.result }}" \
             "${{ needs.deploy-vercel.result }}" \
             "${{ needs.deploy-render.result }}" \
             "${{ needs.deploy-cloudflare.result }}"; do
             if [[ "$result" == "failure" || "$result" == "cancelled" ]]; then
-              echo "Deployment pipeline failed (validate=${{ needs.validate.result }}, vercel=${{ needs.deploy-vercel.result }}, render=${{ needs.deploy-render.result }}, cloudflare=${{ needs.deploy-cloudflare.result }})."
+              echo "Deployment pipeline failed (plan=${{ needs.plan.result }}, validate=${{ needs.validate.result }}, vercel=${{ needs.deploy-vercel.result }} [${VERCEL_OUTCOME}], render=${{ needs.deploy-render.result }} [${RENDER_OUTCOME}], cloudflare=${{ needs.deploy-cloudflare.result }})."
               exit 1
             fi
           done

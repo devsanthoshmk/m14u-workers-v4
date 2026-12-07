@@ -2433,10 +2433,10 @@
         },
         {
           id: 'saavn-render', x: 806, y: 278, w: 210, h: 64, ch: 'edge', zone: 'col4',
-          title: 'Vercel & Render JioSaavn', sub: 'Search + /api/audio/:id', tag: 'Byte-Range',
-          role: 'Vercel handles primary web JioSaavn search; Render acts as search failover and byte-range /api/audio/:id relay (JIOSAAVN_AUDIO_ORIGIN).',
-          runtime: 'Vercel Serverless + Render Node 22',
-          files: ['jiosaavn/jiosaavn-api/vercel.json', 'jiosaavn/render/web.mjs', 'render.yaml', 'src/services/jiosaavn.ts'],
+          title: 'Vercel & Render JioSaavn', sub: 'Search, Discovery + /api/audio/:id', tag: '302 + Byte-Range',
+          role: 'Vercel is primary for JioSaavn search and /api/audio/:id (302 to aac.saavncdn.com); Render serves search failover, AAC byte-range relay, and catalog routes. Unified jiosaavn/ stages alongside prepare-phase legacy jiosaavn-api/ and render/.',
+          runtime: 'Vercel Node 24 + Render Node 22',
+          files: ['jiosaavn/core/routes.mjs', 'jiosaavn/jiosaavn-api/vercel.json', 'jiosaavn/render/web.mjs', 'render.yaml', 'src/services/jiosaavn/jiosaavn.ts'],
         },
         {
           id: 'yt-upstream', x: 806, y: 374, w: 210, h: 64, ch: 'edge', zone: 'col4',
@@ -2705,7 +2705,7 @@
               title: 'Strict JioSaavn match (allowNative: true)',
               detail: 'Searches JioSaavn under 8s timeout. findConfidentSaavnMatch requires normalized title, symmetric qualifiers (live/remix/lofi), non-generic artist overlap, and <= 15s duration diff.',
               contract: 'jiosaavn.ts stays blocked on native unless { allowNative: true } is explicitly passed.',
-              files: ['src/services/saavnFallback.ts', 'src/services/jiosaavn.ts'],
+              files: ['src/services/jiosaavn/saavnFallback.ts', 'src/services/jiosaavn/jiosaavn.ts'],
             },
             {
               from: 'ui-pages', to: 'registry', ch: 'native',
@@ -2753,15 +2753,15 @@
             },
             {
               from: 'ui-pages', to: 'saavn-render', ch: 'edge',
-              title: 'Web default JioSaavn + Worker discovery',
-              detail: 'Web tries Vercel jiosaavn-api first, fails over to Render on search error, runs queue refills in client service (saavnQueue.ts + saavnDiscovery.ts), and optionally queries Worker /api/search and /api/up-next.',
+              title: 'Web default JioSaavn + discovery fallback',
+              detail: 'Web tries Vercel first with format=normalized and fails over to Render. Home requires a verified release pair and a matching /api/version on the serving origin. Queue suggestions use capability checks and existing recommendation fallbacks.',
               contract: 'Switching web catalog preserves active playback and queue.',
               files: ['src/stores/catalogStore.ts', 'src/services/jiosaavn/jiosaavn.ts', 'src/services/jiosaavn/saavnDiscovery.ts'],
             },
             {
               from: 'cf-worker', to: 'invidious-open', ch: 'edge',
               title: 'Audio bytes bypass Cloudflare Worker',
-              detail: 'Clients stream audio directly from Render /api/audio/:id, Open Audio hosts, .googlevideo.com, or Invidious — never through Cloudflare Worker.',
+              detail: 'Clients stream audio directly from Vercel /api/audio/:id (302) -> Render fallback (AAC byte-ranges), Open Audio hosts, .googlevideo.com, or Invidious — never through Cloudflare Worker.',
               contract: 'Worker handles zero audio byte streaming.',
               files: ['docs/ARCHITECTURE.md', 'src/lib/modules/getStreamData.ts'],
             },
@@ -2783,10 +2783,10 @@
             },
             {
               from: 'ui-pages', to: 'saavn-render', ch: 'edge',
-              title: 'jiosaavn: uses Render /api/audio/:id',
-              detail: 'getStreamData returns direct Render byte-range relay URL regardless of currently selected web catalog tab.',
-              contract: 'Render validates IDs and allowed CDN; never relays arbitrary URLs.',
-              files: ['src/services/jiosaavn.ts', 'jiosaavn/render/web.mjs'],
+              title: 'jiosaavn: Vercel /api/audio/:id (302) → Render fallback',
+              detail: 'getStreamData targets Vercel /api/audio/:id (302 to aac.saavncdn.com) with Render /api/audio/:id (AAC byte-ranges) fallback regardless of currently selected web catalog tab.',
+              contract: 'Both origins validate IDs and strict https://aac.saavncdn.com targets; never relay arbitrary URLs.',
+              files: ['src/services/jiosaavn/jiosaavn.ts', 'jiosaavn/core/routes.mjs', 'jiosaavn/render/web.mjs'],
             },
             {
               from: 'ui-pages', to: 'cf-worker', ch: 'edge',
@@ -2835,8 +2835,8 @@
             {
               from: 'cf-worker', to: 'saavn-render', ch: 'edge',
               title: 'Backend APIs: CI-managed cloud deploys',
-              detail: 'deploy.yml deploys Pages + Worker atomically (m14u + m14u-api) and deploys jiosaavn/render/ and jiosaavn/jiosaavn-api/ with automatic rollback on verification failure.',
-              contract: 'Dashboard auto-deploys are disabled; deploy.yml rolls back Pages and Worker together if either or live verification fails.',
+              detail: 'deploy.yml gates JioSaavn cutover via JIOSAAVN_MIGRATION_MODE (prepare -> render-cutover -> vercel-cutover -> unified), deploys Pages + Worker atomically, and runs staged Vercel promote/rollback + Render artifact rollback.',
+              contract: 'Dashboard auto-deploys are disabled; deploy.yml verifies refs/heads/main freshness and rolls back on verification failure.',
               files: ['wrangler.toml', 'render.yaml', '.github/workflows/deploy.yml'],
             },
             {
@@ -2884,13 +2884,13 @@
           ],
         },
         web: {
-          note: 'Web defaults to JioSaavn (catalogStore); HTMLAudioElement plays direct URLs or Render relay.',
+          note: 'Web defaults to JioSaavn (catalogStore); HTMLAudioElement plays direct URLs, Vercel /api/audio/:id (302), or Render byte-range relay.',
           cols: [
             {
               title: 'Catalog & Search',
               badge: '<span class="badge badge-pages">Browser Store</span>',
               items: [
-                { k: 'Default catalog (JioSaavn)', v: 'searchJioSaavn tries Vercel jiosaavn-api first, fails over to Render; parallel YT Music enrichment uses Worker /api/up-next.' },
+                { k: 'Default catalog (JioSaavn)', v: 'Search tries Vercel first (format=normalized), then Render. Home discovery requires release approval for both origins and a matching /api/version, with search-backed results when discovery is unavailable.' },
                 { k: 'Open Audio mode', v: 'catalogStore switch routes to Worker (MUSIC_CATALOG=open), merging Audius, Openverse/Jamendo, and Free To Use.' },
                 { k: 'Local dev middleware', v: 'vite dev mounts src/backend/localAdapter.ts on /api/*; vite preview does NOT mount it.' },
               ],
@@ -2899,7 +2899,7 @@
               title: 'Stream Resolution',
               badge: '<span class="badge badge-edge">Metadata vs Audio</span>',
               items: [
-                { k: 'jiosaavn: tracks', v: 'jioSaavnAudioUrl resolves straight to Render /api/audio/:id byte-range relay regardless of active web catalog.' },
+                { k: 'jiosaavn: tracks', v: 'Vercel /api/audio/:id (302) → Render fallback (AAC byte-ranges) regardless of active web catalog.' },
                 { k: 'Open Audio tracks', v: 'Calls Worker /api/stream?id=... which returns JSON with a direct MP3/Ogg URL (Worker never relays bytes).' },
                 { k: 'Legacy YouTube tracks', v: 'getStreamData skips native JS/NewPipe and queries Invidious pool (VITE_INVIDIOUS_URL -> saved proxy -> defaults).' },
               ],
@@ -2922,10 +2922,11 @@
         { path: 'android/', desc: 'Capacitor 8 Android app, Kotlin plugins, PlaybackService, JavaScriptSandbox engine, Gradle' },
         { path: 'scripts/', desc: 'Resolver v1/v2 builder (build-resolver.mjs), headless entry, smoke & unit tests, adb update' },
         { path: 'public/', desc: 'Pages _headers / _redirects, packaged offline.html, signed resolvers/v2/manifest.json + bundle' },
-        { path: 'jiosaavn/render/', desc: 'Render Node 22 JioSaavn search failover & byte-range /api/audio/:id relay' },
-        { path: 'jiosaavn/jiosaavn-api/', desc: 'Standalone Vercel primary JioSaavn search project & upstream sync script' },
+        { path: 'jiosaavn/', desc: 'Unified dependency-free JioSaavn core, Vercel api/, Render start.mjs/web.mjs, diagnostics (diagnose-saavn.mjs), and tests' },
+        { path: 'jiosaavn/render/', desc: 'Transitional prepare-phase Render Node 22 JioSaavn search failover & byte-range /api/audio/:id relay' },
+        { path: 'jiosaavn/jiosaavn-api/', desc: 'Transitional prepare-phase Vercel primary JioSaavn search & audio 302 project' },
         { path: 'netlify/', desc: 'Standalone Netlify Edge RapidAPI /api/v1/videos/:id Invidious-compatible fallback' },
-        { path: '.github/workflows/', desc: 'APK build/release (build-apk.yml), youtubei sync + v2 signing, JioSaavn Vercel sync' },
+        { path: '.github/workflows/', desc: 'Unified deploy (deploy.yml), APK build/release (build-apk.yml), youtubei sync + v2 signing (youtubei-sync.yml)' },
       ];
 
       var EDIT_TARGETS = [
@@ -2954,7 +2955,7 @@
           title: 'Android F1 / F3 JioSaavn fallback & recovery',
           boundary: 'pages', boundaryLabel: 'Pages Deploy (No APK)',
           why: 'Controls strict match threshold, 3-error circuit breaker, and m14u.fallback.* controls.',
-          files: ['src/services/saavnFallback.ts', 'src/lib/stores/search.ts', 'src/components/player/AndroidFallbackNotice.tsx', 'src/services/jiosaavn.ts'],
+          files: ['src/services/jiosaavn/saavnFallback.ts', 'src/lib/stores/search.ts', 'src/components/player/AndroidFallbackNotice.tsx', 'src/services/jiosaavn/jiosaavn.ts'],
           cmd: 'pnpm test:ui',
         },
         {
@@ -2986,11 +2987,11 @@
           cmd: 'pnpm test:catalog',
         },
         {
-          title: 'JioSaavn search (Vercel) or audio relay (Render)',
+          title: 'JioSaavn services (Vercel 302 primary & Render byte-range fallback)',
           boundary: 'edge', boundaryLabel: 'Vercel / Render Deploy',
-          why: 'Render relays /api/audio/:id with byte ranges; Vercel serves primary web JioSaavn search.',
-          files: ['jiosaavn/render/web.mjs', 'render.yaml', 'jiosaavn/jiosaavn-api/vercel.json', '.github/workflows/deploy.yml'],
-          cmd: 'node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/{search,audio}.test.mjs',
+          why: 'Vercel serves primary search, discovery, and /api/audio/:id (302); Render serves fallback search, discovery, and AAC byte-range relay. Unified jiosaavn/ stages under JIOSAAVN_MIGRATION_MODE while prepare keeps legacy roots live.',
+          files: ['jiosaavn/core/routes.mjs', 'jiosaavn/web.mjs', 'render.yaml', 'jiosaavn/vercel.json', '.github/workflows/deploy.yml'],
+          cmd: 'node --test jiosaavn/test/*.test.mjs && node jiosaavn/scripts/diagnose-saavn.mjs --local',
         },
         {
           title: 'Iterate on Android WebView UI via USB loopback',
@@ -3032,8 +3033,9 @@
         {
           title: 'Backend Services & Releases',
           items: [
-            { label: 'Run Render JioSaavn audio relay locally (Node 22.20)', cmd: 'bash jiosaavn/render/build.sh && node --conditions=production jiosaavn/render/start.mjs' },
-            { label: 'Test Render & Vercel JioSaavn adapters', cmd: 'node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/{search,audio}.test.mjs' },
+            { label: 'Test unified JioSaavn suite & offline diagnostics', cmd: 'node --test jiosaavn/test/*.test.mjs && node jiosaavn/scripts/diagnose-saavn.mjs --local' },
+            { label: 'Run unified Render JioSaavn server locally (Node 22.20)', cmd: 'node --conditions=production jiosaavn/start.mjs' },
+            { label: 'Test prepare-phase legacy Render & Vercel adapters', cmd: 'node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/{search,audio}.test.mjs' },
             { label: 'Deploy Cloudflare metadata Worker manually', cmd: 'npx wrangler@4.54.0 deploy --env="" --keep-vars' },
             { label: 'Publish release APK (after bumping build.gradle version)', cmd: 'git tag v1.3.1 && git push origin v1.3.1' },
           ],
@@ -3921,7 +3923,7 @@
         'offline.html': 'public/offline.html',
         'playerStore.ts': 'src/stores/playerStore.ts',
         'search.ts': 'src/lib/stores/search.ts',
-        'jiosaavn.ts': 'src/services/jiosaavn.ts',
+        'jiosaavn.ts': 'src/services/jiosaavn/jiosaavn.ts',
         'catalogStore': 'src/stores/catalogStore.ts',
       };
 

@@ -2,10 +2,11 @@ import type { TrackItem } from '@/types/music';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
 import { canonicalSongTitle, normalizeSongText, songIdentityKeys } from '@/lib/utils/songIdentity';
 import { catalogApi } from '@/services/catalog/apiClient';
-import { searchJioSaavn, type JioSaavnAccessOptions } from './jiosaavn';
+import { getJioSaavnSuggestions, searchJioSaavn, type JioSaavnAccessOptions } from './jiosaavn';
 
 type SongIdentity = Pick<TrackItem, 'id' | 'title' | 'author'>;
 const RECOMMENDATION_BATCH_SIZE = 8;
+const SUGGESTIONS_TIMEOUT_MS = 5_000;
 
 export const cleanArtistName = (name: string) => name.replace(/\s+-\s+Topic$/i, '').trim();
 export const splitArtists = (name: string) =>
@@ -87,15 +88,40 @@ export async function recommendSaavnTracks(
         return matches;
     };
 
+    let tracks: TrackItem[] = [];
+    if (/^[\w-]{1,64}$/.test(rawSeedId)) {
+        const suggestTimeout = timeoutAbortSignal(SUGGESTIONS_TIMEOUT_MS);
+        const suggestCombined = anyAbortSignal([signal, suggestTimeout.signal]);
+        try {
+            const suggested = await getJioSaavnSuggestions(rawSeedId, {
+                limit: 20,
+                signal: suggestCombined.signal,
+            });
+            signal.throwIfAborted();
+            tracks = dedupeBatch(
+                suggested.filter(track => {
+                    const key = canonicalSongTitle(track.title);
+                    return Boolean(key) && key !== seedTitle;
+                }),
+            );
+        } catch {
+            signal.throwIfAborted();
+        } finally {
+            suggestCombined.cleanup();
+            suggestTimeout.cleanup();
+        }
+    }
+    if (tracks.length >= RECOMMENDATION_BATCH_SIZE) return tracks;
+
     let artistTracks: TrackItem[] = [];
     try {
-        artistTracks = dedupeBatch(await lookup(primaryArtist, artistKey, signal));
+        artistTracks = await lookup(primaryArtist, artistKey, signal);
     } catch {
         signal.throwIfAborted();
     }
-    if (artistTracks.length >= RECOMMENDATION_BATCH_SIZE) return artistTracks;
+    tracks = dedupeBatch([...tracks, ...artistTracks]);
+    if (tracks.length >= RECOMMENDATION_BATCH_SIZE) return tracks;
 
-    let tracks: TrackItem[] = artistTracks;
     const enrichTimeout = timeoutAbortSignal(15_000);
     const enrichCombined = anyAbortSignal([signal, enrichTimeout.signal]);
     const enrichSignal = enrichCombined.signal;

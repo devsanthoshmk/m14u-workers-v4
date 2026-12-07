@@ -1,0 +1,731 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildLanguageCookie,
+  createSaavnClient,
+  parseLanguageCsv,
+  UpstreamError,
+} from '../core/client.mjs';
+import {
+  buildDownloadLinks,
+  decryptMediaUrl,
+  deriveDesSubkeys,
+  desEcbDecryptBytes,
+  selectAudioCandidates,
+  validateAllowedCdnUrl,
+} from '../core/des.mjs';
+import {
+  decodeEntities,
+  decodeLegacyEntities,
+  isValidBrowseChartsPayload,
+  isValidBrowseModulePayload,
+  isValidTrendingPayload,
+  normalizeLegacyVercelSearchSongs,
+  normalizeSearchSongs,
+  normalizeTrendingResponse,
+} from '../core/normalize.mjs';
+import { createRouter, parseShareLinkToken } from '../core/routes.mjs';
+
+const SAMPLE_ENCRYPTED =
+  'ID2ieOjCrwfgWvL5sXl4B1ImC5QfbsDyTWrUwuHXjMMcXND7DnB3C5v5B08HlbdfsVtiIilAEQnqtQKUDxHFlhw7tS9a8Gtq';
+const SAMPLE_DECRYPTED =
+  'https://aac.saavncdn.com/492/dd1ec018cd423c146070a80942d37257_96.mp4';
+
+test('decrypts standard FIPS DES block vector and multi-block Saavn vector', () => {
+  const key = Buffer.from('133457799BBCDFF1', 'hex');
+  const ciphertext = Buffer.from('85E813540F0AB405', 'hex');
+  const expectedPlaintext = Buffer.from('0123456789ABCDEF', 'hex');
+  const subkeys = deriveDesSubkeys(key);
+  assert.deepEqual(Buffer.from(desEcbDecryptBytes(ciphertext, subkeys)), expectedPlaintext);
+
+  assert.equal(decryptMediaUrl(SAMPLE_ENCRYPTED), SAMPLE_DECRYPTED);
+});
+
+test('rejects invalid Base64, non-canonical Base64, bad PKCS#7 padding, and invalid UTF-8', () => {
+  assert.equal(decryptMediaUrl('not!base64!'), null);
+  assert.equal(decryptMediaUrl('AAAA'), null);
+  assert.equal(decryptMediaUrl('A'.repeat(2052)), null);
+  // 8-byte block with non-canonical unused trailing base64 bits (same decoded bytes as AAAAAAAAAAA= ends in 0x00)
+  assert.equal(decryptMediaUrl('AAAAAAAAAAB='), null);
+  // Valid canonical Base64 but bad PKCS#7 padding (pad byte = 9)
+  assert.equal(decryptMediaUrl('cadoWb8AVYs='), null);
+  // Real DES-ECB ciphertext with valid PKCS#7 padding for invalid UTF-8 bytes [0xff, 0xfe]
+  assert.equal(decryptMediaUrl('Qg8RB/F6AZg='), null);
+  for (const bad of ['', '   ', 'Zg==', 'AAAAAAAAAAAA', 'ID2ieOjCrwf=']) {
+    assert.equal(decryptMediaUrl(bad), null);
+  }
+});
+
+test('strictly validates CDN URLs against host, port, userinfo, fragment, control, and backslash smuggling', () => {
+  assert.ok(validateAllowedCdnUrl(SAMPLE_DECRYPTED));
+  assert.ok(validateAllowedCdnUrl('https://aac.saavncdn.com/path/track.mp4?Expires=1&Signature=abc'));
+
+  const rejected = [
+    'http://aac.saavncdn.com/track_96.mp4',
+    'https://aac.saavncdn.com.evil.com/track_96.mp4',
+    'https://aac.saavncdn.com:443/track_96.mp4',
+    'https://user@aac.saavncdn.com/track_96.mp4',
+    'https://user:pass@aac.saavncdn.com/track_96.mp4',
+    'https://aac.saavncdn.com/track_96.mp4#fragment',
+    'https://aac.saavncdn.com/track_96.mp4\r\n',
+    'https://aac.saavncdn.com\\@evil.com/track_96.mp4',
+    'https://evil.com\\@aac.saavncdn.com/track_96.mp4',
+  ];
+  for (const url of rejected) {
+    assert.equal(validateAllowedCdnUrl(url), null, `Expected rejection for ${url}`);
+  }
+});
+
+const SAAVN_KEY = Buffer.from('38346591', 'utf8');
+
+function desEcbEncryptString(plaintext) {
+  const encryptSubkeys = [...deriveDesSubkeys(SAAVN_KEY)].reverse();
+  const raw = Buffer.from(plaintext, 'utf8');
+  const pad = 8 - (raw.length % 8);
+  const padded = Buffer.concat([raw, Buffer.alloc(pad, pad)]);
+  return Buffer.from(desEcbDecryptBytes(padded, encryptSubkeys)).toString('base64');
+}
+
+test('preserves 320 -> 160 -> 96 candidate order and never rewrites signed or non-_96 encrypted URLs', () => {
+  const candidates = selectAudioCandidates({
+    more_info: {
+      '320kbps': 'true',
+      '160kbps': 'true',
+      encrypted_media_url: SAMPLE_ENCRYPTED,
+    },
+  });
+  assert.deepEqual(
+    candidates.map((c) => c.quality),
+    ['320kbps', '160kbps', '96kbps'],
+  );
+  assert.equal(
+    candidates[0].url,
+    'https://aac.saavncdn.com/492/dd1ec018cd423c146070a80942d37257_320.mp4',
+  );
+
+  // Build download links for unsigned _96.mp4
+  const links = buildDownloadLinks(SAMPLE_ENCRYPTED);
+  assert.equal(links.length, 5);
+  assert.equal(links[4].quality, '320kbps');
+
+  // Encrypted signed query-bearing URL and encrypted non-_96 URL must NOT be rewritten
+  const encryptedSigned = desEcbEncryptString('https://aac.saavncdn.com/492/track_96.mp4?Expires=1&Signature=abc');
+  const encryptedNon96 = desEcbEncryptString('https://aac.saavncdn.com/492/track_160.mp4');
+  assert.deepEqual(
+    selectAudioCandidates({
+      more_info: { '320kbps': 'true', '160kbps': 'true', encrypted_media_url: encryptedSigned },
+    }),
+    [{ quality: '96kbps', url: 'https://aac.saavncdn.com/492/track_96.mp4?Expires=1&Signature=abc' }],
+  );
+  assert.deepEqual(buildDownloadLinks(encryptedSigned), [
+    { quality: '96kbps', url: 'https://aac.saavncdn.com/492/track_96.mp4?Expires=1&Signature=abc' },
+  ]);
+  assert.deepEqual(
+    selectAudioCandidates({
+      more_info: { '320kbps': 'true', encrypted_media_url: encryptedNon96 },
+    }),
+    [{ quality: '160kbps', url: 'https://aac.saavncdn.com/492/track_160.mp4' }],
+  );
+  assert.deepEqual(buildDownloadLinks(encryptedNon96), [
+    { quality: '160kbps', url: 'https://aac.saavncdn.com/492/track_160.mp4' },
+  ]);
+
+  // Signed query-bearing or non-_96 URLs passed via downloadUrl are preserved without rewriting
+  const signedCandidates = selectAudioCandidates({
+    downloadUrl: [
+      { quality: '96kbps', url: 'https://aac.saavncdn.com/492/track_96.mp4?sig=abc' },
+      { quality: '320kbps', url: 'https://evil.example.com/track_320.mp4' },
+    ],
+  });
+  assert.deepEqual(signedCandidates, [
+    { quality: '96kbps', url: 'https://aac.saavncdn.com/492/track_96.mp4?sig=abc' },
+  ]);
+});
+
+test('decodes HTML entities once for normalized/legacy-Vercel and leaves legacy-Render undecoded', () => {
+  assert.equal(
+    decodeEntities('A &amp;amp; B &lt;3 &quot;hi&quot; &#039;x&#39; &#39;y&#39;'),
+    'A &amp; B <3 "hi" \'x\' \'y\'',
+  );
+  assert.equal(
+    decodeLegacyEntities('A &amp;amp; B &quot;hi&quot; &#039;x&#039; &lt;3'),
+    'A &amp; B "hi" \'x\' &lt;3',
+  );
+
+  const rawPayload = {
+    total: '42',
+    start: '0',
+    results: [
+      {
+        id: 's1',
+        title: 'Rock &amp;amp; Roll &#039;26&#39;',
+        type: 'song',
+        perma_url: 'https://www.jiosaavn.com/song/rock/s1?a=1&amp;b=2',
+        image: 'http://c.saavncdn.com/1/art_150x150.jpg',
+        language: 'english',
+        more_info: {
+          album: 'Hits &amp; More',
+          duration: '185',
+          encrypted_media_url: SAMPLE_ENCRYPTED,
+          artistMap: {
+            primary_artists: [{ id: 'a1', name: 'Tom &amp; Jerry', role: 'singer', image: '', perma_url: '' }],
+            featured_artists: [],
+            artists: [],
+          },
+        },
+      },
+    ],
+  };
+
+  const normalized = normalizeSearchSongs(rawPayload, 10, { decode: true });
+  assert.equal(normalized.total, 42);
+  assert.equal(normalized.results[0].name, "Rock &amp; Roll '26'");
+  assert.equal(normalized.results[0].album.name, 'Hits & More');
+  assert.equal(normalized.results[0].artists.primary[0].name, 'Tom & Jerry');
+  assert.equal(normalized.results[0].url, 'https://www.jiosaavn.com/song/rock/s1?a=1&amp;b=2');
+  assert.equal(normalized.results[0].duration, 185);
+
+  const legacyRender = normalizeSearchSongs(rawPayload, 10, { decode: false, preserveTotals: true });
+  assert.equal(legacyRender.total, '42');
+  assert.equal(legacyRender.start, '0');
+  assert.equal(legacyRender.results[0].name, 'Rock &amp;amp; Roll &#039;26&#39;');
+  assert.equal(legacyRender.results[0].duration, 185);
+  assert.deepEqual(Object.keys(legacyRender.results[0].artists), ['primary', 'featured', 'all']);
+
+  const legacyVercel = normalizeLegacyVercelSearchSongs(rawPayload, 10);
+  assert.equal(legacyVercel.results[0].name, "Rock &amp; Roll '26&#39;");
+  assert.equal(legacyVercel.results[0].duration, '185');
+  assert.deepEqual(legacyVercel.results[0].image, [{ url: 'http://c.saavncdn.com/1/art_150x150.jpg' }]);
+  assert.deepEqual(Object.keys(legacyVercel.results[0].artists), ['primary']);
+  assert.deepEqual(legacyVercel.results[0].album, { name: 'Hits & More' });
+});
+
+test('validates language CSV, share links, and bounds strictly', () => {
+  assert.deepEqual(parseLanguageCsv(new URLSearchParams('language=Hindi,%20tamil%20,hindi')), ['hindi', 'tamil']);
+  assert.equal(buildLanguageCookie(['hindi', 'tamil']), 'L=hindi%2Ctamil');
+  assert.equal(buildLanguageCookie([]), null);
+
+  for (const bad of [
+    'language=hindi&languages=tamil',
+    'language=hindi&language=tamil',
+    'language=',
+    'language=   ',
+    'language=hindi,',
+    'language=klingon',
+    'language=hindi;admin=1',
+    'language=hindi\r\n',
+    'language=hindi,tamil,english,punjabi',
+  ]) {
+    assert.throws(() => parseLanguageCsv(new URLSearchParams(bad)), { status: 400 }, `Should reject ${bad}`);
+  }
+
+  assert.equal(
+    parseShareLinkToken('https://www.jiosaavn.com/featured/its-indie/AMoxtXyKHoU_', 'playlist'),
+    'AMoxtXyKHoU_',
+  );
+  assert.equal(
+    parseShareLinkToken('https://saavn.com/s/playlist/userhash/mix-name/Tok3n_1', 'playlist'),
+    'Tok3n_1',
+  );
+  assert.equal(parseShareLinkToken('https://evil.com/featured/x/AMoxtXyKHoU_', 'playlist'), null);
+  assert.equal(parseShareLinkToken('https://www.jiosaavn.com:443/song/x/abc123', 'song'), null);
+  assert.equal(parseShareLinkToken('https://user@www.jiosaavn.com/song/x/abc123', 'song'), null);
+});
+
+test('handles trending multi-language fan-out, strict discovery schemas, and webradio android ctx', async () => {
+  const calls = [];
+  const router = createRouter({
+    mode: 'redirect',
+    originProfile: 'vercel',
+    enableDiscovery: true,
+    fetch: async (url, init) => {
+      const parsed = new URL(url);
+      calls.push({
+        call: parsed.searchParams.get('__call'),
+        ctx: parsed.searchParams.get('ctx'),
+        lang: parsed.searchParams.get('entity_language'),
+        cookie: init.headers.cookie || null,
+      });
+      const op = parsed.searchParams.get('__call');
+      if (op === 'content.getTrending') {
+        const lang = parsed.searchParams.get('entity_language');
+        if (!lang) {
+          return Response.json({ error: 'entity_language required' }, { status: 400 });
+        }
+        if (lang === 'malayalam') {
+          return Response.json('unexpected-non-array');
+        }
+        return Response.json([
+          { id: `${lang}-1`, title: `Song ${lang}`, type: 'song', perma_url: 'https://www.jiosaavn.com/s/1' },
+          { id: 'shared-1', title: 'Shared Song', type: 'song', language: lang, perma_url: 'https://www.jiosaavn.com/s/shared' },
+          { id: 'wrong-lang-1', title: 'Contradicting Song', type: 'song', language: lang === 'hindi' ? 'tamil' : 'hindi', perma_url: 'https://www.jiosaavn.com/s/wrong' },
+        ]);
+      }
+      if (op === 'webapi.getLaunchData') {
+        return Response.json({
+          new_trending: [
+            { id: 'anon-s1', title: 'Anon &amp; Song', type: 'song', language: 'hindi', perma_url: 'https://www.jiosaavn.com/s/anon1' },
+            { id: 'anon-p1', title: 'Anon Playlist', type: 'playlist', language: 'hindi', perma_url: 'https://www.jiosaavn.com/featured/p/anon-p1' },
+          ],
+          top_playlists: [
+            { id: 'anon-tp1', title: 'Top Playlist', language: 'hindi', perma_url: 'https://www.jiosaavn.com/featured/tp/anon-tp1' },
+          ],
+          new_albums: [
+            { id: 'anon-a1', title: 'Anon Album', language: 'hindi', perma_url: 'https://www.jiosaavn.com/album/a/anon-a1' },
+          ],
+        });
+      }
+      if (op === 'webradio.createEntityStation') {
+        return Response.json({ stationid: 'st-123' });
+      }
+      if (op === 'webradio.getSong') {
+        return Response.json({
+          stationid: 'st-123',
+          0: { song: { id: 'seed-1', title: 'Seed Song', type: 'song', perma_url: '', image: '', language: 'hindi' } },
+          1: { song: { id: 'rec-1', title: 'Rec &amp; One', type: 'song', perma_url: '', image: '', language: 'hindi' } },
+          2: { song: { id: 'rec-1', title: 'Dup Rec', type: 'song', perma_url: '', image: '', language: 'hindi' } },
+          3: { song: { id: 'rec-2', title: 'Rec Two', type: 'song', perma_url: '', image: '', language: 'hindi' } },
+        });
+      }
+      return Response.json({});
+    },
+  });
+
+  // Partial fan-out success reports requestedLanguages, succeeded languages, failedLanguages, partial, and excludes contradicting items
+  const trendingRes = await router.handle({ method: 'GET', url: '/api/trending?languages=hindi,malayalam,tamil' });
+  assert.equal(trendingRes.status, 200);
+  const trendingBody = JSON.parse(trendingRes.body);
+  assert.deepEqual(trendingBody.data.requestedLanguages, ['hindi', 'malayalam', 'tamil']);
+  assert.deepEqual(trendingBody.data.languages, ['hindi', 'tamil']);
+  assert.deepEqual(trendingBody.data.failedLanguages, ['malayalam']);
+  assert.equal(trendingBody.data.partial, true);
+  assert.deepEqual(
+    trendingBody.data.songs.map((s) => s.id),
+    ['hindi-1', 'shared-1', 'tamil-1'],
+  );
+  assert.equal(trendingBody.data.songs[0].language, '');
+  assert.equal(trendingBody.data.songs[1].language, 'hindi');
+  assert.ok(calls.some((c) => c.call === 'content.getTrending' && c.lang === 'hindi' && c.cookie === 'L=hindi'));
+  assert.ok(calls.some((c) => c.call === 'content.getTrending' && c.lang === 'tamil' && c.cookie === 'L=tamil'));
+
+  // Anonymous /api/trending uses no-cookie webapi.getLaunchData (never content.getTrending without entity_language)
+  const preAnonCalls = calls.length;
+  const anonTrendingRes = await router.handle({ method: 'GET', url: '/api/trending' });
+  assert.equal(anonTrendingRes.status, 200);
+  const anonBody = JSON.parse(anonTrendingRes.body);
+  assert.equal(anonBody.meta.entitiesDecoded, true);
+  assert.deepEqual(anonBody.data.requestedLanguages, []);
+  assert.deepEqual(anonBody.data.languages, []);
+  assert.deepEqual(anonBody.data.failedLanguages, []);
+  assert.equal(anonBody.data.partial, false);
+  assert.deepEqual(anonBody.data.songs.map((s) => s.id), ['anon-s1']);
+  assert.equal(anonBody.data.songs[0].name, 'Anon & Song');
+  assert.deepEqual(anonBody.data.playlists.map((p) => p.id), ['anon-p1', 'anon-tp1']);
+  assert.deepEqual(anonBody.data.albums.map((a) => a.id), ['anon-a1']);
+  const anonCalls = calls.slice(preAnonCalls);
+  assert.equal(anonCalls.some((c) => c.call === 'content.getTrending'), false);
+  assert.ok(anonCalls.some((c) => c.call === 'webapi.getLaunchData' && c.cookie === null));
+
+  const anonSongsOnly = JSON.parse((await router.handle({ method: 'GET', url: '/api/trending?type=songs' })).body);
+  assert.deepEqual(anonSongsOnly.data.songs.map((s) => s.id), ['anon-s1']);
+  assert.deepEqual(anonSongsOnly.data.playlists, []);
+  assert.deepEqual(anonSongsOnly.data.albums, []);
+
+  // Malformed anonymous launchData => 502
+  const brokenAnonRouter = createRouter({
+    mode: 'redirect',
+    originProfile: 'vercel',
+    enableDiscovery: true,
+    fetch: async () => Response.json({ unexpected: [] }),
+  });
+  assert.equal((await brokenAnonRouter.handle({ method: 'GET', url: '/api/trending' })).status, 502);
+
+  // All trending calls returning unexpected non-array shape => 502
+  const brokenTrendingRes = await router.handle({ method: 'GET', url: '/api/trending?language=malayalam' });
+  assert.equal(brokenTrendingRes.status, 502);
+
+  // Single-language query returning ONLY contradicting tagged songs is rejected (502 solo, failedLanguages in multi)
+  const mismatchRouter = createRouter({
+    mode: 'redirect',
+    originProfile: 'vercel',
+    enableDiscovery: true,
+    fetch: async (url) => {
+      const lang = new URL(url).searchParams.get('entity_language');
+      if (!lang) {
+        return Response.json({ error: 'entity_language required' }, { status: 400 });
+      }
+      if (lang === 'hindi') {
+        return Response.json([
+          { id: 'ta-only', title: 'Tamil Song', type: 'song', language: 'tamil', perma_url: '' },
+        ]);
+      }
+      return Response.json([
+        { id: 'ta-ok', title: 'Tamil Ok', type: 'song', language: 'tamil', perma_url: '' },
+      ]);
+    },
+  });
+  assert.equal((await mismatchRouter.handle({ method: 'GET', url: '/api/trending?language=hindi' })).status, 502);
+  const partialMismatch = JSON.parse(
+    (await mismatchRouter.handle({ method: 'GET', url: '/api/trending?languages=hindi,tamil' })).body,
+  );
+  assert.deepEqual(partialMismatch.data.requestedLanguages, ['hindi', 'tamil']);
+  assert.deepEqual(partialMismatch.data.languages, ['tamil']);
+  assert.deepEqual(partialMismatch.data.failedLanguages, ['hindi']);
+  assert.equal(partialMismatch.data.partial, true);
+  assert.deepEqual(partialMismatch.data.songs.map((s) => s.id), ['ta-ok']);
+
+  // Malformed/non-object browse module => 502
+  const malformedBrowseRouter = createRouter({
+    mode: 'redirect',
+    originProfile: 'vercel',
+    enableDiscovery: true,
+    fetch: async (url) => {
+      const op = new URL(url).searchParams.get('__call');
+      if (op === 'content.getBrowseModules') return Response.json('not-an-object');
+      if (op === 'content.getCharts') return Response.json([]);
+      return Response.json({});
+    },
+  });
+  assert.equal((await malformedBrowseRouter.handle({ method: 'GET', url: '/api/browse' })).status, 502);
+
+  // Upstream 503 on any required /api/browse sub-call (charts, browse modules, or launch data) must fail with 502, never 200 empty category
+  for (const failingOp of ['content.getCharts', 'content.getBrowseModules', 'webapi.getLaunchData']) {
+    const partialFailBrowseRouter = createRouter({
+      mode: 'redirect',
+      originProfile: 'vercel',
+      enableDiscovery: true,
+      fetch: async (url) => {
+        const op = new URL(url).searchParams.get('__call');
+        if (op === failingOp) {
+          return new Response('unavailable', { status: 503 });
+        }
+        if (op === 'content.getCharts') {
+          return Response.json([{ id: 'ch1', title: 'Chart', type: 'playlist', language: 'hindi' }]);
+        }
+        if (op === 'content.getBrowseModules') {
+          return Response.json({
+            browse_discover: [{ id: 'ch_m', title: 'Chill', more_info: { sub_type: 'mood', tags: { mood: ['chill'] } } }],
+          });
+        }
+        return Response.json({
+          top_playlists: [{ id: 'fp1', title: 'Featured', type: 'playlist', language: 'hindi' }],
+        });
+      },
+    });
+    assert.equal(
+      (await partialFailBrowseRouter.handle({ method: 'GET', url: '/api/browse?language=hindi' })).status,
+      502,
+      `Expected 502 when ${failingOp} returns 503`,
+    );
+    if (failingOp === 'content.getCharts') {
+      assert.equal(
+        (await partialFailBrowseRouter.handle({ method: 'GET', url: '/api/browse?language=hindi&type=moods' })).status,
+        200,
+      );
+    }
+  }
+
+  const sugRes = await router.handle({
+    method: 'GET',
+    url: '/api/songs/seed-1/suggestions?limit=5&format=normalized',
+  });
+  assert.equal(sugRes.status, 200);
+  const sugBody = JSON.parse(sugRes.body);
+  assert.equal(sugBody.meta.entitiesDecoded, true);
+  assert.deepEqual(
+    sugBody.data.map((s) => s.id),
+    ['rec-1', 'rec-2'],
+  );
+  assert.equal(sugBody.data[0].name, 'Rec & One');
+  assert.ok(calls.filter((c) => c.call.startsWith('webradio.')).every((c) => c.ctx === 'android'));
+
+  // normalizeTrendingResponse fallback to launchData
+  const fallback = normalizeTrendingResponse({
+    trendingPayloads: [{ language: 'hindi', payload: [] }],
+    launchData: {
+      new_trending: [{ id: 'lt1', title: 'Launch Song', type: 'song', perma_url: '' }],
+      new_albums: [{ id: 'la1', title: 'Launch Album', perma_url: '' }],
+    },
+    languages: ['hindi'],
+  });
+  assert.equal(fallback.songs[0].id, 'lt1');
+  assert.equal(fallback.songs[0].language, '');
+  assert.equal(fallback.albums[0].id, 'la1');
+  assert.equal(fallback.albums[0].language, null);
+});
+
+test('non-retryable 429, 503 text/html challenge, and stalled body read under 10ms deadline', async () => {
+  let count = 0;
+  const client = createSaavnClient({
+    fetch: async () => {
+      count++;
+      return new Response('<html><body>Just a moment... cf-chl</body></html>', {
+        status: 503,
+        headers: { 'content-type': 'text/html' },
+      });
+    },
+  });
+  await assert.rejects(
+    () => client.call('search.getResults', { q: 'test', p: 0, n: 10 }),
+    (err) => err instanceof UpstreamError && err.code === 'CHALLENGE',
+  );
+  assert.equal(count, 1);
+
+  count = 0;
+  const plain503Client = createSaavnClient({
+    fetch: async () => {
+      count++;
+      return new Response('<html>cf-chl</html>', { status: 503 });
+    },
+  });
+  await assert.rejects(
+    () => plain503Client.call('search.getResults', { q: 'test', p: 0, n: 10 }),
+    (err) => err instanceof UpstreamError && err.code === 'CHALLENGE',
+  );
+  assert.equal(count, 1);
+
+  count = 0;
+  const rateClient = createSaavnClient({
+    fetch: async () => {
+      count++;
+      return new Response('rate limit', { status: 429, headers: { 'retry-after': '30' } });
+    },
+  });
+  await assert.rejects(
+    () => rateClient.call('search.getResults', { q: 'test', p: 0, n: 10 }),
+    (err) => err instanceof UpstreamError && err.code === 'RATE_LIMITED' && err.retryAfter === '30',
+  );
+  assert.equal(count, 1);
+
+  // Stalled body stream cancels immediately at the 10ms budget deadline
+  let stalledCancelled = false;
+  const stalledClient = createSaavnClient({
+    deadlineMs: 10,
+    fetch: async () =>
+      new Response(
+        new ReadableStream({
+          pull() {
+            return new Promise(() => {});
+          },
+          cancel() {
+            stalledCancelled = true;
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+  });
+  const startedAt = Date.now();
+  await assert.rejects(
+    () => stalledClient.call('search.getResults', { q: 'test', p: 0, n: 10 }),
+    (err) => err instanceof UpstreamError && err.code === 'TIMEOUT',
+  );
+  assert.equal(stalledCancelled, true);
+  assert.ok(Date.now() - startedAt < 250, 'stalled body read should abort near 10ms deadline');
+});
+
+test('enforces exact lookup ID priority, strict discovery schemas, legacy search parity, and non-blocking cancel()', async () => {
+  // 1. Lookup exact ID match priority & reject untagged objects
+  const lookupRouter = createRouter({
+    mode: 'redirect',
+    originProfile: 'vercel',
+    fetch: async (url) => {
+      const pid = new URL(url).searchParams.get('pids');
+      if (pid === 'exact-key') {
+        return Response.json({
+          songs: [{ title: 'Untagged' }],
+          'exact-key': { id: 'exact-key', title: 'Direct Match', type: 'song', perma_url: '', image: '' },
+        });
+      }
+      return Response.json({
+        songs: [{ title: 'Untagged Only' }],
+        untagged: { title: 'Also Untagged' },
+      });
+    },
+  });
+  const exactRes = await lookupRouter.handle({ method: 'GET', url: '/api/songs/exact-key' });
+  assert.equal(exactRes.status, 200);
+  assert.equal(JSON.parse(exactRes.body).data[0].name, 'Direct Match');
+  assert.equal((await lookupRouter.handle({ method: 'GET', url: '/api/songs/untagged' })).status, 502);
+
+  // 2. Strict discovery validators & launchData rejection
+  assert.equal(isValidBrowseModulePayload({ foo: 'bar' }), false);
+  assert.equal(isValidBrowseModulePayload({}), false);
+  assert.equal(isValidBrowseModulePayload({ new_trending: [{ id: {}, title: 'Bad' }] }), false);
+  assert.equal(isValidBrowseModulePayload({ new_trending: [{ id: '   ', title: 'Whitespace' }] }), false);
+  assert.equal(isValidBrowseModulePayload({ radio: [{}] }), false);
+  assert.equal(isValidBrowseModulePayload({ radio: [{ id: 'r1', title: 'Radio One' }] }), true);
+  assert.equal(isValidBrowseModulePayload({ charts: [{ id: 'c1', title: 'Top 50' }] }), true);
+  assert.equal(isValidBrowseChartsPayload({ foo: 'bar' }), false);
+  assert.equal(isValidBrowseChartsPayload([{ id: 'c1' }]), false);
+  assert.equal(isValidBrowseChartsPayload([{ id: '\t\n', title: 'Whitespace' }]), false);
+  assert.equal(isValidTrendingPayload([{ id: {}, title: 'Bad' }]), false);
+  assert.equal(isValidTrendingPayload([{ id: '   ', title: 'Whitespace' }]), false);
+
+  const radioBrowseRouter = createRouter({
+    mode: 'redirect',
+    originProfile: 'vercel',
+    enableDiscovery: true,
+    fetch: async () => Response.json({ radio: [{}] }),
+  });
+  assert.equal((await radioBrowseRouter.handle({ method: 'GET', url: '/api/browse' })).status, 502);
+  assert.throws(
+    () => normalizeTrendingResponse({ launchData: { new_trending: 'bad' } }),
+    /Malformed launchData/,
+  );
+  assert.throws(
+    () => normalizeTrendingResponse({ launchData: { new_trending: [{ id: {}, title: 'Bad' }] } }),
+    /Malformed launchData/,
+  );
+
+  // 3. Legacy search parity: sequential ODSkyler decode, numeric duration, strict type=song, and Render omitted artists
+  assert.equal(decodeLegacyEntities('&amp;quot;hi&amp;quot; &amp;#039;x&amp;#039;'), '"hi" \'x\'');
+  const vercelSearch = normalizeLegacyVercelSearchSongs(
+    {
+      results: [
+        { id: 'no-type', title: 'Skip', more_info: { duration: 100 } },
+        { id: 'alb-1', type: 'album', title: 'Skip Album', more_info: { duration: 100 } },
+        {
+          id: 's-num',
+          type: 'song',
+          name: 'Ignored Name',
+          title: '&amp;quot;Live&amp;quot;',
+          more_info: {
+            duration: 185,
+            artists: { primary: [{ id: 'bad', name: 'Ignored Fallback' }] },
+          },
+        },
+      ],
+    },
+    10,
+  );
+  assert.equal(vercelSearch.results.length, 1);
+  assert.equal(vercelSearch.results[0].name, '"Live"');
+  assert.strictEqual(vercelSearch.results[0].duration, 185);
+  assert.deepEqual(vercelSearch.results[0].artists.primary, []);
+
+  // Missing title does not fall back to song.name; artistMap.primary_artists is used directly
+  const vercelNoTitle = normalizeLegacyVercelSearchSongs(
+    {
+      results: [
+        {
+          id: 's-notitle',
+          type: 'song',
+          name: 'Should Not Appear',
+          more_info: {
+            artistMap: { primary_artists: [{ id: 'a1', name: 'A &amp; B', perma_url: '/artist/a/a1' }] },
+          },
+        },
+      ],
+    },
+    10,
+  );
+  assert.equal(vercelNoTitle.results[0].name, '');
+  assert.equal(vercelNoTitle.results[0].artists.primary[0].name, 'A & B');
+
+  const renderSearch = normalizeSearchSongs(
+    {
+      total: 2,
+      start: 0,
+      results: [
+        { id: 's1', type: 'song', title: 'Track', language: ' hindi ', more_info: { artistMap: { primary_artists: [] } } },
+        { id: 'alb-2', type: 'album', title: 'Album Row', language: ' tamil ' },
+      ],
+    },
+    10,
+    { decode: false, preserveTotals: true },
+  );
+  assert.equal(renderSearch.results.length, 2);
+  assert.equal(renderSearch.results[0].language, ' hindi ');
+  assert.equal(renderSearch.results[1].id, 'alb-2');
+  assert.equal(renderSearch.results[1].language, ' tamil ');
+  assert.deepEqual(Object.keys(renderSearch.results[0].artists), ['primary']);
+
+  // format=normalized (decode: true) trims language and filters non-song rows
+  const normSearchFiltered = normalizeSearchSongs(
+    {
+      total: 2,
+      start: 0,
+      results: [
+        { id: 's1', type: 'song', title: 'Track', language: ' hindi ' },
+        { id: 'alb-2', type: 'album', title: 'Album Row', language: ' tamil ' },
+      ],
+    },
+    10,
+    { decode: true },
+  );
+  assert.equal(normSearchFiltered.results.length, 1);
+  assert.equal(normSearchFiltered.results[0].language, 'hindi');
+
+  // 4. Never-settling stream cancel() must not hang readBoundedText or probeAudioCandidates past deadline
+  const hangingCancelClient = createSaavnClient({
+    deadlineMs: 15,
+    fetch: async () =>
+      new Response(
+        new ReadableStream({
+          pull() {
+            return new Promise(() => {});
+          },
+          cancel() {
+            return new Promise(() => {});
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+  });
+  const t0 = Date.now();
+  await assert.rejects(
+    () => hangingCancelClient.call('search.getResults', { q: 'test', p: 0, n: 10 }),
+    (err) => err instanceof UpstreamError && err.code === 'TIMEOUT',
+  );
+  assert.ok(Date.now() - t0 < 250);
+
+  const hangingProbeRouter = createRouter({
+    mode: 'redirect',
+    originProfile: 'vercel',
+    deadlineMs: 200,
+    probeTimeoutMs: 50,
+    fetch: async () =>
+      Response.json({
+        songs: [{ id: 's1', more_info: { encrypted_media_url: SAMPLE_ENCRYPTED } }],
+      }),
+    fetchMedia: async () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(new Uint8Array([0]));
+          },
+          cancel() {
+            return new Promise(() => {});
+          },
+        }),
+        { status: 206, headers: { 'content-type': 'audio/mp4', 'content-range': 'bytes 0-0/100' } },
+      ),
+  });
+  const p0 = Date.now();
+  const probeRes = await hangingProbeRouter.handle({ method: 'GET', url: '/api/audio/s1' });
+  assert.equal(probeRes.status, 302);
+  assert.ok(Date.now() - p0 < 150);
+
+  // 5. Upstream HTTP 200 { error } / { status: 'failure' | 'error' } throws UPSTREAM_ERROR unconditionally (even with id/songs/results)
+  for (const errPayload of [
+    { error: { code: 'API_ERR', msg: 'bad' } },
+    { error: { code: 'API_ERR', msg: 'bad' }, id: 'song1' },
+    { error: 'Something went wrong' },
+    { status: 'failure' },
+    { status: 'failure', id: 'song1' },
+    { status: 'failure', results: [{ id: 'r1' }] },
+    { status: 'error', songs: [{ id: 's1' }] },
+    { status: 'error', songs: [] },
+  ]) {
+    const errClient = createSaavnClient({ fetch: async () => Response.json(errPayload) });
+    await assert.rejects(
+      () => errClient.call('song.getDetails', { pids: 's1' }),
+      (err) => err instanceof UpstreamError && err.code === 'UPSTREAM_ERROR' && err.status === 502,
+    );
+  }
+  const okClient = createSaavnClient({
+    fetch: async () => Response.json({ status: 'success', error: {}, songs: [{ id: 's1', title: 'Ok' }] }),
+  });
+  const okRes = await okClient.call('song.getDetails', { pids: 's1' });
+  assert.equal(okRes.data.songs[0].id, 's1');
+});
