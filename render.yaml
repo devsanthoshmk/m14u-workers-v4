@@ -5,8 +5,8 @@ services:
     plan: free
     branch: main
     autoDeployTrigger: off
-    rootDir: m14u/jiosaavn/render
-    buildCommand: bash build.sh
+    rootDir: m14u/jiosaavn
+    buildCommand: node --check start.mjs
     startCommand: node --conditions=production start.mjs
     healthCheckPath: /healthz
     envVars:
