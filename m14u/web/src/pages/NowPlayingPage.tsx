@@ -1002,16 +1002,6 @@ export function NowPlayingPage() {
                                 <span>{copied ? 'Link Copied!' : 'Share Track'}</span>
                             </button>
 
-                            <button
-                                type="button"
-                                disabled
-                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground"
-                            >
-                                <Radio aria-hidden="true" className="size-4" />
-                                <span>Listen Along</span>
-                                <span className="ml-auto text-xs">Coming soon</span>
-                            </button>
-
                             {providerUrl && (
                                 <a
                                     href={providerUrl}
