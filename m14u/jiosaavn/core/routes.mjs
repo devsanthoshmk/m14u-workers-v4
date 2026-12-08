@@ -933,12 +933,21 @@ export function createRouter({
         if (!song) return jsonResponse(404, { success: false, message: 'song not found' }, responseOptions);
 
         const lyricsId = song.more_info?.lyrics_id;
-        if (song.more_info?.has_lyrics === 'false' && !lyricsId) {
-          return jsonResponse(404, { success: false, message: 'lyrics not found' }, responseOptions);
+        let data;
+        try {
+          ({ data } = await client.call('lyrics.getLyrics', {
+            lyrics_id: typeof lyricsId === 'string' && SAFE_ID_RE.test(lyricsId) ? lyricsId : songId,
+          }, { budget }));
+        } catch (error) {
+          const hasLyrics = song.more_info?.has_lyrics;
+          if (hasLyrics !== 'true' && hasLyrics !== true &&
+              error instanceof UpstreamError && error.code === 'UPSTREAM_ERROR' &&
+              error.detail?.statusValue === 'failure' &&
+              error.detail?.errorMsg === 'Something went wrong please try again') {
+            return jsonResponse(404, { success: false, message: 'lyrics not found' }, responseOptions);
+          }
+          throw error;
         }
-        const { data } = await client.call('lyrics.getLyrics', {
-          lyrics_id: typeof lyricsId === 'string' && SAFE_ID_RE.test(lyricsId) ? lyricsId : songId,
-        }, { budget });
         if (!isPlainObject(data) || typeof data.lyrics !== 'string') {
           throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected lyrics payload shape');
         }

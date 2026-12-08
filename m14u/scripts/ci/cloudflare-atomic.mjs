@@ -72,8 +72,11 @@ export function createWranglerRunner({ cwd, env = process.env }) {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   return {
-    uploadWorkerVersion({ tag, message }) {
-      const out = run(['versions', 'upload', '--env=', `--tag=${tag}`, `--message=${message}`]);
+    uploadWorkerVersion({ tag, message, commitHash }) {
+      const out = run([
+        'versions', 'upload', '--env=', `--tag=${tag}`, `--message=${message}`,
+        '--define', `process.env.M14U_WORKER_COMMIT_SHA:${JSON.stringify(commitHash)}`,
+      ]);
       const match = out.match(/Worker Version ID:\s*([0-9a-f-]{36})/i);
       return match ? match[1] : null;
     },
@@ -115,6 +118,7 @@ export async function runCloudflareAtomicDeploy({
   let candidateVersionId = await wrangler.uploadWorkerVersion({
     tag: `sha-${shortSha}`,
     message: `CI prepare ${commitHash}`,
+    commitHash,
   });
   if (!candidateVersionId) {
     candidateVersionId = await cfApi.getLatestWorkerVersionId(workerName);
@@ -213,11 +217,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const manifest = JSON.parse(readFileSync(join(cwd, 'public/resolvers/v2/manifest.json'), 'utf8'));
   const cfApi = createCloudflareClient({ accountId, apiToken });
   const wrangler = createWranglerRunner({ cwd });
+  const commitHash = process.env.GITHUB_SHA || 'manual';
   const result = await runCloudflareAtomicDeploy({
     cfApi,
     wrangler,
-    commitHash: process.env.GITHUB_SHA || 'manual',
-    verifyLive: () => verifyCloudflareLive({ expectedManifestVersion: manifest.version, requireJioSaavnFallback: true }),
+    commitHash,
+    verifyLive: () => verifyCloudflareLive({
+      expectedManifestVersion: manifest.version,
+      expectedWorkerCommit: commitHash,
+      requireJioSaavnFallback: true,
+    }),
   });
   console.log(JSON.stringify(result));
 }

@@ -888,13 +888,16 @@ test('lyrics honor the explicit ID and fall back to the song ID for blank lyrics
         return Response.json({ songs: [{
           id,
           more_info: {
-            has_lyrics: id === 'no-lyrics' ? 'false' : 'true',
+            has_lyrics: id === 'explicit' ? 'true' : 'false',
             lyrics_id: id === 'explicit' ? 'lyric-id' : '',
           },
         }] });
       }
       assert.equal(operation, 'lyrics.getLyrics');
       calls.push(params.get('lyrics_id'));
+      if (params.get('lyrics_id') === 'no-lyrics') {
+        return Response.json({ status: 'failure', error: { msg: 'Something went wrong please try again' } });
+      }
       return Response.json({ lyrics: 'Fixture line<br />A &amp; B', lyrics_copyright: 'Fixture copyright' });
     },
   });
@@ -906,7 +909,7 @@ test('lyrics honor the explicit ID and fall back to the song ID for blank lyrics
     });
   }
   assert.equal((await router.handle({ url: '/api/songs/no-lyrics/lyrics' })).status, 404);
-  assert.deepEqual(calls, ['lyric-id', 'same-id']);
+  assert.deepEqual(calls, ['lyric-id', 'same-id', 'no-lyrics']);
 });
 
 test('featured radio accepts names and artist-station queries as IDs', async () => {

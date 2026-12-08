@@ -334,6 +334,7 @@ export async function verifyCloudflareLive({
   pagesOrigin = 'https://m14u.pages.dev',
   workerOrigin = 'https://m14u-api.sanpro.workers.dev',
   expectedManifestVersion,
+  expectedWorkerCommit,
   requireJioSaavnFallback = false,
   fetchImpl = fetch,
   retryOptions,
@@ -376,8 +377,12 @@ export async function verifyCloudflareLive({
 
   if (requireJioSaavnFallback) {
     const base = `${workerOrigin}/api/jiosaavn`;
-    const version = await retry(() => fetchJson(fetchImpl, `${base}/version`, {}, budget), cfRetry);
-    assert.equal(version?.data?.mode, 'metadata', 'Worker JioSaavn fallback must be metadata-only');
+    const version = await retry(async () => {
+      const payload = await fetchJson(fetchImpl, `${base}/version?_ci=${Date.now()}`, {}, budget);
+      assert.equal(payload?.data?.mode, 'metadata', 'Worker JioSaavn fallback must be metadata-only');
+      if (expectedWorkerCommit) assert.equal(payload?.data?.commit, expectedWorkerCommit, 'Worker revision mismatch');
+      return payload;
+    }, cfRetry);
     assert.equal(version?.data?.contractVersion, 1, 'Worker JioSaavn fallback contract mismatch');
     for (const capability of ['search', 'trending', 'browse', 'lyrics', 'catalog-search']) {
       assert.ok(version.data.capabilities.includes(capability), `Worker JioSaavn missing ${capability}`);
@@ -389,6 +394,9 @@ export async function verifyCloudflareLive({
     );
     assert.equal(search?.success, true);
     assert.ok(search.data.results.length > 0, 'Worker JioSaavn fallback search returned no tracks');
+    const lyrics = await retry(() => fetchJson(fetchImpl, `${base}/songs/aRZbUYD7/lyrics`, {}, budget), cfRetry);
+    assert.ok(lyrics?.success && lyrics.data.id === 'aRZbUYD7' && lyrics.data.lyrics?.trim(),
+      'Worker JioSaavn fallback lyrics returned no text');
   }
 
   const openSearch = await retry(() => fetchJson(fetchImpl, `${workerOrigin}/api/search?q=lofi`, {}, budget), cfRetry);
