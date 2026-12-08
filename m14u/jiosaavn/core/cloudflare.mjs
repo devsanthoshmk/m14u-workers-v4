@@ -1,7 +1,7 @@
 import { createRouter, WORKER_CAPABILITIES } from './routes.mjs';
 
 const router = createRouter({
-  mode: 'metadata',
+  mode: 'redirect',
   originProfile: 'cloudflare',
   commitSha: process.env.M14U_WORKER_COMMIT_SHA || 'dev',
   capabilities: WORKER_CAPABILITIES,

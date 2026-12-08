@@ -208,15 +208,29 @@ test('verifyCloudflareLive fails when live Pages bundle still calls retired /api
 
 test('verifyCloudflareLive accepts empty recommendations and rejects malformed responses', async () => {
   let recommendations = [];
+  let audioLocation = 'https://aac.saavncdn.com/sample.mp4';
   const verify = () => verifyCloudflareLive({
     expectedManifestVersion: 3,
+    expectedWorkerCommit: 'worker-sha',
+    requireJioSaavnFallback: true,
     retryOptions: { attempts: 1 },
-    fetchImpl: async (url) => {
+    fetchImpl: async (url, init) => {
       const { pathname, searchParams } = new URL(url);
       switch (pathname) {
         case '/': return new Response('<script src="/assets/index-new.js"></script>');
         case '/assets/index-new.js': return new Response('https://m14u-api.sanpro.workers.dev');
         case '/resolvers/v2/manifest.json': return Response.json({ version: 3 });
+        case '/api/jiosaavn/version': return Response.json({ data: {
+          mode: 'redirect', contractVersion: 1, commit: 'worker-sha',
+          capabilities: ['search', 'trending', 'browse', 'lyrics', 'catalog-search', 'audio', 'suggestions'],
+        } });
+        case '/api/jiosaavn/search/songs': return Response.json({ success: true, data: { results: [{ id: 'aRZbUYD7' }] } });
+        case '/api/jiosaavn/songs/aRZbUYD7/lyrics': return Response.json({ success: true, data: { id: 'aRZbUYD7', lyrics: 'Lyrics' } });
+        case '/api/jiosaavn/audio/aRZbUYD7': {
+          assert.equal(init.method, 'HEAD');
+          assert.equal(init.redirect, 'manual');
+          return new Response(null, { status: 302, headers: { location: audioLocation } });
+        }
         case '/api/search': return Response.json([{ id: searchParams.has('catalog') ? 'youtube-id' : 'audius:ng9rl' }]);
         case '/api/search-discovery': return Response.json({ openCatalog: true, tracks: [{ id: 'audius:ng9rl' }] });
         case '/api/open-recommendations': return Response.json(recommendations);
@@ -233,6 +247,8 @@ test('verifyCloudflareLive accepts empty recommendations and rejects malformed r
   await assert.rejects(verify(), /must return a track array/);
   recommendations = [null];
   await assert.rejects(verify(), /returned a track without an ID/);
+  audioLocation = 'https://aac.saavncdn.com.invalid/sample.mp4';
+  await assert.rejects(verify(), /audio must target the approved CDN/);
 });
 
 test('Vercel and Render atomic deploys roll back when live verification fails', async () => {

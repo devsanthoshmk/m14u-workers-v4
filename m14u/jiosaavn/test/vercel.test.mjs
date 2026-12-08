@@ -217,7 +217,7 @@ test('resolves /api/audio/:id with strict path/ID reconciliation, probe validati
       });
     }
     assert.equal(init.headers.range, 'bytes=0-0');
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     if (href.endsWith('_320.mp4')) {
       return new Response('missing', { status: 404 });
     }

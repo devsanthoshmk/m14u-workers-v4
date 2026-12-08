@@ -169,8 +169,8 @@ export const usePlayerStore = create<PlayerStore>()(
             let playbackAttempt: AbortController | undefined;
             let activeAudioAttempt: AbortController | undefined;
             let resumeSeq = 0;
-            let lastFailedPrimaryUrl: string | null = null;
-            let preferFallbackOnRetry = false;
+            let failedAudioUrl: string | null = null;
+            let retryAfterAudioUrl: string | null = null;
             let timer: ReturnType<typeof setInterval> | undefined;
             let recorded = false;
             let wantsPlayback = false;
@@ -372,9 +372,9 @@ export const usePlayerStore = create<PlayerStore>()(
                 
                 console.error('Audio error:', { code: errorCode, message: errorMsg });
                 const activeStreamUrls = get().streamData?.adaptiveFormats?.map(f => f.url).filter(Boolean) ?? [];
-                const currentSrc = audio.currentSrc || audio.getAttribute('src') || '';
-                if (activeStreamUrls.length > 1 && currentSrc === activeStreamUrls[0]) {
-                    lastFailedPrimaryUrl = currentSrc;
+                const currentSrc = audio.src;
+                if (activeStreamUrls.length > 1 && activeStreamUrls.slice(0, -1).includes(currentSrc)) {
+                    failedAudioUrl = currentSrc;
                 }
                 set({ error, isBuffering: false, isPlaying: false, status: '' });
             });
@@ -442,9 +442,9 @@ export const usePlayerStore = create<PlayerStore>()(
                     recorded = false;
                     wantsPlayback = true;
                     resumeSeq++;
-                    const preferFallback = preferFallbackOnRetry;
-                    preferFallbackOnRetry = false;
-                    lastFailedPrimaryUrl = null;
+                    const retryAfterUrl = retryAfterAudioUrl;
+                    retryAfterAudioUrl = null;
+                    failedAudioUrl = null;
                     playbackAttempt?.abort();
                     const attempt = new AbortController();
                     playbackAttempt = attempt;
@@ -536,8 +536,9 @@ export const usePlayerStore = create<PlayerStore>()(
                         const baseCandidates = isJioSaavnTrack(effectiveTrackId)
                             ? [streamUrl, ...candidateStreams.map(s => s.url).filter(url => url !== streamUrl)]
                             : [streamUrl];
-                        const candidateUrls = preferFallback && baseCandidates.length > 1
-                            ? [...baseCandidates.slice(1), baseCandidates[0]]
+                        const retryIndex = retryAfterUrl ? baseCandidates.indexOf(retryAfterUrl) + 1 : 0;
+                        const candidateUrls = retryIndex
+                            ? [...baseCandidates.slice(retryIndex), ...baseCandidates.slice(0, retryIndex)]
                             : baseCandidates;
 
                         const tryPlayCandidate = async (candidateUrl: string, timeoutMs: number) => {
@@ -595,7 +596,7 @@ export const usePlayerStore = create<PlayerStore>()(
                                 const candidateUrl = candidateUrls[i];
                                 const isLast = i === candidateUrls.length - 1;
                                 const isFallbackOrigin = Boolean(
-                                    jioSaavnFallbackOrigin && candidateUrl.startsWith(`${jioSaavnFallbackOrigin}/`),
+                                    jioSaavnFallbackOrigin && candidateUrl.startsWith(`${jioSaavnFallbackOrigin}/api/audio/`),
                                 );
                                 const timeoutMs = isFallbackOrigin ? 65_000 : !isLast ? 10_000 : 45_000;
                                 try {
@@ -624,7 +625,7 @@ export const usePlayerStore = create<PlayerStore>()(
                                         set({
                                             status: isFallbackOrigin
                                                 ? 'Backup server took a nap — retrying primary…'
-                                                : 'Primary audio snoozed — waking up backup server…',
+                                                : 'Audio source unavailable. Trying another server…',
                                         });
                                     }
                                 }
@@ -805,7 +806,7 @@ export const usePlayerStore = create<PlayerStore>()(
                     if (activeQueueId) {
                         failover.clearRowRetry(activeQueueId);
                     }
-                    preferFallbackOnRetry = Boolean(lastFailedPrimaryUrl);
+                    retryAfterAudioUrl = failedAudioUrl;
                     await get().playSong(currentSong);
                 },
 
@@ -921,8 +922,8 @@ export const usePlayerStore = create<PlayerStore>()(
                     playbackAttempt = undefined;
                     activeAudioAttempt = undefined;
                     resumeSeq++;
-                    lastFailedPrimaryUrl = null;
-                    preferFallbackOnRetry = false;
+                    failedAudioUrl = null;
+                    retryAfterAudioUrl = null;
                     if (androidPlayback) {
                         nativeBridge.clear();
                     }

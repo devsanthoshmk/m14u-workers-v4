@@ -555,7 +555,7 @@ export function getDiagnostics(provider: WebCatalog): ResolverDiagnostics {
             catalogName: 'JioSaavn',
             catalogSourceUrl: `${jioSaavnSearchOrigin}/api/search/songs`,
             listeningLanguage: langLabel,
-            streamPrimary: 'Vercel /api/audio/:id (302) → Render fallback (AAC byte-ranges)',
+            streamPrimary: 'Vercel (302) → Cloudflare Worker (302) → Render (AAC byte-ranges)',
             liveResolverStatus: 'Web uses direct audio endpoints',
             audioEngine: 'HTML5 Audio (HTMLAudioElement)',
         };

@@ -1,7 +1,7 @@
 # Playback adapters
 
 - See [Playback README](playback/README.md) (queue/native bridge coordination), [Resolver README](resolver/README.md) (YouTube resolution/lookahead), [Architecture](../../../../../docs/ARCHITECTURE.md), and [Live resolver setup](../../../../../docs/LIVE-RESOLVER-SETUP.md).
-- Resolve streams by track ID, independently of the active catalog. Return normalized stream data to the player store.
+- Resolve streams by track ID, independently of the active catalog. Return normalized stream data to the player store. Give browser JioSaavn playback ordered Vercel and Cloudflare redirects followed by the Render relay.
 - `resolver/core.ts` (`resolveYouTubeStreams`, `configureYouTubeEvaluator`) is environment-agnostic: `VISIONOS` Innertube fast path (30-min per-`fetch` `visitorData` cache) with `youtubei.js/web` `Player` fallback (`TV`, `TV_EMBEDDED`, `MWEB`); reject non-HTTPS, non-`.googlevideo.com`, `sabr=1`, and `enhanced_except_` URLs, and keep `Log.setLevel(Log.Level.NONE)` so signed URLs are never logged.
 - `resolver/capacitorTransport.ts` leaves global `fetch`/`XHR` patching disabled and routes native HTTP through explicit `CapacitorHttp.request` (`createCapacitorFetch` / `capacitorFetch`) with strict YouTube HTTPS host, safe-header, body/response-size, concurrency (`4`), and same-origin redirect (`max 3`) bounds, plus isolated QuickJS WASM `evaluatePlayerScript` (`16 MiB` memory, `512 KiB` stack, `150 ms` deadline).
 - `resolveTrack.ts` sends unresolved YouTube track IDs to capable Android builds. For older APKs, `getStreamData.ts` dynamically imports the foreground JS resolver, optional v1 `liveResolver.ts`, and `StreamExtractor` (`NewPipe`) only when `isNative()` is true so web entry bundles omit native extractor code.

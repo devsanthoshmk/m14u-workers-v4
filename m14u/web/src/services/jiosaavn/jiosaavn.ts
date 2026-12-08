@@ -9,7 +9,7 @@ const renderOrigin = (import.meta.env.VITE_JIOSAAVN_FALLBACK_URL?.trim() || 'htt
 export const jioSaavnFallbackOrigin = renderOrigin;
 const workerOrigin = (import.meta.env.VITE_JIOSAAVN_WORKER_URL?.trim() || 'https://m14u-api.sanpro.workers.dev').replace(/\/+$/, '');
 const primaryMetadataBase = `${jioSaavnSearchOrigin}/api`;
-const fallbackMetadataBase = `${workerOrigin}/api/jiosaavn`;
+const workerApiBase = `${workerOrigin}/api/jiosaavn`;
 const songPrefix = 'jiosaavn:';
 const SAFE_ID_RE = /^[\w-]{1,64}$/;
 const VERSION_CACHE_TTL_MS = 60_000;
@@ -124,22 +124,26 @@ function assertSaavnAccess(options?: JioSaavnAccessOptions) {
 }
 
 function candidateOrigins(): string[] {
-    return [primaryMetadataBase, fallbackMetadataBase];
+    return [primaryMetadataBase, workerApiBase];
 }
 
-function buildAudioUrl(origin: string, id: string, options?: JioSaavnAccessOptions) {
+function buildAudioUrl(apiBase: string, id: string, options?: JioSaavnAccessOptions) {
     const rawId = id.slice(songPrefix.length);
     if ((isNative() && !options?.allowNative) || !isJioSaavnTrack(id) || !SAFE_ID_RE.test(rawId)) return null;
-    return `${origin}/api/audio/${encodeURIComponent(rawId)}`;
+    return `${apiBase}/audio/${encodeURIComponent(rawId)}`;
 }
 
 export function jioSaavnAudioUrl(id: string, options?: JioSaavnAccessOptions) {
-    return buildAudioUrl(jioSaavnSearchOrigin, id, options);
+    return buildAudioUrl(primaryMetadataBase, id, options);
+}
+
+export function jioSaavnWorkerAudioUrl(id: string) {
+    return buildAudioUrl(workerApiBase, id);
 }
 
 export function jioSaavnFallbackAudioUrl(id: string, options?: JioSaavnAccessOptions) {
     if (renderOrigin === jioSaavnSearchOrigin) return null;
-    return buildAudioUrl(renderOrigin, id, options);
+    return buildAudioUrl(`${renderOrigin}/api`, id, options);
 }
 
 type Row = Record<string, unknown>;
@@ -358,7 +362,7 @@ function isVersionEligibleForDiscovery(
     if (!approval) return version.capabilities.includes(capability);
 
     if (version.contractVersion !== 1 || !version.capabilities.includes(capability)) return false;
-    if (origin === fallbackMetadataBase) return version.mode === 'metadata';
+    if (origin === workerApiBase) return version.mode === 'redirect' || version.mode === 'metadata';
     return version.mode === 'redirect' &&
         version.commit === approval.vercelCommit &&
         HOME_PRIMARY_DISCOVERY_CAPABILITIES.every(cap => version.capabilities.includes(cap));
@@ -401,7 +405,7 @@ export async function getJioSaavnVersion(
     signal?.throwIfAborted();
 
     const normalized = origin.replace(/\/+$/, '');
-    const normalizedOrigin = normalized === workerOrigin ? fallbackMetadataBase
+    const normalizedOrigin = normalized === workerOrigin ? workerApiBase
         : normalized.endsWith('/api') || normalized.endsWith('/api/jiosaavn') ? normalized : `${normalized}/api`;
     const cached = versionCache.get(normalizedOrigin);
     if (cached && Date.now() < cached.expiresAt) {
@@ -410,7 +414,7 @@ export async function getJioSaavnVersion(
 
     let pending = inFlightVersion.get(normalizedOrigin);
     if (!pending) {
-        const timeoutMs = normalizedOrigin === fallbackMetadataBase ? VERSION_FALLBACK_TIMEOUT_MS : VERSION_PRIMARY_TIMEOUT_MS;
+        const timeoutMs = normalizedOrigin === workerApiBase ? VERSION_FALLBACK_TIMEOUT_MS : VERSION_PRIMARY_TIMEOUT_MS;
         pending = (async () => {
             const timeoutControl = timeoutAbortSignal(timeoutMs);
             try {
@@ -464,7 +468,7 @@ async function fetchJsonWithSignal(
     shouldKeep404Cache?: (payload: Row | null) => boolean,
 ): Promise<{ status: number; payload: Row | null }> {
     const normalized = origin.replace(/\/+$/, '');
-    const normalizedOrigin = normalized === workerOrigin ? fallbackMetadataBase
+    const normalizedOrigin = normalized === workerOrigin ? workerApiBase
         : normalized.endsWith('/api') || normalized.endsWith('/api/jiosaavn') ? normalized : `${normalized}/api`;
     const res = await raceSignal(fetch(url, { signal }), signal);
     const previousVersion = res.status === 404 ? versionCache.get(normalizedOrigin) : undefined;

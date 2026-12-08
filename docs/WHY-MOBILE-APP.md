@@ -8,7 +8,7 @@ Browsers enforce strict cross-origin (`CORS`) and media-signature restrictions. 
 
 Instead, the M14U website relies on external web catalog and relay backends:
 
-1. **Primary + fallback web servers:** On the web, JioSaavn metadata requests hit Vercel first and fail over to the Cloudflare Worker (`/api/jiosaavn/*`), while **audio** resolution hits Vercel first (`302`) and falls back to a free-tier Render server if primary lookup fails or times out.
+1. **Primary + fallback web servers:** On the web, JioSaavn metadata requests hit Vercel first and fail over to the Cloudflare Worker (`/api/jiosaavn/*`), while **audio** resolution hits Vercel first (`302`) and tries the Cloudflare Worker redirect if primary playback fails or times out. Render relays audio if both redirects fail.
 2. **Server cold starts:** When the Render fallback server has been idle, waking it up ("cold start") can take 30–60 seconds before audio begins streaming.
 3. **Track extraction limits:** Some tracks take longer to resolve or hit upstream CDN issues that browser `<audio>` elements cannot bypass.
 

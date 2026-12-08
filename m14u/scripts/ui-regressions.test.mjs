@@ -990,7 +990,7 @@ test('AndroidFallbackNotice renders only on native and displays F1 toast, F3 ban
     assert.match(restoredHtml, /YouTube playback restored/);
 });
 
-test('web JioSaavn playback fails over from primary audio to Render fallback on play/error, aborts cleanly on pause/clear, and notices use bufferingSince + Why link on web only', async (t) => {
+test('web JioSaavn playback fails over from Vercel through Cloudflare to Render on play/error, aborts cleanly on pause/clear, and notices use bufferingSince + Why link on web only', async (t) => {
     const { usePlayerStore } = await server.ssrLoadModule('/web/src/stores/playerStore.ts');
     const { default: realGetStreamData } = await server.ssrLoadModule('/web/src/lib/modules/getStreamData.ts');
     const { PlaybackError } = await server.ssrLoadModule('/web/src/components/player/PlaybackError.tsx');
@@ -1018,6 +1018,9 @@ test('web JioSaavn playback fails over from primary audio to Render fallback on 
         onPlayCalled?.();
         if (mode === 'throw-primary' && this.src.includes('saavn.example.test')) {
             return Promise.reject(new Error('Primary audio unavailable'));
+        }
+        if (mode === 'media-error-primary' && this.src.includes('/api/jiosaavn/audio/')) {
+            return Promise.reject(new Error('Worker audio unavailable'));
         }
         if (mode === 'media-error-primary' && this.src.includes('saavn.example.test')) {
             return new Promise(() => {
@@ -1052,11 +1055,11 @@ test('web JioSaavn playback fails over from primary audio to Render fallback on 
         player.clearQueue();
     });
 
-    // 1. Primary play() rejection fails over to Render
+    // 1. Primary play() rejection fails over to Cloudflare
     await player.playSong({ id: 'jiosaavn:saavn1', title: 'Test Song', author: 'Artist', type: 'song' });
     assert.deepEqual(attemptedSrcs, [
         'https://saavn.example.test/api/audio/saavn1',
-        'https://m14u-jiosaavn.onrender.com/api/audio/saavn1',
+        'https://m14u-api.sanpro.workers.dev/api/jiosaavn/audio/saavn1',
     ]);
     assert.equal(usePlayerStore.getState().error, null);
 
@@ -1066,6 +1069,7 @@ test('web JioSaavn playback fails over from primary audio to Render fallback on 
     await player.playSong({ id: 'jiosaavn:saavn2', title: 'Test Song 2', author: 'Artist', type: 'song' });
     assert.deepEqual(attemptedSrcs, [
         'https://saavn.example.test/api/audio/saavn2',
+        'https://m14u-api.sanpro.workers.dev/api/jiosaavn/audio/saavn2',
         'https://m14u-jiosaavn.onrender.com/api/audio/saavn2',
     ]);
     assert.equal(usePlayerStore.getState().error, null);
@@ -1102,7 +1106,7 @@ test('web JioSaavn playback fails over from primary audio to Render fallback on 
     assert.equal(usePlayerStore.getState().error, null);
     assert.equal(usePlayerStore.getState().bufferingSince, null);
 
-    // 3c. Mid-track primary error -> Retry prefers Render fallback first
+    // 3c. Mid-track errors retry from the next source in sequence
     mode = 'succeed';
     attemptedSrcs = [];
     await player.playSong({ id: 'jiosaavn:saavn4', title: 'Track 4', author: 'Artist', type: 'song' });
@@ -1111,6 +1115,13 @@ test('web JioSaavn playback fails over from primary audio to Render fallback on 
     audio.dispatchEvent(new Event('error'));
     assert.equal(usePlayerStore.getState().error, 'Network error - check your connection');
 
+    attemptedSrcs = [];
+    await player.retryPlayback();
+    assert.deepEqual(attemptedSrcs, ['https://m14u-api.sanpro.workers.dev/api/jiosaavn/audio/saavn4']);
+    assert.equal(usePlayerStore.getState().error, null);
+
+    audio.error = { code: 2, message: 'Mid-stream drop' };
+    audio.dispatchEvent(new Event('error'));
     attemptedSrcs = [];
     await player.retryPlayback();
     assert.deepEqual(attemptedSrcs, ['https://m14u-jiosaavn.onrender.com/api/audio/saavn4']);
@@ -1160,10 +1171,14 @@ test('web JioSaavn playback fails over from primary audio to Render fallback on 
     // 3f. Render-first Retry gets 65s timeout (survives 15s cold start without timing out at 10s)
     t.mock.timers.reset();
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    audio.play = origPlay;
-    mode = 'succeed';
+    audio.play = function () {
+        if (this.src.includes('saavn.example.test')) {
+            return Promise.reject(new Error('Primary audio unavailable'));
+        }
+        return origPlay.call(this);
+    };
     await player.playSong({ id: 'jiosaavn:saavn9', title: 'Track 9', author: 'Artist', type: 'song' });
-    audio.currentSrc = 'https://saavn.example.test/api/audio/saavn9';
+    assert.match(audio.src, /api\/jiosaavn\/audio\/saavn9$/);
     audio.error = { code: 2, message: 'Mid-stream drop' };
     audio.dispatchEvent(new Event('error'));
     assert.equal(usePlayerStore.getState().error, 'Network error - check your connection');
@@ -1194,11 +1209,11 @@ test('web JioSaavn playback fails over from primary audio to Render fallback on 
     usePlayerStore.setState({
         isBuffering: true,
         bufferingSince: Date.now() - 5000,
-        status: 'Primary audio snoozed — waking up backup server…',
+        status: 'Audio source unavailable. Trying another server…',
         error: null,
     });
     const webSlowHtml = renderToStaticMarkup(createElement(SlowLoadingNotice, { variant: 'page' }));
-    assert.match(webSlowHtml, /Primary audio snoozed/);
+    assert.match(webSlowHtml, /Trying another server/);
     assert.match(webSlowHtml, /playing hard to extract/);
     assert.ok(webSlowHtml.includes(MOBILE_APP_URL));
     assert.ok(webSlowHtml.includes(MOBILE_APP_WHY_URL));

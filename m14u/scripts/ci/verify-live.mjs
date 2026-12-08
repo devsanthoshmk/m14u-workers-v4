@@ -382,15 +382,14 @@ export async function verifyCloudflareLive({
     const base = `${workerOrigin}/api/jiosaavn`;
     const version = await retry(async () => {
       const payload = await fetchJson(fetchImpl, `${base}/version?_ci=${Date.now()}`, {}, budget);
-      assert.equal(payload?.data?.mode, 'metadata', 'Worker JioSaavn fallback must be metadata-only');
+      assert.equal(payload?.data?.mode, 'redirect', 'Worker JioSaavn fallback must redirect audio');
       if (expectedWorkerCommit) assert.equal(payload?.data?.commit, expectedWorkerCommit, 'Worker revision mismatch');
       return payload;
     }, expectedWorkerCommit ? { ...cfRetry, attempts: 8, delayMs: 3000 } : cfRetry);
     assert.equal(version?.data?.contractVersion, 1, 'Worker JioSaavn fallback contract mismatch');
-    for (const capability of ['search', 'trending', 'browse', 'lyrics', 'catalog-search']) {
+    for (const capability of ['search', 'trending', 'browse', 'lyrics', 'catalog-search', 'audio', 'suggestions']) {
       assert.ok(version.data.capabilities.includes(capability), `Worker JioSaavn missing ${capability}`);
     }
-    assert.ok(!version.data.capabilities.includes('audio'), 'Worker must leave audio fallback to Render');
     const search = await retry(
       () => fetchJson(fetchImpl, `${base}/search/songs?query=believer&limit=3&format=normalized`, {}, budget),
       cfRetry,
@@ -400,6 +399,15 @@ export async function verifyCloudflareLive({
     const lyrics = await retry(() => fetchJson(fetchImpl, `${base}/songs/aRZbUYD7/lyrics`, {}, budget), cfRetry);
     assert.ok(lyrics?.success && lyrics.data.id === 'aRZbUYD7' && lyrics.data.lyrics?.trim(),
       'Worker JioSaavn fallback lyrics returned no text');
+    await retry(async () => {
+      const response = await fetchWithBudget(fetchImpl, `${base}/audio/aRZbUYD7`, {
+        method: 'HEAD',
+        redirect: 'manual',
+      }, budget);
+      assert.equal(response.status, 302, 'Worker JioSaavn audio must redirect');
+      assert.ok(validateAllowedCdnUrl(response.headers.get('location')),
+        'Worker JioSaavn audio must target the approved CDN');
+    }, cfRetry);
   }
 
   const openSearch = await retry(() => fetchJson(fetchImpl, `${workerOrigin}/api/search?q=lofi`, {}, budget), cfRetry);

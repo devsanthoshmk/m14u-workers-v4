@@ -980,12 +980,74 @@ test('recommendSaavnTracks uses /api/songs/:id/suggestions with exclusion and fa
     assert.equal(forYou.tracks.some(track => track.id === 'jiosaavn:sug-0'), false);
 });
 
+test('Saavn queue uses Worker suggestions before YouTube related tracks cross-matched to Saavn', async (t) => {
+    t.mock.method(Capacitor, 'isNativePlatform', () => false);
+    let workerHasSuggestions = true;
+    const calls = [];
+    const makeSong = (id, name, artist) => ({ id, name, artists: { primary: [{ name: artist }] } });
+    t.mock.method(globalThis, 'fetch', async (input) => {
+        const url = new URL(String(input), 'https://app.test');
+        const path = canonicalMetadataPath(url);
+        const worker = url.pathname.startsWith('/api/jiosaavn/');
+        calls.push([path, worker]);
+        if (path === '/api/version') {
+            return Response.json({ success: true, data: {
+                contractVersion: 1,
+                commit: worker ? 'worker-sha' : 'vercel-sha',
+                mode: 'redirect',
+                capabilities: ['search', 'version', 'trending', 'browse', 'suggestions'],
+            } });
+        }
+        if (path === '/api/songs/seed/suggestions') {
+            if (!worker || !workerHasSuggestions) {
+                return Response.json({ success: false, message: 'no suggestions found for the given song' }, { status: 404 });
+            }
+            return Response.json({ success: true, data: Array.from({ length: 8 }, (_, i) =>
+                makeSong(`related-${i}`, `Related Song ${i}`, 'Seed Artist'),
+            ) });
+        }
+        if (path === '/api/search/songs') {
+            const results = url.searchParams.get('query') === 'Related Song Related Artist'
+                ? [makeSong('wrong-artist', 'Related Song', 'Another Artist'), makeSong('match', 'Related Song', 'Related Artist')]
+                : [];
+            return Response.json({ success: true, data: { results } });
+        }
+        if (path === '/api/search') {
+            assert.equal(url.searchParams.get('catalog'), 'youtube');
+            return Response.json([{ id: 'abcdefghijk', title: 'Seed Song', author: 'Seed Artist', type: 'song' }]);
+        }
+        if (path === '/api/up-next') {
+            assert.equal(url.searchParams.get('id'), 'abcdefghijk');
+            return Response.json([{ id: 'lmnopqrstuv', title: 'Related Song', author: 'Related Artist', type: 'song' }]);
+        }
+        throw new Error(`Unexpected fetch: ${url.href}`);
+    });
+    const seed = { id: 'jiosaavn:seed', title: 'Seed Song', artist: 'Seed Artist' };
+    const signal = new AbortController().signal;
+    const fromWorker = await recommendSaavnTracks(seed, signal);
+    assert.equal(fromWorker.length, 8);
+    assert.equal(fromWorker[0].id, 'jiosaavn:related-0');
+    assert.deepEqual(calls.filter(([path]) => path.endsWith('/suggestions')), [
+        ['/api/songs/seed/suggestions', false],
+        ['/api/songs/seed/suggestions', true],
+    ]);
+    assert.ok(calls.every(([path]) => path !== '/api/search' && path !== '/api/up-next'));
+
+    workerHasSuggestions = false;
+    calls.length = 0;
+    const fromYouTube = await recommendSaavnTracks(seed, signal);
+    assert.deepEqual(fromYouTube.map(track => track.id), ['jiosaavn:match']);
+    const sequence = calls.map(([path]) => path);
+    assert.ok(sequence.indexOf('/api/search/songs') < sequence.indexOf('/api/search'));
+    assert.ok(sequence.indexOf('/api/search') < sequence.indexOf('/api/up-next'));
+});
+
 test('getDiagnostics updates jiosaavn streamPrimary and discovery helpers enforce isNative()', async (t) => {
     let nativeFlag = false;
     t.mock.method(Capacitor, 'isNativePlatform', () => nativeFlag);
 
     const webDiag = getDiagnostics('jiosaavn');
-    assert.equal(webDiag.streamPrimary, 'Vercel /api/audio/:id (302) → Render fallback (AAC byte-ranges)');
+    assert.equal(webDiag.streamPrimary, 'Vercel (302) → Cloudflare Worker (302) → Render (AAC byte-ranges)');
     assert.equal(webDiag.catalogName, 'JioSaavn');
 
     nativeFlag = true;

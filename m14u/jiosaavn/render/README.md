@@ -14,8 +14,8 @@ This folder is the standalone Node service deployed at `https://m14u-jiosaavn.on
 
 ## Callers and runtime
 
-- The [app adapter](../../web/src/services/jiosaavn/jiosaavn.ts) and Android's [playback service](../../android/app/src/main/java/dev/m14u/app/PlaybackService.kt) try Vercel `/api/audio/:id` first and fall back to the Render `/api/audio/:id` byte-range relay by default. Android's native playback service has its own build settings (`JIOSAAVN_AUDIO_ORIGIN` and `JIOSAAVN_AUDIO_FALLBACK_ORIGIN`).
-- If Vercel search or audio fails, the app adapter allows up to 60–65 seconds for Render to respond, to account for cold starts.
+- The [browser app](../../web/src/services/jiosaavn/jiosaavn.ts) tries Vercel, then the Cloudflare Worker, then the Render `/api/audio/:id` byte-range relay. Android's [playback service](../../android/app/src/main/java/dev/m14u/app/PlaybackService.kt) falls back directly from Vercel to Render and has its own build settings (`JIOSAAVN_AUDIO_ORIGIN` and `JIOSAAVN_AUDIO_FALLBACK_ORIGIN`).
+- The browser player allows up to 65 seconds for Render audio to start after the redirects fail, to account for cold starts.
 - **Build & entry:** [`build.sh`](build.sh) fetches pinned `sumitkolhe/jiosaavn-api` commit `fc6bd132193d1fc71c2ab3db373e78b92884f67c` into `node_modules/.m14u-saavn` and compiles `dist/server.js`; [`start.mjs`](start.mjs) starts `createWebServer` on `PORT || 10000`.
 
 ## Verify and docs

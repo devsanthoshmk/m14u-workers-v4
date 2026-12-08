@@ -2,7 +2,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import type { AudioStream, StreamData } from '@/types/music';
 import { isNative } from '@/lib/utils/platform';
 import { catalogApi } from '@/services/catalog/apiClient';
-import { isJioSaavnTrack, jioSaavnAudioUrl, jioSaavnFallbackAudioUrl } from '@/services/jiosaavn/jiosaavn';
+import { isJioSaavnTrack, jioSaavnAudioUrl, jioSaavnFallbackAudioUrl, jioSaavnWorkerAudioUrl } from '@/services/jiosaavn/jiosaavn';
 import { useSaavnFallbackStore } from '@/services/jiosaavn/saavnFallback';
 import { anyAbortSignal, timeoutAbortSignal } from './resolver/abortSignal';
 
@@ -69,6 +69,10 @@ export default async function getStreamData(
     const adaptiveFormats: AudioStream[] = [
       { url, type: 'audio/mp4', bitrate: '320000', encoding: 'aac' },
     ];
+    const workerUrl = jioSaavnWorkerAudioUrl(id);
+    if (workerUrl && workerUrl !== url && workerUrl !== fallbackUrl) {
+      adaptiveFormats.push({ url: workerUrl, type: 'audio/mp4', bitrate: '320000', encoding: 'aac' });
+    }
     if (fallbackUrl && fallbackUrl !== url) {
       adaptiveFormats.push({ url: fallbackUrl, type: 'audio/mp4', bitrate: '160000', encoding: 'aac' });
     }

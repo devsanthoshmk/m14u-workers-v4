@@ -550,6 +550,39 @@ test('Test 1: Full verifyJioSaavnLive (discovery, strictCdn) on Vercel & Render 
   assertParsedReportRedacted(JSON.parse(redactedSampleJson), 'redactedSample');
 });
 
+test('Worker audio GET and HEAD redirect to playable CDN byte ranges', async () => {
+  const audioUrl = `${workerUrl}/api/jiosaavn/audio/aRZbUYD7`;
+  const response = await fetch(`${workerUrl}/api/jiosaavn/version`, { signal: AbortSignal.timeout(15_000) });
+  assert.equal(response.status, 200);
+  const { data: version } = await response.json();
+  assert.equal(version.mode, 'redirect');
+  assert.ok(version.capabilities.includes('audio'));
+
+  for (const method of ['GET', 'HEAD']) {
+    const location = await runLiveStep(`Worker audio ${method}`, async () => {
+      const result = await fetch(audioUrl, { method, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
+      await result.body?.cancel();
+      assert.equal(result.status, 302, `Worker audio returned HTTP ${result.status}`);
+      assert.equal(result.headers.get('access-control-allow-origin'), '*');
+      const parsed = URL.parse(result.headers.get('location') || '');
+      assert.equal(parsed?.origin, 'https://aac.saavncdn.com', 'Worker audio must target the permitted CDN');
+      return parsed.href;
+    });
+
+    await runLiveStep(`Worker audio ${method} CDN range`, async () => {
+      const media = await fetch(location, {
+        headers: { Range: 'bytes=0-1023' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+      });
+      assert.equal(media.status, 206, `Audio CDN returned HTTP ${media.status}`);
+      assert.match(media.headers.get('content-type') || '', /^audio\//);
+      assert.match(media.headers.get('content-range') || '', /^bytes 0-1023\/\d+$/);
+      assert.equal((await media.arrayBuffer()).byteLength, 1024);
+    });
+  }
+});
+
 test('Test 2: Search, Lookup & Legacy vs Normalized Entity Parity across both origins', async () => {
   const discoveredByQuery = new Map();
 

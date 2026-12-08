@@ -24,7 +24,7 @@ import {
   normalizeSearchSongs,
   normalizeTrendingResponse,
 } from '../core/normalize.mjs';
-import { createRouter, parseShareLinkToken } from '../core/routes.mjs';
+import { createRouter, parseShareLinkToken, WORKER_CAPABILITIES } from '../core/routes.mjs';
 import {
   HTML_JSON_HEADERS,
   SAMPLE_DECRYPTED_96,
@@ -535,6 +535,92 @@ test('handles trending multi-language fan-out, strict discovery schemas, and web
   assert.equal(fallback.songs[0].language, '');
   assert.equal(fallback.albums[0].id, 'la1');
   assert.equal(fallback.albums[0].language, null);
+});
+
+test('Cloudflare suggestions prefer radio and fall back to distinct songs credited to the seed artist', async () => {
+  const methods = [];
+  let radioMode = 'usable';
+  const makeSong = (id, title, artist = 'Seed &amp; Artist', language = 'tamil') => ({
+    id,
+    title,
+    type: 'song',
+    language,
+    more_info: { artistMap: { primary_artists: [{ name: artist }] } },
+  });
+  const seed = makeSong('seed', 'Seed Song');
+  const router = createRouter({
+    originProfile: 'cloudflare',
+    mode: 'redirect',
+    capabilities: WORKER_CAPABILITIES,
+    fetch: async (input, init) => {
+      const params = new URL(input).searchParams;
+      const op = params.get('__call');
+      methods.push(op);
+      assert.match(init.headers.cookie, /tamil/);
+      if (op === 'webradio.createEntityStation') {
+        return jsonResponse(radioMode === 'failed' ? {} : { stationid: 'station' });
+      }
+      if (op === 'webradio.getSong') {
+        return jsonResponse(radioMode === 'usable' ? {
+          stationid: 'station',
+          0: { song: seed },
+          1: { song: makeSong('radio', 'Radio &amp; Song') },
+        } : { stationid: 'station', error: { msg: 'No new song found for current radio.' } });
+      }
+      if (op === 'song.getDetails') return jsonResponse({ seed });
+      if (op === 'search.getResults') {
+        assert.equal(params.get('q'), 'Seed & Artist');
+        const related = makeSong('related', 'Related &amp; Song');
+        return jsonResponse({ results: radioMode === 'empty_search' ? [seed] : [
+          seed,
+          makeSong('seed-copy', 'Seed Song (From &quot;Film Title&quot;)'),
+          makeSong('unrelated', 'Similar title', 'Other Artist'),
+          makeSong('other-language', 'Different language', 'Seed &amp; Artist', 'hindi'),
+          related,
+          related,
+          makeSong('related-copy', 'Related - Song (From Film Title)'),
+          makeSong('second', 'Second Related Song'),
+        ] });
+      }
+      throw new Error(`Unexpected operation: ${op}`);
+    },
+  });
+
+  const version = await router.handle({ method: 'GET', url: '/api/version' });
+  assert.ok(JSON.parse(version.body).data.capabilities.includes('suggestions'));
+  const suggest = () => router.handle({
+    method: 'GET',
+    url: '/api/songs/seed/suggestions?languages=tamil&limit=2&format=normalized',
+  });
+
+  const radio = await suggest();
+  assert.equal(radio.status, 200);
+  assert.deepEqual(JSON.parse(radio.body).meta, { entitiesDecoded: true, suggestionSource: 'radio' });
+  assert.deepEqual(JSON.parse(radio.body).data.map(({ id }) => id), ['radio']);
+  assert.deepEqual(methods.splice(0), ['webradio.createEntityStation', 'webradio.getSong']);
+
+  for (const mode of ['empty', 'failed']) {
+    radioMode = mode;
+    const fallback = await suggest();
+    assert.equal(fallback.status, 200);
+    const payload = JSON.parse(fallback.body);
+    assert.deepEqual(payload.meta, { suggestionSource: 'artist-search', entitiesDecoded: true });
+    assert.deepEqual(payload.data.map(({ id, name }) => [id, name]), [
+      ['related', 'Related & Song'],
+      ['second', 'Second Related Song'],
+    ]);
+    assert.deepEqual(methods.splice(0), [
+      'webradio.createEntityStation',
+      ...(mode === 'empty' ? ['webradio.getSong'] : []),
+      'song.getDetails',
+      'search.getResults',
+    ]);
+  }
+
+  radioMode = 'empty_search';
+  const empty = await suggest();
+  assert.equal(empty.status, 404);
+  assert.equal(JSON.parse(empty.body).message, 'no suggestions found for the given song');
 });
 
 test('non-retryable 429, 503 text/html challenge, and stalled body read under 10ms deadline', async () => {

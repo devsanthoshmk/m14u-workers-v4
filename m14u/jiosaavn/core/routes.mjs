@@ -43,7 +43,7 @@ const DISCOVERY_CAPABILITIES = ['suggestions', 'trending', 'browse'];
 const BASE_RENDER_CAPABILITIES = ['search', 'audio', 'version', 'albums', 'playlists', 'artists'];
 const RENDER_DISCOVERY_CAPABILITIES = ['trending', 'browse'];
 const CATALOG_CAPABILITIES = ['catalog-search', 'albums', 'playlists', 'artists', 'lyrics', 'feeds', 'channels', 'radio', 'podcasts'];
-export const WORKER_CAPABILITIES = ['search', 'version', 'trending', 'browse', ...CATALOG_CAPABILITIES];
+export const WORKER_CAPABILITIES = ['search', 'audio', 'version', ...DISCOVERY_CAPABILITIES, ...CATALOG_CAPABILITIES];
 export const AUDIO_RELAY_CAPABILITIES = ['audio', 'version'];
 const FEED_ROUTES = {
   '/api/albums/new': ['content.getAlbums', normalizeAlbumSummary],
@@ -367,6 +367,63 @@ function mapStandardUpstreamError(error) {
   return { status: 502, message: 'JioSaavn upstream unavailable' };
 }
 
+function suggestionTextKey(value) {
+  return typeof value === 'string' ? value.normalize('NFKC').trim().toLowerCase() : '';
+}
+
+function suggestionTitleKey(value) {
+  // Soundtrack singles often carry a film credit absent from the album title.
+  return suggestionTextKey(value)
+    .replace(/\s*(?:\(\s*from\s+[^()]+\)|\[\s*from\s+[^\[\]]+\])\s*$/iu, '')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function suggestionArtists(song) {
+  return [...(song.artists.primary || []), ...(song.artists.all || [])];
+}
+
+async function findArtistSuggestions(client, { songId, limit, languages, budget, decode }) {
+  const seedLookup = await client.call('song.getDetails', { pids: songId }, { budget, languages });
+  if (!isValidSongDetailsPayload(seedLookup.data, [songId])) {
+    throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected song lookup payload shape');
+  }
+  const seed = resolveSongFromLookup(seedLookup.data, songId);
+  if (!seed) return [];
+
+  const seedSong = normalizeSong(seed, { decode: true });
+  const artist = suggestionArtists(seedSong).map(({ name }) =>
+    typeof name === 'string' ? name.trim() : '',
+  ).find(Boolean);
+  if (!artist || artist.length > 300) return [];
+
+  const poolSize = Math.min(100, Math.max(20, limit * 2 + 1));
+  const { data } = await client.call('search.getResults', { q: artist, p: 0, n: poolSize }, { budget, languages });
+  if (!isEntityList(data?.results)) {
+    throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected song search payload shape');
+  }
+
+  const artistKey = suggestionTextKey(artist);
+  const seenIds = new Set([songId]);
+  const seenTitles = new Set([suggestionTitleKey(seedSong.name)]);
+  const songs = [];
+  for (const candidate of data.results.slice(0, poolSize)) {
+    if (!SAFE_ID_RE.test(candidate.id) || seenIds.has(candidate.id) || (candidate.type && candidate.type !== 'song')) {
+      continue;
+    }
+    const song = normalizeSong(candidate, { decode: true });
+    const title = suggestionTitleKey(song.name);
+    const language = suggestionTextKey(song.language);
+    if (!title || seenTitles.has(title) || (language && languages.length && !languages.includes(language))) continue;
+    if (!suggestionArtists(song).some(({ name }) => suggestionTextKey(name) === artistKey)) continue;
+    seenIds.add(song.id);
+    seenTitles.add(title);
+    songs.push(decode ? song : normalizeSong(candidate));
+    if (songs.length >= limit) break;
+  }
+  return songs;
+}
+
 /**
  * Create the unified origin-aware JioSaavn API router.
  */
@@ -417,7 +474,8 @@ export function createRouter({
           const combined = AbortSignal.any([attemptSignal, probeController.signal]);
           const response = await doFetchMedia(candidate.url, {
             method: 'GET',
-            redirect: 'error',
+            // Workers reject the 'error' fetch option. Reject redirect statuses below.
+            redirect: 'manual',
             headers: {
               range: 'bytes=0-0',
               'accept-encoding': 'identity',
@@ -639,10 +697,11 @@ export function createRouter({
         }
         const legacyRender = normalizeSearchSongs(data, limit, { decode: false, preserveTotals: true });
         return jsonResponse(200, { success: true, data: legacyRender }, { method: upperMethod, originProfile });
-      } catch {
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
         return jsonResponse(
-          502,
-          { success: false, message: 'JioSaavn search unavailable' },
+          mapped.status,
+          { success: false, message: mapped.status === 502 ? 'JioSaavn search unavailable' : mapped.message },
           { method: upperMethod, originProfile },
         );
       }
@@ -780,136 +839,166 @@ export function createRouter({
       const decode = searchParams.get('format') === 'normalized';
       const legacyRender = originProfile === 'render' && !decode;
       const budget = client.createBudget(deadlineMs, signal);
-      let stageStep = 'create_station';
-      try {
-        let stationRes;
-        try {
-          stationRes = await client.call(
-            'webradio.createEntityStation',
-            {
-              entity_id: JSON.stringify([encodeURIComponent(songId)]),
-              entity_type: 'queue',
-            },
-            { budget, languages },
-          );
-        } catch (error) {
-          if (legacyRender && error instanceof UpstreamError && error.code === 'HTTP_ERROR') {
-            return jsonResponse(
-              500,
-              { success: false, message: 'could not create station' },
-              { method: upperMethod, originProfile },
-            );
-          }
-          throw error;
-        }
-        const stationId = stationRes?.data?.stationid;
-        if (typeof stationId !== 'string' || !stationId.trim()) {
-          if (originProfile === 'render') {
-            const d = stationRes?.data;
-            console.error({
-              stage: 'suggestions_station_missing',
-              dataType: Array.isArray(d) ? 'array' : typeof d,
-              length: Array.isArray(d) ? d.length : null,
-              keys: d && typeof d === 'object' && !Array.isArray(d) ? Object.keys(d).slice(0, 10) : null,
-              status: stationRes?.status ?? null,
-              contentType: stationRes?.contentType ?? null,
-            });
-          }
-          if (legacyRender) {
-            return jsonResponse(
-              500,
-              { success: false, message: 'could not create station' },
-              { method: upperMethod, originProfile },
-            );
-          }
-          return jsonResponse(
-            502,
-            { success: false, message: 'JioSaavn upstream unavailable' },
-            { method: upperMethod, originProfile },
-          );
-        }
+      const responseOptions = { method: upperMethod, originProfile };
+      const isWorker = originProfile === 'cloudflare';
+      // Leave time for song details and search if radio stalls on this Worker placement.
+      const radioBudget = isWorker ? client.createBudget(Math.min(1500, deadlineMs / 2), signal) : budget;
+      const native = await getNativeSuggestions();
+      if (!isWorker || native.status === 200 || signal?.aborted) return native;
 
-        stageStep = 'get_song';
-        let suggestionsRes;
+      try {
+        const songs = await findArtistSuggestions(client, { songId, limit, languages, budget, decode });
+        if (songs.length === 0) {
+          return jsonResponse(404, { success: false, message: 'no suggestions found for the given song' }, responseOptions);
+        }
+        return jsonResponse(200, {
+          success: true,
+          meta: { suggestionSource: 'artist-search', ...(decode && { entitiesDecoded: true }) },
+          data: songs,
+        }, responseOptions);
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, responseOptions);
+      }
+
+      async function getNativeSuggestions() {
+        let stageStep = 'create_station';
         try {
-          suggestionsRes = await client.call(
-            'webradio.getSong',
-            {
-              stationid: stationId,
-              k: limit,
-            },
-            { budget, languages },
-          );
-        } catch (error) {
-          const emptyRadioMsg =
-            error instanceof UpstreamError &&
-            error.code === 'UPSTREAM_ERROR' &&
-            /no new song found/i.test(error.detail?.errorMsg || '');
-          if (emptyRadioMsg || (legacyRender && error instanceof UpstreamError && error.code === 'HTTP_ERROR')) {
+          let stationRes;
+          try {
+            stationRes = await client.call(
+              'webradio.createEntityStation',
+              {
+                entity_id: JSON.stringify([encodeURIComponent(songId)]),
+                entity_type: 'queue',
+              },
+              { budget: radioBudget, languages },
+            );
+          } catch (error) {
+            if (legacyRender && error instanceof UpstreamError && error.code === 'HTTP_ERROR') {
+              return jsonResponse(
+                500,
+                { success: false, message: 'could not create station' },
+                { method: upperMethod, originProfile },
+              );
+            }
+            throw error;
+          }
+          const stationId = stationRes?.data?.stationid;
+          if (typeof stationId !== 'string' || !stationId.trim()) {
+            if (originProfile === 'render') {
+              const d = stationRes?.data;
+              console.error({
+                stage: 'suggestions_station_missing',
+                dataType: Array.isArray(d) ? 'array' : typeof d,
+                length: Array.isArray(d) ? d.length : null,
+                keys: d && typeof d === 'object' && !Array.isArray(d) ? Object.keys(d).slice(0, 10) : null,
+                status: stationRes?.status ?? null,
+                contentType: stationRes?.contentType ?? null,
+              });
+            }
+            if (legacyRender) {
+              return jsonResponse(
+                500,
+                { success: false, message: 'could not create station' },
+                { method: upperMethod, originProfile },
+              );
+            }
+            return jsonResponse(
+              502,
+              { success: false, message: 'JioSaavn upstream unavailable' },
+              { method: upperMethod, originProfile },
+            );
+          }
+
+          stageStep = 'get_song';
+          let suggestionsRes;
+          try {
+            suggestionsRes = await client.call(
+              'webradio.getSong',
+              {
+                stationid: stationId,
+                k: limit,
+              },
+              { budget: radioBudget, languages },
+            );
+          } catch (error) {
+            const emptyRadioMsg =
+              error instanceof UpstreamError &&
+              error.code === 'UPSTREAM_ERROR' &&
+              /no new song found/i.test(error.detail?.errorMsg || '');
+            if (emptyRadioMsg || (legacyRender && error instanceof UpstreamError && error.code === 'HTTP_ERROR')) {
+              return jsonResponse(
+                404,
+                { success: false, message: 'no suggestions found for the given song' },
+                { method: upperMethod, originProfile },
+              );
+            }
+            throw error;
+          }
+          const raw = suggestionsRes?.data;
+          if (!isValidSuggestionsPayload(raw)) {
+            throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected song suggestions payload shape');
+          }
+
+          if (legacyRender) {
+            const songs = [];
+            for (const [key, entry] of Object.entries(raw)) {
+              if (key === 'stationid' || !entry || typeof entry !== 'object') continue;
+              const candidate = entry.song;
+              if (!candidate || typeof candidate !== 'object') continue;
+              songs.push(normalizeSong(candidate, { decode: false }));
+              if (songs.length >= limit) break;
+            }
+            return jsonResponse(200, { success: true, data: songs }, { method: upperMethod, originProfile });
+          }
+
+          const seenIds = new Set([songId]);
+          const songs = [];
+          for (const [key, entry] of Object.entries(raw)) {
+            if (key === 'stationid' || !entry || typeof entry !== 'object') continue;
+            const candidate = entry.song;
+            if (!candidate || typeof candidate !== 'object' || typeof candidate.id !== 'string' || !candidate.id) {
+              continue;
+            }
+            if (seenIds.has(candidate.id)) continue;
+            const song = normalizeSong(candidate, { decode });
+            if (isWorker && (!SAFE_ID_RE.test(song.id) || song.type !== 'song' || !suggestionTextKey(song.name))) continue;
+            seenIds.add(candidate.id);
+            songs.push(song);
+            if (songs.length >= limit) break;
+          }
+
+          if (songs.length === 0) {
             return jsonResponse(
               404,
               { success: false, message: 'no suggestions found for the given song' },
               { method: upperMethod, originProfile },
             );
           }
-          throw error;
-        }
-        const raw = suggestionsRes?.data;
-        if (!isValidSuggestionsPayload(raw)) {
-          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected song suggestions payload shape');
-        }
 
-        if (legacyRender) {
-          const songs = [];
-          for (const [key, entry] of Object.entries(raw)) {
-            if (key === 'stationid' || !entry || typeof entry !== 'object') continue;
-            const candidate = entry.song;
-            if (!candidate || typeof candidate !== 'object') continue;
-            songs.push(normalizeSong(candidate, { decode: false }));
-            if (songs.length >= limit) break;
+          const meta = {
+            ...(decode && { entitiesDecoded: true }),
+            ...(isWorker && { suggestionSource: 'radio' }),
+          };
+          return jsonResponse(200, {
+            success: true,
+            ...(Object.keys(meta).length && { meta }),
+            data: songs,
+          }, responseOptions);
+        } catch (error) {
+          if (originProfile === 'render') {
+            console.error({
+              stage: 'suggestions_upstream_error',
+              step: stageStep,
+              code: error?.code || error?.name || 'ERROR',
+              status: error?.status ?? null,
+              detail: error?.detail ?? null,
+            });
           }
-          return jsonResponse(200, { success: true, data: songs }, { method: upperMethod, originProfile });
+          const mapped = mapStandardUpstreamError(error);
+          return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
         }
-
-        const seenIds = new Set([songId]);
-        const songs = [];
-        for (const [key, entry] of Object.entries(raw)) {
-          if (key === 'stationid' || !entry || typeof entry !== 'object') continue;
-          const candidate = entry.song;
-          if (!candidate || typeof candidate !== 'object' || typeof candidate.id !== 'string' || !candidate.id) {
-            continue;
-          }
-          if (seenIds.has(candidate.id)) continue;
-          seenIds.add(candidate.id);
-          songs.push(normalizeSong(candidate, { decode }));
-          if (songs.length >= limit) break;
-        }
-
-        if (songs.length === 0) {
-          return jsonResponse(
-            404,
-            { success: false, message: 'no suggestions found for the given song' },
-            { method: upperMethod, originProfile },
-          );
-        }
-
-        return jsonResponse(
-          200,
-          decode ? { success: true, meta: { entitiesDecoded: true }, data: songs } : { success: true, data: songs },
-          { method: upperMethod, originProfile },
-        );
-      } catch (error) {
-        if (originProfile === 'render') {
-          console.error({
-            stage: 'suggestions_upstream_error',
-            step: stageStep,
-            code: error?.code || error?.name || 'ERROR',
-            status: error?.status ?? null,
-            detail: error?.detail ?? null,
-          });
-        }
-        const mapped = mapStandardUpstreamError(error);
-        return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
       }
     }
 

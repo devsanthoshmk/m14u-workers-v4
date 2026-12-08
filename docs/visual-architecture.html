@@ -2217,7 +2217,7 @@
         <summary class="ref-summary">
           <div class="ref-summary-text">
             <h2 id="split-heading">Catalog Metadata vs. Stream Resolution (Web vs. APK)</h2>
-            <p>The Cloudflare Worker returns JSON metadata only and never relays audio bytes. Open to switch between Android APK and Web Browser routing.</p>
+            <p>The Cloudflare Worker serves metadata and can redirect JioSaavn playback to the CDN. Render relays audio bytes. Open to switch between Android APK and Web Browser routing.</p>
           </div>
           <span class="ref-toggle-pill">
             <span class="ref-toggle-label-closed">Compare Web vs APK</span>
@@ -2427,14 +2427,14 @@
         {
           id: 'cf-worker', x: 806, y: 180, w: 210, h: 66, ch: 'edge', zone: 'col4',
           title: 'CF Metadata Worker', sub: 'm14u-api (JSON only)', tag: 'Metadata API',
-          role: 'Routes search, suggestions, up-next, recommendations, /api/stream (open audio URL lookup), and the /api/jiosaavn/* JioSaavn metadata failover on the same Worker. Never proxies audio bytes.',
+          role: 'Routes search, suggestions, up-next, recommendations, /api/stream (open audio URL lookup), and the /api/jiosaavn/* JioSaavn fallback on the same Worker. For JioSaavn audio it returns a CDN redirect.',
           runtime: 'Cloudflare Worker / Vite localAdapter',
           files: ['src/backend/worker.ts', 'src/backend/localAdapter.ts', 'wrangler.toml', '.env.production'],
         },
         {
           id: 'saavn-render', x: 806, y: 278, w: 210, h: 64, ch: 'edge', zone: 'col4',
           title: 'Vercel, Worker & Render JioSaavn', sub: 'Metadata + /api/audio/:id', tag: '302 + Byte-Range',
-          role: 'Vercel is primary for JioSaavn metadata and /api/audio/:id (302 to aac.saavncdn.com); the Cloudflare Worker serves /api/jiosaavn/* metadata failover; Render runs audio-only (/api/audio/:id byte ranges) by default, with M14U_RENDER_AUDIO_ONLY=false restoring its metadata routes. Unified jiosaavn/ stages alongside prepare-phase legacy jiosaavn-api/ and render/.',
+          role: 'Vercel is primary for JioSaavn metadata and /api/audio/:id (302 to aac.saavncdn.com); the Cloudflare Worker serves /api/jiosaavn/* metadata and audio redirect failover; Render runs audio-only (/api/audio/:id byte ranges) by default, with M14U_RENDER_AUDIO_ONLY=false restoring its metadata routes. Unified jiosaavn/ stages alongside prepare-phase legacy jiosaavn-api/ and render/.',
           runtime: 'Vercel Node 24 + Worker + Render Node 22',
           files: ['jiosaavn/core/routes.mjs', 'jiosaavn/core/cloudflare.mjs', 'jiosaavn/api/dispatch.js', 'jiosaavn/web.mjs', 'render.yaml', 'src/services/jiosaavn/jiosaavn.ts'],
         },
@@ -2754,14 +2754,14 @@
             {
               from: 'ui-pages', to: 'saavn-render', ch: 'edge',
               title: 'Web default JioSaavn + discovery fallback',
-              detail: 'Web tries Vercel first with format=normalized and fails over to the Cloudflare Worker /api/jiosaavn/* for metadata; audio stays on Vercel /api/audio/:id then Render. Home discovery requires VITE_JIOSAAVN_DISCOVERY=true plus a matching Vercel commit on /api/version, and uses the Worker for trending/browse failover. Queue suggestions use capability checks and existing recommendation fallbacks.',
+              detail: 'Web tries Vercel first with format=normalized and fails over to the Cloudflare Worker /api/jiosaavn/* for metadata. Web audio tries Vercel, a Worker redirect, then the Render relay. Home discovery requires VITE_JIOSAAVN_DISCOVERY=true plus a matching Vercel commit on /api/version, and uses the Worker for trending/browse failover. Queue suggestions check capabilities, then use JioSaavn artist search and YouTube Music recommendations matched back to playable JioSaavn tracks.',
               contract: 'Switching web catalog preserves active playback and queue.',
               files: ['src/stores/catalogStore.ts', 'src/services/jiosaavn/jiosaavn.ts', 'src/services/jiosaavn/saavnDiscovery.ts'],
             },
             {
               from: 'cf-worker', to: 'invidious-open', ch: 'edge',
               title: 'Audio bytes bypass Cloudflare Worker',
-              detail: 'Clients stream audio directly from Vercel /api/audio/:id (302) -> Render fallback (AAC byte-ranges), Open Audio hosts, .googlevideo.com, or Invidious — never through Cloudflare Worker.',
+              detail: 'For web JioSaavn playback, Vercel and the Cloudflare Worker redirect to the CDN. Render serves AAC byte ranges when direct playback fails. Other catalogs use their own media origins.',
               contract: 'Worker handles zero audio byte streaming.',
               files: ['docs/ARCHITECTURE.md', 'src/lib/modules/getStreamData.ts'],
             },
@@ -2783,8 +2783,8 @@
             },
             {
               from: 'ui-pages', to: 'saavn-render', ch: 'edge',
-              title: 'jiosaavn: Vercel /api/audio/:id (302) → Render fallback',
-              detail: 'getStreamData targets Vercel /api/audio/:id (302 to aac.saavncdn.com) with Render /api/audio/:id (AAC byte-ranges) fallback regardless of currently selected web catalog tab.',
+              title: 'jiosaavn: Vercel (302) → Worker (302) → Render relay',
+              detail: 'getStreamData supplies Vercel /api/audio/:id, Worker /api/jiosaavn/audio/:id, then Render /api/audio/:id. The first two redirect to aac.saavncdn.com and Render serves AAC byte ranges.',
               contract: 'Both origins validate IDs and strict https://aac.saavncdn.com targets; never relay arbitrary URLs.',
               files: ['src/services/jiosaavn/jiosaavn.ts', 'jiosaavn/core/routes.mjs', 'jiosaavn/web.mjs'],
             },
@@ -2884,7 +2884,7 @@
           ],
         },
         web: {
-          note: 'Web defaults to JioSaavn (catalogStore); HTMLAudioElement plays direct URLs, Vercel /api/audio/:id (302), or Render byte-range relay.',
+          note: 'Web defaults to JioSaavn (catalogStore); HTMLAudioElement plays direct URLs, audio redirects from Vercel or the Worker, or the Render byte-range relay.',
           cols: [
             {
               title: 'Catalog & Search',
@@ -2899,7 +2899,7 @@
               title: 'Stream Resolution',
               badge: '<span class="badge badge-edge">Metadata vs Audio</span>',
               items: [
-                { k: 'jiosaavn: tracks', v: 'Vercel /api/audio/:id (302) → Render fallback (AAC byte-ranges) regardless of active web catalog.' },
+                { k: 'jiosaavn: tracks', v: 'Vercel (302) → Cloudflare Worker (302) → Render relay (AAC byte ranges) regardless of active web catalog.' },
                 { k: 'Open Audio tracks', v: 'Calls Worker /api/stream?id=... which returns JSON with a direct MP3/Ogg URL (Worker never relays bytes).' },
                 { k: 'Legacy YouTube tracks', v: 'getStreamData skips native JS/NewPipe and queries Invidious pool (VITE_INVIDIOUS_URL -> saved proxy -> defaults).' },
               ],
@@ -2987,9 +2987,9 @@
           cmd: 'pnpm test:catalog',
         },
         {
-          title: 'JioSaavn services (Vercel primary, Worker metadata failover, Render audio relay)',
+          title: 'JioSaavn services (Vercel primary, Worker metadata and redirect failover, Render audio relay)',
           boundary: 'edge', boundaryLabel: 'Vercel / Worker / Render Deploy',
-          why: 'Vercel serves primary metadata, discovery, and /api/audio/:id (302); the m14u-api Worker serves /api/jiosaavn/* metadata failover; Render runs audio-only AAC byte-range relay by default (M14U_RENDER_AUDIO_ONLY=false restores its metadata). Unified jiosaavn/ stages under JIOSAAVN_MIGRATION_MODE while prepare keeps legacy roots live.',
+          why: 'Vercel serves primary metadata, discovery, and /api/audio/:id (302); the m14u-api Worker serves /api/jiosaavn/* metadata and audio redirect failover; Render runs audio-only AAC byte-range relay by default (M14U_RENDER_AUDIO_ONLY=false restores its metadata). Unified jiosaavn/ stages under JIOSAAVN_MIGRATION_MODE while prepare keeps legacy roots live.',
           files: ['jiosaavn/core/routes.mjs', 'jiosaavn/core/cloudflare.mjs', 'jiosaavn/web.mjs', 'render.yaml', 'jiosaavn/vercel.json', '.github/workflows/deploy.yml'],
           cmd: 'node --test jiosaavn/test/*.test.mjs && node jiosaavn/scripts/diagnose-saavn.mjs --local',
         },
