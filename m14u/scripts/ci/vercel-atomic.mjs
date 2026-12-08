@@ -686,6 +686,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
             (phase === 'staged-candidate' || phase === 'candidate-live'),
           expectedCommit: expectedCommit || undefined,
           allowUnknownCommit,
+          waitForCommit: phase === 'candidate-live' || phase === 'rollback-previous',
           requestHeaders,
           runId: `${process.env.GITHUB_RUN_ID || 'local'}-${process.env.GITHUB_RUN_ATTEMPT || '1'}-${phase || 'live'}`,
         }),

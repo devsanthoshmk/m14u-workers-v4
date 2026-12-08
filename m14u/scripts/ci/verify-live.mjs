@@ -498,11 +498,16 @@ async function verifyVersionContract({
   allowUnknownCommit = false,
   originFetch,
   retryOptions,
+  waitForCommit = false,
 }) {
-  const versionPayload = await retry(
-    () => fetchJson(originFetch, `${base}/api/version`, {}),
-    retryOptions,
-  );
+  const versionPayload = await retry(async () => {
+    const query = waitForCommit ? `?_ci=${Date.now()}` : '';
+    const payload = await fetchJson(originFetch, `${base}/api/version${query}`, {});
+    if (waitForCommit && expectedCommit && payload?.data?.commit !== expectedCommit) {
+      throw new Error(`/api/version commit mismatch (expected ${expectedCommit}, got ${payload?.data?.commit})`);
+    }
+    return payload;
+  }, waitForCommit ? { ...retryOptions, attempts: 12, delayMs: 4000 } : retryOptions);
   assert.equal(versionPayload?.success, true, '/api/version success !== true');
   const data = versionPayload?.data;
   assert.equal(data?.contractVersion, 1, '/api/version contractVersion must be 1');
@@ -878,6 +883,7 @@ export async function verifyJioSaavnLive({
   requestHeaders = null,
   strictCdn = false,
   requireVercelCatalog = false,
+  waitForCommit = false,
   requireRenderAudioOnly = false,
   fetchImpl = fetch,
   retryOptions,
@@ -929,6 +935,7 @@ export async function verifyJioSaavnLive({
       profile,
       expectedCommit,
       allowUnknownCommit,
+      waitForCommit,
       originFetch,
       retryOptions: budgetedRetry,
     });
