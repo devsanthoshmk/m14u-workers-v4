@@ -103,12 +103,13 @@ export function looksLikeCdnChallenge(contentType, bodyText = '') {
 }
 
 export class UpstreamError extends Error {
-  constructor(code, message, { status = 0, retryAfter = null } = {}) {
+  constructor(code, message, { status = 0, retryAfter = null, detail = null } = {}) {
     super(message);
     this.name = 'UpstreamError';
     this.code = code;
     this.status = status;
     this.retryAfter = retryAfter;
+    this.detail = detail;
   }
 }
 
@@ -528,7 +529,18 @@ export function createSaavnClient({
           }
 
           if (isUpstreamJsonError(data)) {
-            throw new UpstreamError('UPSTREAM_ERROR', 'JioSaavn upstream error', { status: 502 });
+            const detail = {
+              keys: Object.keys(data).slice(0, 8),
+              errorCode: data?.error?.code ?? null,
+              errorMsg:
+                typeof data?.error?.msg === 'string'
+                  ? data.error.msg.slice(0, 120)
+                  : typeof data?.error === 'string'
+                    ? data.error.slice(0, 120)
+                    : null,
+              statusValue: typeof data?.status === 'string' ? data.status.slice(0, 40) : null,
+            };
+            throw new UpstreamError('UPSTREAM_ERROR', 'JioSaavn upstream error', { status: 502, detail });
           }
 
           return { data, status, contentType };

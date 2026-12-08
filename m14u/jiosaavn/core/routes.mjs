@@ -844,6 +844,7 @@ export function createRouter({
             step: stageStep,
             code: error?.code || error?.name || 'ERROR',
             status: error?.status ?? null,
+            detail: error?.detail ?? null,
           });
         }
         const mapped = mapStandardUpstreamError(error);
