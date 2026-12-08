@@ -5,7 +5,6 @@
 import { useNavigate } from 'react-router-dom';
 import { Home } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
-import { motion } from 'framer-motion';
 import { useRestoreRouteScroll } from '@/lib/utils/routeScrollState';
 
 export function NotFoundPage() {
@@ -14,11 +13,7 @@ export function NotFoundPage() {
 
     return (
         <div className="flex items-center justify-center h-full px-4">
-            <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="text-center space-y-4"
-            >
+            <div className="text-center space-y-4 animate-fade-in">
                 <div className="flex justify-center">
                     <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-surface">
                         <BrandLogo className="size-12" alt="M14U" />
@@ -33,7 +28,7 @@ export function NotFoundPage() {
                     <Home className="h-4 w-4" />
                     Go Home
                 </button>
-            </motion.div>
+            </div>
         </div>
     );
 }

@@ -1,8 +1,6 @@
 import { usePlayerStore } from '@/stores/playerStore';
 import type { AudioStream, StreamData } from '@/types/music';
 import { isNative } from '@/lib/utils/platform';
-import StreamExtractor from '@/plugins/StreamExtractor';
-import { resolveWithLiveBundle } from './liveResolver';
 import { catalogApi } from '@/services/catalog/apiClient';
 import { isJioSaavnTrack, jioSaavnAudioUrl, jioSaavnFallbackAudioUrl } from '@/services/jiosaavn/jiosaavn';
 import { useSaavnFallbackStore } from '@/services/jiosaavn/saavnFallback';
@@ -116,10 +114,12 @@ export default async function getStreamData(
           })());
         }
         if (import.meta.env.VITE_RESOLVER_MANIFEST_URL && import.meta.env.VITE_RESOLVER_PUBLIC_KEY) {
-          candidates.push(resolveWithLiveBundle(id, nativeSignal).then(data => {
+          candidates.push((async () => {
+            const { resolveWithLiveBundle } = await import('./liveResolver');
+            const data = await resolveWithLiveBundle(id, nativeSignal);
             if (!data) throw new Error('No live resolver result');
             return { data, path: 'signed live bundle' };
-          }));
+          })());
         }
         return Promise.any(candidates);
       });
@@ -138,6 +138,7 @@ export default async function getStreamData(
       console.warn('Android JS resolver unavailable, falling back to NewPipe');
     }
     try {
+      const { default: StreamExtractor } = await import('@/plugins/StreamExtractor');
       const data = await withDeadline(6500, signal, () => StreamExtractor.getStreamData({ videoId: id }));
       signal?.throwIfAborted();
       if (!data.adaptiveFormats?.some(stream => stream.type.startsWith('audio/') && stream.url)) {

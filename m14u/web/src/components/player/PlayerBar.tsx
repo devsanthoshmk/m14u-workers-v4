@@ -24,7 +24,6 @@ import {
     Maximize2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { motion } from 'framer-motion';
 import { useState, useCallback } from 'react';
 import type { TrackItem } from '@/types/music';
 
@@ -71,11 +70,8 @@ export function PlayerBar() {
     const progressPercent = duration > 0 ? (displayTime / duration) * 100 : 0;
 
     return (
-        <motion.div
-            initial={{ y: 80, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-            className="shrink-0 relative z-30 bg-background/90 backdrop-blur-2xl border-t border-white/8 shadow-[0_-10px_30px_rgba(0,0,0,0.5)]"
+        <div
+            className="shrink-0 relative z-30 bg-background/90 backdrop-blur-2xl border-t border-white/8 shadow-[0_-10px_30px_rgba(0,0,0,0.5)] animate-slide-up"
         >
             <SlowLoadingNotice variant="bar" />
             {/* Full-width seekbar along top edge (desktop) */}
@@ -249,7 +245,7 @@ export function PlayerBar() {
             </div>
 
             <PlaybackError />
-        </motion.div>
+        </div>
     );
 }
 

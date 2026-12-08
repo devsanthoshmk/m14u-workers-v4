@@ -1,7 +1,6 @@
 import { Activity, lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import { matchPath, Route, Routes, useLocation } from 'react-router-dom';
 import { isNative } from '@/lib/utils/platform';
-import { checkForLiveResolverUpdate } from '@/lib/modules/liveResolver';
 import { AppShell } from '@/components/layout/AppShell';
 import { RouteErrorBoundary, RouteImportError } from '@/components/layout/RouteErrorBoundary';
 import { HomeScrollContainer, RouteScrollContainer } from '@/components/layout/RouteScroll';
@@ -55,7 +54,11 @@ function App() {
   }
 
   useEffect(() => {
-    if (isNative()) void checkForLiveResolverUpdate();
+    if (isNative()) {
+      void import('@/lib/modules/liveResolver').then(({ checkForLiveResolverUpdate }) => {
+        checkForLiveResolverUpdate();
+      });
+    }
   }, []);
 
   return (

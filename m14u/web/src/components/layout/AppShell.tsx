@@ -6,12 +6,11 @@
  * Psychology: Spatial consistency — users always know where everything lives.
  */
 
-import { useState, useEffect, type ReactNode } from 'react';
+import { lazy, Suspense, useState, useEffect, type ReactNode } from 'react';
 import { matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { ResizeHandle } from './ResizeHandle';
 import { MobileNav } from './MobileNav';
-import { CatalogDialog } from './CatalogDialog';
 import { MobileAppPromo } from '@/components/MobileAppPromo';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { isNative } from '@/lib/utils/platform';
@@ -19,14 +18,21 @@ import { getBrowserAudioCompatibility } from '@/lib/utils/browserAudioSupport';
 import { BrowserCompatibilityNotice } from '@/components/player/BrowserCompatibilityNotice';
 import { PlayerBar } from '@/components/player/PlayerBar';
 import { AndroidFallbackNotice } from '@/components/player/AndroidFallbackNotice';
-import { QueuePanel } from '@/components/queue/QueuePanel';
-import { LyricsPanel } from '@/components/lyrics/LyricsPanel';
 import { clampPanelWidth, PANEL_WIDTHS, useUIStore } from '@/stores/uiStore';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { usePlayerStore } from '@/stores/playerStore';
 import { routerRef } from '@/lib/testing/router-ref';
-import { AnimatePresence, motion } from 'framer-motion';
+
+const CatalogDialog = lazy(() =>
+    import('./CatalogDialog').then((module) => ({ default: module.CatalogDialog }))
+);
+const QueuePanel = lazy(() =>
+    import('@/components/queue/QueuePanel').then((module) => ({ default: module.QueuePanel }))
+);
+const LyricsPanel = lazy(() =>
+    import('@/components/lyrics/LyricsPanel').then((module) => ({ default: module.LyricsPanel }))
+);
 
 export function AppShell({ children }: { children?: ReactNode }) {
     useKeyboardShortcuts();
@@ -41,6 +47,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
     }, [navigate, location]);
     const isQueueOpen = useUIStore(s => s.isQueueOpen);
     const isLyricsOpen = useUIStore(s => s.isLyricsOpen);
+    const isCatalogDialogOpen = useCatalogStore(s => s.dialog !== null);
     const sidebarWidth = useUIStore(s => s.sidebarWidth);
     const rightPanelWidth = useUIStore(s => s.rightPanelWidth);
     const setSidebarWidth = useUIStore(s => s.setSidebarWidth);
@@ -96,7 +103,11 @@ export function AppShell({ children }: { children?: ReactNode }) {
 
     return (
         <>
-            <CatalogDialog />
+            {isCatalogDialogOpen && (
+                <Suspense fallback={null}>
+                    <CatalogDialog />
+                </Suspense>
+            )}
 
             <div className="flex h-dvh w-full flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)]">
                 {!isNative() && (
@@ -144,30 +155,35 @@ export function AppShell({ children }: { children?: ReactNode }) {
                     </main>
 
                     {/* Right panel: Queue OR Lyrics (desktop only) */}
-                    <AnimatePresence mode="wait">
-                        {showRightPanel && (
-                            <motion.aside
-                                key={rightPanelKey}
-                                initial={{ width: 0, opacity: 0 }}
-                                animate={{ width: effectiveRightWidth, opacity: 1 }}
-                                exit={{ width: 0, opacity: 0 }}
-                                transition={isResizingRight ? { duration: 0 } : { duration: 0.25, ease: 'easeInOut' }}
-                                className="relative hidden md:flex flex-col shrink-0 border-l border-white/6 bg-[hsl(240_6%_7%)] overflow-hidden"
+                    {showRightPanel && (
+                        <aside
+                            key={rightPanelKey}
+                            style={{ width: effectiveRightWidth }}
+                            className={`relative hidden md:flex flex-col shrink-0 border-l border-white/6 bg-[hsl(240_6%_7%)] overflow-hidden ${
+                                isResizingRight ? '' : 'animate-fade-in transition-[width] duration-200 ease-in-out'
+                            }`}
+                        >
+                            <ResizeHandle
+                                side="right"
+                                width={effectiveRightWidth}
+                                defaultWidth={PANEL_WIDTHS.RIGHT_DEFAULT}
+                                minWidth={PANEL_WIDTHS.RIGHT_MIN}
+                                maxWidth={rightMaxForDrag}
+                                label={isQueueOpen ? 'Resize queue panel' : 'Resize lyrics panel'}
+                                onWidthChange={setRightPanelWidth}
+                                onResizeStateChange={setIsResizingRight}
+                            />
+                            <Suspense
+                                fallback={
+                                    <div className="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground">
+                                        Loading…
+                                    </div>
+                                }
                             >
-                                <ResizeHandle
-                                    side="right"
-                                    width={effectiveRightWidth}
-                                    defaultWidth={PANEL_WIDTHS.RIGHT_DEFAULT}
-                                    minWidth={PANEL_WIDTHS.RIGHT_MIN}
-                                    maxWidth={rightMaxForDrag}
-                                    label={isQueueOpen ? 'Resize queue panel' : 'Resize lyrics panel'}
-                                    onWidthChange={setRightPanelWidth}
-                                    onResizeStateChange={setIsResizingRight}
-                                />
                                 {isQueueOpen ? <QueuePanel /> : <LyricsPanel />}
-                            </motion.aside>
-                        )}
-                    </AnimatePresence>
+                            </Suspense>
+                        </aside>
+                    )}
                 </div>
 
                 {/* Player bar */}
