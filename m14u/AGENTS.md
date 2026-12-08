@@ -6,7 +6,7 @@ Read the relevant docs below and the nearest local `AGENTS.md` / `README.md` **b
 - **Architecture:** Read [the architecture guide](../docs/ARCHITECTURE.md) when changing routes, state ownership, the catalog API, or playback. Trace catalog metadata and stream resolution separately.
 - **Android:** Read [the Android guide](../docs/CAPACITOR.md) for bridge contracts, APK builds, or media-session behavior. Keep TypeScript and Kotlin plugin contracts in sync. Check both browser and native paths when changing queue or transport behavior.
 - **Resolver:** Read [live resolver setup](../docs/LIVE-RESOLVER-SETUP.md) when changing bundle signing, delivery, or fallback.
-- **Setup:** Read [setup](../docs/SETUP.md) when changing build-time variables, local API routing, or deployments. Use the [JioSaavn guide](../docs/jiosaavn/README.md) to distinguish the search and audio services before changing either.
+- **Setup:** Read [setup](../docs/SETUP.md) when changing build-time variables, local API routing, or deployments. Use the [JioSaavn guide](../docs/jiosaavn/README.md) to distinguish the metadata and audio services before changing either.
 - **JioSaavn:** Start at [the JioSaavn repair playbook](jiosaavn/AGENTS.md) (and [the unified JioSaavn README](jiosaavn/README.md)) when diagnosing, capturing, or repairing the unified JioSaavn service under `jiosaavn/`. During the `prepare` phase, legacy `jiosaavn/jiosaavn-api/` and `jiosaavn/render/` still serve live traffic while `jiosaavn/` stages for cutover.
 - **Maintenance:** Read [the maintenance guide](../docs/MAINTENANCE.md) when adding a feature across layers, changing a compatibility fallback, or handling credentials.
 

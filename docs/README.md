@@ -6,7 +6,7 @@ Start here to find the code that owns a screen, an API request, or playback. Rea
 
 - [Shared app](../m14u/web/src/README.md): React pages, components, and state used by Pages and Android's Capacitor WebView.
 - [Catalog client](../m14u/web/src/services/catalog/README.md) and [catalog Worker](../m14u/web/src/backend/README.md): The client selects a catalog and calls the APIs. The Worker handles catalog requests and hosts signed Android resolver files. It does not run the Android resolver.
-- [JioSaavn](jiosaavn/README.md): The app uses Vercel as primary for both search and audio, with Render as fallback for both. This guide links to both deployable folders and the code that calls them.
+- [JioSaavn](jiosaavn/README.md): The app uses Vercel (Mumbai `bom1`) as primary for metadata and audio, Cloudflare Worker `m14u-api` (`/api/jiosaavn/*`) for metadata failover, and Render for audio fallback (audio-only by default; `M14U_RENDER_AUDIO_ONLY=false` restores its metadata routes). This guide links the shared service, the legacy deployable folders, and the code that calls them.
 - [Why the mobile app avoids web playback errors](WHY-MOBILE-APP.md): Explains browser cold starts / extraction limits vs on-device Android playback.
 - [Playback](../m14u/web/src/lib/modules/playback/README.md): Queue edits, browser player coordination, and the Android bridge. See the [resolver code](../m14u/web/src/lib/modules/resolver/README.md) for YouTube stream resolution.
 - [Android](../m14u/android/README.md): Capacitor plugins, the native playback service, and Media3. [iOS readiness](IOS-READINESS.md) records what a future iOS app would need. There is no iOS app in this repo.

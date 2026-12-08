@@ -30,6 +30,10 @@ This document records **only** empirically verified JioSaavn `api.php` and CDN b
 | `playlist.getDetails` | `web6dot0` | Verified live `api.php` operation (`listid`, `p`, `n`) | — |
 | `channel.getDetails` | `web6dot0` | Verified live `api.php` operation | — |
 
+> **Verified in the deployed router:** [`core/client.mjs`](../core/client.mjs) and [`core/routes.mjs`](../core/routes.mjs) also wire `lyrics.getLyrics` (`ctx=web6dot0`) for `/api/songs/:id/lyrics`, passing `lyrics_id` when it is a safe ID and otherwise the requested song ID, including songs whose metadata reports `has_lyrics: 'false'`. Only the upstream `Something went wrong please try again` failure on a song without `has_lyrics: 'true'` maps to `404`, so false metadata does not skip the probe. Independent production testing at `a9259d2` confirmed lyrics for five previously false-negative Worker song IDs and `404` for both no-lyrics and missing-song controls. CI checks non-empty lyrics for `aRZbUYD7`.
+>
+> **Implemented in router, partial provenance:** podcast routes reuse the verified `content.getBrowseModules` operation (`top_shows.shows` for `/api/podcasts`) and `webapi.get` (`type=show` for `/api/podcasts/show`, `type=episode` for `/api/podcasts/episode`), deriving share tokens from `perma_url` and mapping `season not available` / empty episode lists to `404`. Vercel verification requires the `podcasts` capability and a non-empty `/api/podcasts/show?token=PjReFP-Sguk_&season=1&limit=2` episode list; independent production testing also covered the featured list, show and episode tokens, and invalid inputs. Fixtures for payload fields and token derivation are in [`../test/core.test.mjs`](../test/core.test.mjs).
+
 ### Per-Feature Browser Actions & Sanitized Response Provenance
 
 | Feature | Browser / Client Action | Upstream `__call` + Request Provenance | Sanitized Response Shape & Provenance Basis |
