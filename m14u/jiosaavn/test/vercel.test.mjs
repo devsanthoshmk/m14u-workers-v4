@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import audioHandler from '../api/audio/[id].js';
-import browseHandler from '../api/browse.js';
-import searchSongsHandler from '../api/search/songs.js';
-import songsIdHandler from '../api/songs/[id].js';
-import suggestionsHandler from '../api/songs/[id]/suggestions.js';
-import trendingHandler from '../api/trending.js';
-import versionHandler from '../api/version.js';
+import dispatcher from '../api/dispatch.js';
 import { createRouter } from '../core/routes.mjs';
 import { createVercelHandler } from '../core/vercel.mjs';
 import {
@@ -19,6 +13,14 @@ import {
   makeLiveLaunchData,
   makeLiveTrending,
 } from './fixtures/live-scrubbed.mjs';
+
+const audioHandler = createVercelHandler({ defaultPath: req => `/api/audio/${encodeURIComponent(req?.query?.id ?? '')}` });
+const browseHandler = createVercelHandler({ defaultPath: '/api/browse' });
+const searchSongsHandler = createVercelHandler({ defaultPath: '/api/search/songs' });
+const songsIdHandler = createVercelHandler({ defaultPath: req => `/api/songs/${encodeURIComponent(req?.query?.id ?? '')}` });
+const suggestionsHandler = createVercelHandler({ defaultPath: req => `/api/songs/${encodeURIComponent(req?.query?.id ?? '')}/suggestions` });
+const trendingHandler = createVercelHandler({ defaultPath: '/api/trending' });
+const versionHandler = createVercelHandler({ defaultPath: '/api/version' });
 
 async function invoke(handler, { method = 'GET', query = {}, url = undefined } = {}) {
   const headers = {};
@@ -47,6 +49,21 @@ async function invoke(handler, { method = 'GET', query = {}, url = undefined } =
     },
   };
 }
+
+test('single dispatcher accepts original and rewritten multi-segment routes', async () => {
+  const rewritten = await invoke(dispatcher, { url: '/api/dispatch?__m14u_path=version' });
+  assert.equal(rewritten.status, 200);
+  assert.ok(rewritten.json().data.capabilities.includes('catalog-search'));
+  assert.ok(rewritten.json().data.capabilities.includes('lyrics'));
+  assert.equal((await invoke(dispatcher, { url: '/api/search/albums' })).status, 400);
+  assert.equal((await invoke(dispatcher, {
+    url: '/api/dispatch?query=a&query=b',
+    query: { __m14u_path: 'search/albums' },
+  })).status, 400);
+  assert.equal((await invoke(dispatcher, {
+    url: '/api/dispatch?__m14u_path=..%2Fversion',
+  })).status, 400);
+});
 
 test('serves /api/version and /api/search/songs with Vercel legacy defaults, format=normalized, and error parity', async (t) => {
   const ver = await invoke(versionHandler, { method: 'GET', url: '/api/version' });

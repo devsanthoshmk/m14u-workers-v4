@@ -282,14 +282,17 @@ test('detectTargets enforces prepare/cutover/unified gates, renames, bad base, s
   const parsed = parseNulSeparatedPaths('m14u/jiosaavn/jiosaavn-api/old file.js\0docs/moved.md\0');
   assert.deepEqual(parsed, ['m14u/jiosaavn/jiosaavn-api/old file.js', 'docs/moved.md']);
 
-  // Prepare mode: shared core/** does not push untested unified roots; legacy roots remain deployable
+  // The shared core affects the Worker in prepare mode, while standalone deployments remain gated.
   const prepareCore = detectTargets({
     eventName: 'push',
     beforeSha: '1111111111111111111111111111111111111111',
     changedFiles: ['m14u/jiosaavn/core/routes.mjs'],
     migrationMode: 'prepare',
   });
-  assert.equal(prepareCore.shouldDeploy, false);
+  assert.equal(prepareCore.shouldDeploy, true);
+  assert.equal(prepareCore.deployCloudflare, true);
+  assert.equal(prepareCore.deployVercel, false);
+  assert.equal(prepareCore.deployRender, false);
   assert.equal(prepareCore.vercelDir, 'jiosaavn/jiosaavn-api');
 
   const prepareLegacyVercel = detectTargets({
@@ -319,7 +322,7 @@ test('detectTargets enforces prepare/cutover/unified gates, renames, bad base, s
   });
   assert.equal(docsOnly.shouldDeploy, false);
 
-  // Unified mode: shared core/** selects both Vercel & Render; workflow-only selects all three
+  // Shared core and workflow changes select all three targets in unified mode.
   const unifiedCore = detectTargets({
     eventName: 'push',
     beforeSha: '1111111111111111111111111111111111111111',
@@ -328,7 +331,7 @@ test('detectTargets enforces prepare/cutover/unified gates, renames, bad base, s
   });
   assert.deepEqual(
     { cf: unifiedCore.deployCloudflare, v: unifiedCore.deployVercel, r: unifiedCore.deployRender },
-    { cf: false, v: true, r: true },
+    { cf: true, v: true, r: true },
   );
   assert.equal(unifiedCore.vercelDir, 'jiosaavn');
   assert.equal(unifiedCore.vercelProfile, 'unified-baseline');

@@ -34,17 +34,18 @@ export function LyricsPanel(props: LyricsPanelProps) {
     const duration = trackDurationSeconds(song);
     // Remount when lookup inputs change so old lyrics and scroll state disappear together.
     return <TrackLyrics key={JSON.stringify([song.id, title, artist, album, duration])}
-        {...props} title={title} artist={artist} album={album} duration={duration} />;
+        {...props} trackId={song.id} title={title} artist={artist} album={album} duration={duration} />;
 }
 
 interface TrackLyricsProps extends LyricsPanelProps {
+    trackId: string;
     title: string;
     artist: string;
     album?: string;
     duration?: number;
 }
 
-function TrackLyrics({ embedded = false, onClose, onUnavailable, title, artist, album, duration }: TrackLyricsProps) {
+function TrackLyrics({ embedded = false, onClose, onUnavailable, trackId, title, artist, album, duration }: TrackLyricsProps) {
     const currentTime = usePlayerStore(s => s.currentTime);
     const seek = usePlayerStore(s => s.seek);
     const setLyricsOpen = useUIStore(s => s.setLyricsOpen);
@@ -54,6 +55,8 @@ function TrackLyrics({ embedded = false, onClose, onUnavailable, title, artist, 
     const [lyricsError, setLyricsError] = useState<string | null>(null);
     const hasSyncedLyrics = Boolean(lyrics?.synced?.length);
     const hasPlainLyrics = Boolean(lyrics?.unsynced?.trim());
+    const lyricsAttribution = hasPlainLyrics || hasSyncedLyrics
+        ? `Lyrics provided by ${lyrics?.source === 'jiosaavn' ? 'JioSaavn' : 'LRCLIB'}` : null;
     const noLyrics = lyrics !== null && !lyrics.instrumental && !hasSyncedLyrics && !hasPlainLyrics;
 
     useEffect(() => {
@@ -69,13 +72,14 @@ function TrackLyrics({ embedded = false, onClose, onUnavailable, title, artist, 
     // Fetch lyrics when song changes
     useEffect(() => {
         let active = true;
+        const controller = new AbortController();
 
-        getLyrics(title, artist, album, duration)
+        getLyrics(title, artist, album, duration, trackId, controller.signal)
             .then(data => { if (active) setLyrics(data); })
             .catch(() => { if (active) setLyricsError('Could not load lyrics'); })
             .finally(() => { if (active) setIsLoading(false); });
-        return () => { active = false; };
-    }, [title, artist, album, duration]);
+        return () => { active = false; controller.abort(); };
+    }, [trackId, title, artist, album, duration]);
 
     // Find current active synced line
     const activeLine = useMemo(() => {
@@ -217,20 +221,21 @@ function TrackLyrics({ embedded = false, onClose, onUnavailable, title, artist, 
                         )}
 
                         {/* Attribution at the end of scroll flow */}
-                        <div className="pt-8 pb-4 text-center">
-                            <p className="text-[11px] text-muted-foreground/50 font-mono">
-                                Lyrics provided by LRCLIB
-                            </p>
-                        </div>
+                        {lyricsAttribution && (
+                            <div className="pt-8 pb-4 text-center">
+                                <p className="text-[11px] text-muted-foreground/50 font-mono">{lyricsAttribution}</p>
+                                {lyrics.copyright && <p className="text-[11px] text-muted-foreground/50">{lyrics.copyright}</p>}
+                            </div>
+                        )}
                     </>
                 )}
             </div>
 
             {/* Desktop non-embedded attribution */}
-            {!embedded && (
+            {!embedded && lyricsAttribution && (
                 <div className="px-4 py-2 border-t border-white/4 shrink-0">
                     <p className="text-xs text-muted-foreground">
-                        Lyrics provided by LRCLIB
+                        {lyricsAttribution}
                     </p>
                 </div>
             )}

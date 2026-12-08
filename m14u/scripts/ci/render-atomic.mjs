@@ -735,7 +735,7 @@ export async function runRenderAtomicDeploy({
       throw new Error(`Render live deploy ${deployId} commit mismatch: expected ${commitHash}, got ${reportedCommit}`);
     }
     candidateLiveCommit = reportedCommit || commitHash;
-    log('[render] Deploy is live; running health, search, CORS, and audio range checks...');
+    log('[render] Deploy is live; running health, API capability, CORS, and audio range checks...');
     const verified = await verifyLive({
       origin: prodOrigin,
       profile: candidateProfile,
@@ -1003,6 +1003,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           origin,
           mode: 'render',
           profile,
+          requireRenderAudioOnly: phase === 'candidate-live' && profile !== 'legacy',
           expectedCommit: expectedCommit || undefined,
           runId: `${process.env.GITHUB_RUN_ID || 'local'}-${process.env.GITHUB_RUN_ATTEMPT || '1'}-${phase || 'live'}`,
           retryOptions: { attempts: 6, delayMs: 5000 },

@@ -682,6 +682,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           origin,
           mode: 'vercel',
           profile,
+          requireVercelCatalog: vercelDir === 'jiosaavn' &&
+            (phase === 'staged-candidate' || phase === 'candidate-live'),
           expectedCommit: expectedCommit || undefined,
           allowUnknownCommit,
           requestHeaders,

@@ -4,6 +4,7 @@
  * Docs: https://lrclib.net/docs
  */
 
+import { getJioSaavnLyrics, isJioSaavnTrack } from './jiosaavn/jiosaavn';
 import { LRCLIB_BASE_URL } from '@/utils/constants';
 import type { LyricLine, LRCLibResponse, LyricsData } from '@/types/lyrics';
 
@@ -45,7 +46,25 @@ export async function getLyrics(
     trackName: string,
     artistName: string,
     albumName?: string,
-    duration?: number | null
+    duration?: number | null,
+    trackId?: string,
+    signal: AbortSignal = new AbortController().signal,
+): Promise<LyricsData> {
+    const lrclib = await getLRCLibLyrics(trackName, artistName, albumName, duration, signal);
+    signal.throwIfAborted();
+    if (lrclib.synced?.length || lrclib.instrumental || !trackId || !isJioSaavnTrack(trackId)) return lrclib;
+
+    const lyrics = await getJioSaavnLyrics(trackId, signal, { allowNative: true }).catch(() => null);
+    signal.throwIfAborted();
+    return lyrics ? { synced: null, unsynced: lyrics.lyrics, instrumental: false, source: 'jiosaavn', copyright: lyrics.copyright } : lrclib;
+}
+
+async function getLRCLibLyrics(
+    trackName: string,
+    artistName: string,
+    albumName: string | undefined,
+    duration: number | null | undefined,
+    signal: AbortSignal,
 ): Promise<LyricsData> {
     try {
         const params = new URLSearchParams({
@@ -56,29 +75,23 @@ export async function getLyrics(
         if (albumName) params.set('album_name', albumName);
         if (duration) params.set('duration', String(Math.round(duration)));
 
-        const res = await fetch(`${LRCLIB_BASE_URL}/api/get?${params.toString()}`);
-
-        if (!res.ok) {
-            // If exact match fails, try search
-            return searchAndGetLyrics(trackName, artistName);
-        }
-
-        const data: LRCLibResponse = await res.json();
-        return transformResponse(data);
+        const res = await fetch(`${LRCLIB_BASE_URL}/api/get?${params.toString()}`, { signal });
+        if (res.ok) return transformResponse(await res.json());
     } catch {
-        // Fallback to search
-        return searchAndGetLyrics(trackName, artistName);
+        signal.throwIfAborted();
     }
+
+    return searchAndGetLyrics(trackName, artistName, signal);
 }
 
 /**
  * Fallback: search LRCLIB for lyrics when exact match fails.
  */
-async function searchAndGetLyrics(trackName: string, artistName: string): Promise<LyricsData> {
+async function searchAndGetLyrics(trackName: string, artistName: string, signal: AbortSignal): Promise<LyricsData> {
     try {
         const query = `${trackName} ${artistName}`;
         const res = await fetch(
-            `${LRCLIB_BASE_URL}/api/search?q=${encodeURIComponent(query)}`
+            `${LRCLIB_BASE_URL}/api/search?q=${encodeURIComponent(query)}`, { signal },
         );
 
         if (!res.ok) {

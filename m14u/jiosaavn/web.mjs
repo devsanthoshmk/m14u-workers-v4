@@ -6,7 +6,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { cancelStreamNonBlocking, looksLikeCdnChallenge, readBoundedSnippet } from './core/client.mjs';
 import { validateAllowedCdnUrl } from './core/des.mjs';
-import { createRouter } from './core/routes.mjs';
+import { AUDIO_RELAY_CAPABILITIES, createRouter } from './core/routes.mjs';
 
 const LOCAL_ORIGIN = 'http://localhost';
 const AUDIO_HEADERS = [
@@ -281,6 +281,7 @@ export function createWebServer({
   now = () => Date.now(),
   commitSha = process.env.RENDER_GIT_COMMIT || process.env.M14U_COMMIT_SHA || 'dev',
   enableDiscovery = process.env.M14U_ENABLE_DISCOVERY === 'true',
+  audioOnly = process.env.M14U_RENDER_AUDIO_ONLY === 'true',
   capabilities = null,
   deadlineMs = 7000,
   cdnHeaderTimeoutMs = 15_000,
@@ -294,7 +295,7 @@ export function createWebServer({
     originProfile: 'render',
     commitSha,
     enableDiscovery,
-    capabilities,
+    capabilities: audioOnly ? AUDIO_RELAY_CAPABILITIES : capabilities,
     fetch: fetchImpl,
     fetchMedia,
     now,

@@ -5,7 +5,7 @@ interface ImportMetaEnv {
     readonly VITE_JIOSAAVN_FALLBACK_URL?: string;
     readonly VITE_JIOSAAVN_DISCOVERY?: string;
     readonly VITE_JIOSAAVN_VERCEL_COMMIT?: string;
-    readonly VITE_JIOSAAVN_RENDER_COMMIT?: string;
+    readonly VITE_JIOSAAVN_WORKER_URL?: string;
 }
 
 interface ImportMeta {

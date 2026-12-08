@@ -29,7 +29,6 @@ const {
     hasReleaseApprovalForHomeDiscovery,
     jioSaavnAudioUrl,
     jioSaavnFallbackAudioUrl,
-    jioSaavnFallbackOrigin,
     jioSaavnSearchOrigin,
     resetJioSaavnDiscoveryGateForTest,
     resetJioSaavnVersionCacheForTest,
@@ -75,6 +74,11 @@ beforeEach(() => {
     resetSaavnFallbackDepsForTest();
     useSaavnFallbackStore.getState().reset();
 });
+
+const WORKER_ORIGIN = 'https://m14u-api.sanpro.workers.dev';
+function canonicalMetadataPath(url) {
+    return url.pathname.replace(/^\/api\/jiosaavn\//, '/api/');
+}
 
 test('jiosaavn.ts preserves default isNative() guard and unlocks with { allowNative: true }', async (t) => {
     let nativeFlag = true;
@@ -709,16 +713,16 @@ test('Home uses search before release approval even when both origins serve disc
 
     t.mock.method(globalThis, 'fetch', async (input) => {
         const url = new URL(String(input));
-        hits.push(`${url.origin}${url.pathname}${url.search}`);
-        if (url.pathname === '/api/version') {
+        hits.push(url.href);
+        if (canonicalMetadataPath(url) === '/api/version') {
             const caps = url.origin === jioSaavnSearchOrigin ? primaryCaps : secondaryCaps;
             if (!caps) return new Response(null, { status: 404 });
             return Response.json({
                 success: true,
-                data: { contractVersion: 1, commit: url.origin === jioSaavnSearchOrigin ? 'sha1-vercel' : 'sha1-render', mode: url.origin === jioSaavnSearchOrigin ? 'redirect' : 'relay', capabilities: caps },
+                data: { contractVersion: 1, commit: url.origin === jioSaavnSearchOrigin ? 'sha1-vercel' : 'sha1-render', mode: url.origin === jioSaavnSearchOrigin ? 'redirect' : 'metadata', capabilities: caps },
             });
         }
-        if (url.pathname === '/api/trending') {
+        if (canonicalMetadataPath(url) === '/api/trending') {
             if (url.origin === jioSaavnSearchOrigin) {
                 if (primaryTrendingStatus !== 200) {
                     return Response.json({ success: false, message: 'Unavailable' }, { status: primaryTrendingStatus });
@@ -727,7 +731,7 @@ test('Home uses search before release approval even when both origins serve disc
             }
             return Response.json(secondaryTrendingPayload);
         }
-        if (url.pathname === '/api/browse') {
+        if (canonicalMetadataPath(url) === '/api/browse') {
             if (url.origin === jioSaavnSearchOrigin) {
                 if (primaryBrowseStatus !== 200) {
                     return Response.json({ success: false, message: 'Not found' }, { status: primaryBrowseStatus });
@@ -736,14 +740,14 @@ test('Home uses search before release approval even when both origins serve disc
             }
             return Response.json(secondaryBrowsePayload);
         }
-        if (url.pathname.endsWith('/suggestions')) {
+        if (canonicalMetadataPath(url).endsWith('/suggestions')) {
             return Response.json({
                 success: true,
                 meta: { entitiesDecoded: true },
                 data: [{ id: 'gate-sug-1', name: 'Gate Suggestion', duration: 200, language: 'tamil' }],
             });
         }
-        if (url.pathname === '/api/search/songs') {
+        if (canonicalMetadataPath(url) === '/api/search/songs') {
             const q = url.searchParams.get('query');
             if (q === 'hindi top songs') {
                 return Response.json({ success: true, meta: { entitiesDecoded: true }, data: { results: [] } });
@@ -773,7 +777,7 @@ test('Home uses search before release approval even when both origins serve disc
     assert.equal(preApprovalForYou.tracks[0].title, 'Search tamil top songs');
     assert.ok(hits.every(h => new URL(h).pathname === '/api/search/songs'));
 
-    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'sha1-vercel', renderCommit: 'sha1-render' });
+    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'sha1-vercel' });
     hits.length = 0;
     const shelves = await getJioSaavnShelves(['tamil', 'korean']);
     assert.equal(shelves.length, 2);
@@ -792,7 +796,7 @@ test('Home uses search before release approval even when both origins serve disc
     const globalTopPrimary404 = await getJioSaavnGlobalTop('tamil');
     assert.equal(globalTopPrimary404[0].id, 'jiosaavn:tr-1');
     assert.equal(hits.some(h => h.startsWith(`${jioSaavnSearchOrigin}/api/trending`)), true);
-    assert.equal(hits.some(h => h.startsWith(`${jioSaavnFallbackOrigin}/api/trending`)), true);
+    assert.equal(hits.some(h => h.startsWith(`${WORKER_ORIGIN}/api/jiosaavn/trending`)), true);
 
     resetJioSaavnVersionCacheForTest();
     primaryTrendingStatus = 503;
@@ -879,14 +883,14 @@ test('recommendSaavnTracks uses /api/songs/:id/suggestions with exclusion and fa
 
     t.mock.method(globalThis, 'fetch', async (input) => {
         const url = new URL(String(input));
-        hits.push(url.pathname);
-        if (url.pathname === '/api/version') {
+        hits.push(canonicalMetadataPath(url));
+        if (canonicalMetadataPath(url) === '/api/version') {
             return Response.json({
                 success: true,
-                data: { contractVersion: 1, commit: 'sha2', mode: url.origin === jioSaavnSearchOrigin ? 'redirect' : 'relay', capabilities: ['search', 'audio', 'version', 'trending', 'browse', 'suggestions'] },
+                data: { contractVersion: 1, commit: 'sha2', mode: url.origin === jioSaavnSearchOrigin ? 'redirect' : 'metadata', capabilities: ['search', 'audio', 'version', 'trending', 'browse', 'suggestions'] },
             });
         }
-        if (url.pathname === '/api/songs/seed-1/suggestions') {
+        if (canonicalMetadataPath(url) === '/api/songs/seed-1/suggestions') {
             if (mode === 'full') {
                 return Response.json({
                     success: true,
@@ -909,7 +913,7 @@ test('recommendSaavnTracks uses /api/songs/:id/suggestions with exclusion and fa
             }
             return Response.json({ success: false, message: 'no suggestions found for the given song' }, { status: 404 });
         }
-        if (url.pathname === '/api/search/songs' && url.searchParams.get('query') === 'Seed Artist') {
+        if (canonicalMetadataPath(url) === '/api/search/songs' && url.searchParams.get('query') === 'Seed Artist') {
             return Response.json({
                 success: true,
                 meta: { entitiesDecoded: true },
@@ -960,7 +964,7 @@ test('recommendSaavnTracks uses /api/songs/:id/suggestions with exclusion and fa
 
     // 4. getJioSaavnForYou composes local seed + approved suggestions and filters history
     resetJioSaavnVersionCacheForTest();
-    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'sha2', renderCommit: 'sha2' });
+    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'sha2' });
     mode = 'full';
     const forYou = await getJioSaavnForYou({
         recentTracks: [
@@ -996,7 +1000,7 @@ test('getDiagnostics updates jiosaavn streamPrimary and discovery helpers enforc
 
     t.mock.method(globalThis, 'fetch', async (input) => {
         const url = new URL(String(input));
-        if (url.pathname === '/api/version') {
+        if (canonicalMetadataPath(url) === '/api/version') {
             return Response.json({
                 success: true,
                 data: {
@@ -1007,7 +1011,7 @@ test('getDiagnostics updates jiosaavn streamPrimary and discovery helpers enforc
                 },
             });
         }
-        if (url.pathname === '/api/trending') {
+        if (canonicalMetadataPath(url) === '/api/trending') {
             return Response.json({
                 success: true,
                 meta: { entitiesDecoded: true },
@@ -1019,7 +1023,7 @@ test('getDiagnostics updates jiosaavn streamPrimary and discovery helpers enforc
                 },
             });
         }
-        if (url.pathname === '/api/browse') {
+        if (canonicalMetadataPath(url) === '/api/browse') {
             return Response.json({
                 success: true,
                 meta: { entitiesDecoded: true },
@@ -1032,7 +1036,7 @@ test('getDiagnostics updates jiosaavn streamPrimary and discovery helpers enforc
                 },
             });
         }
-        if (url.pathname === '/api/songs/abc123/suggestions') {
+        if (canonicalMetadataPath(url) === '/api/songs/abc123/suggestions') {
             return Response.json({
                 success: true,
                 meta: { entitiesDecoded: true },
@@ -1054,18 +1058,18 @@ test('discovery language filter preserves all 16 JioSaavn languages and handles 
     t.mock.method(Capacitor, 'isNativePlatform', () => false);
     const hits = [];
     let versionHasDiscovery = true;
-    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'sha-lang', renderCommit: 'sha-lang' });
+    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'sha-lang' });
 
     t.mock.method(globalThis, 'fetch', async (input) => {
         const url = new URL(String(input));
-        hits.push(`${url.pathname}${url.search}`);
-        if (url.pathname === '/api/version') {
+        hits.push(`${canonicalMetadataPath(url)}${url.search}`);
+        if (canonicalMetadataPath(url) === '/api/version') {
             return Response.json({
                 success: true,
                 data: {
                     contractVersion: 1,
                     commit: 'sha-lang',
-                    mode: url.origin === jioSaavnSearchOrigin ? 'redirect' : 'relay',
+                    mode: url.origin === jioSaavnSearchOrigin ? 'redirect' : 'metadata',
                     capabilities: versionHasDiscovery
                         ? ['search', 'audio', 'version', 'trending', 'browse', 'suggestions']
                         : ['search', 'audio', 'version'],
@@ -1074,7 +1078,7 @@ test('discovery language filter preserves all 16 JioSaavn languages and handles 
         }
         const reqLangs = (url.searchParams.get('languages') || '').split(',').filter(Boolean);
         const firstLang = reqLangs[0] || 'hindi';
-        if (url.pathname === '/api/trending') {
+        if (canonicalMetadataPath(url) === '/api/trending') {
             return Response.json({
                 success: true,
                 meta: { entitiesDecoded: true },
@@ -1086,7 +1090,7 @@ test('discovery language filter preserves all 16 JioSaavn languages and handles 
                 },
             });
         }
-        if (url.pathname === '/api/browse') {
+        if (canonicalMetadataPath(url) === '/api/browse') {
             return Response.json({
                 success: true,
                 meta: { entitiesDecoded: true },
@@ -1099,14 +1103,14 @@ test('discovery language filter preserves all 16 JioSaavn languages and handles 
                 },
             });
         }
-        if (url.pathname.endsWith('/suggestions')) {
+        if (canonicalMetadataPath(url).endsWith('/suggestions')) {
             return Response.json({
                 success: true,
                 meta: { entitiesDecoded: true },
                 data: [{ id: `sug-${firstLang}`, name: `Sug ${firstLang}`, duration: 205, language: firstLang }],
             });
         }
-        if (url.pathname === '/api/search/songs') {
+        if (canonicalMetadataPath(url) === '/api/search/songs') {
             const q = url.searchParams.get('query') || '';
             return Response.json({
                 success: true,
@@ -1216,9 +1220,9 @@ test('/api/version cache handles 404 eviction, 60s TTL expiry, single-flight ded
 
     t.mock.method(globalThis, 'fetch', async (input, init) => {
         const url = new URL(String(input));
-        hits.push(`${url.origin}${url.pathname}`);
+        hits.push(`${url.origin}${canonicalMetadataPath(url)}`);
 
-        if (url.pathname === '/api/version') {
+        if (canonicalMetadataPath(url) === '/api/version') {
             if (url.origin === jioSaavnSearchOrigin) {
                 primaryVersionCalls += 1;
                 if (versionMode === 'deferred') {
@@ -1248,7 +1252,7 @@ test('/api/version cache handles 404 eviction, 60s TTL expiry, single-flight ded
                 data: { contractVersion: 1, commit: 'sec', mode: 'relay', capabilities: ['search', 'audio', 'version', 'suggestions', 'trending', 'browse'] },
             });
         }
-        if (url.pathname === '/api/songs/seed-evict/suggestions') {
+        if (canonicalMetadataPath(url) === '/api/songs/seed-evict/suggestions') {
             if (url.origin === jioSaavnSearchOrigin) {
                 if (primarySuggestMode === 'valid-empty-404') {
                     return Response.json({ success: false, message: 'no suggestions found for the given song' }, { status: 404 });
@@ -1276,7 +1280,7 @@ test('/api/version cache handles 404 eviction, 60s TTL expiry, single-flight ded
                 data: [{ id: 'sec-sug', name: 'Secondary Sug', duration: 180 }],
             });
         }
-        if (url.pathname === '/api/trending') {
+        if (canonicalMetadataPath(url) === '/api/trending') {
             if (url.origin === jioSaavnSearchOrigin && primaryTrending404 === 'stalled') {
                 return new Response(
                     new ReadableStream({
@@ -1306,7 +1310,7 @@ test('/api/version cache handles 404 eviction, 60s TTL expiry, single-flight ded
                 },
             });
         }
-        if (url.pathname === '/api/browse') {
+        if (canonicalMetadataPath(url) === '/api/browse') {
             if (url.origin === jioSaavnSearchOrigin) {
                 return Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 });
             }
@@ -1429,7 +1433,7 @@ test('discovery enforces one shared 4.5s slice budget across /api/version and or
     // Sub-test A: short custom slice bounds stalled /api/version probe immediately instead of waiting 2500ms/4000ms
     t.mock.method(globalThis, 'fetch', async (input, init) => {
         const url = new URL(String(input));
-        if (url.pathname === '/api/version') {
+        if (canonicalMetadataPath(url) === '/api/version') {
             return slowHangingFetch(10_000, init?.signal);
         }
         throw new Error(`Unexpected URL: ${url.href}`);
@@ -1445,20 +1449,20 @@ test('discovery enforces one shared 4.5s slice budget across /api/version and or
     let searchSignal = null;
     const subBTrendingOrigins = [];
     resetJioSaavnVersionCacheForTest();
-    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'slow', renderCommit: 'slow' });
+    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'slow' });
     t.mock.method(globalThis, 'fetch', async (input, init) => {
         const url = new URL(String(input));
-        if (url.pathname === '/api/version') {
+        if (canonicalMetadataPath(url) === '/api/version') {
             return Response.json({
                 success: true,
-                data: { contractVersion: 1, commit: 'slow', mode: url.origin === jioSaavnSearchOrigin ? 'redirect' : 'relay', capabilities: ['search', 'audio', 'version', 'trending', 'browse', 'suggestions'] },
+                data: { contractVersion: 1, commit: 'slow', mode: url.origin === jioSaavnSearchOrigin ? 'redirect' : 'metadata', capabilities: ['search', 'audio', 'version', 'trending', 'browse', 'suggestions'] },
             });
         }
-        if (url.pathname === '/api/trending') {
+        if (canonicalMetadataPath(url) === '/api/trending') {
             subBTrendingOrigins.push(url.origin);
             return slowHangingFetch(15_000, init?.signal);
         }
-        if (url.pathname === '/api/search/songs') {
+        if (canonicalMetadataPath(url) === '/api/search/songs') {
             searchSignal = init?.signal ?? null;
             return Response.json({
                 success: true,
@@ -1476,23 +1480,23 @@ test('discovery enforces one shared 4.5s slice budget across /api/version and or
     const tracks = await getJioSaavnGlobalTop('tamil', lifecycleController.signal);
     const elapsedMs = performance.now() - startedAt;
     assert.equal(tracks[0].id, 'jiosaavn:fb-1');
-    assert.deepEqual(subBTrendingOrigins, [jioSaavnSearchOrigin, jioSaavnFallbackOrigin]);
+    assert.deepEqual(subBTrendingOrigins, [jioSaavnSearchOrigin, WORKER_ORIGIN]);
     assert.ok(searchSignal && searchSignal !== lifecycleController.signal, 'Expected outer bounded deadline combined with caller signal');
     assert.ok(elapsedMs >= 4300 && elapsedMs < 6000, `Expected single 4.5s slice + search fallback, took ${elapsedMs}ms`);
 
     // Sub-test C: Secondary discovery succeeds within remaining 4.5s slice after a fast primary failure
     resetJioSaavnVersionCacheForTest();
-    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'fast', renderCommit: 'fast' });
+    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'fast' });
     let searchHits = 0;
     t.mock.method(globalThis, 'fetch', async (input) => {
         const url = new URL(String(input));
-        if (url.pathname === '/api/version') {
+        if (canonicalMetadataPath(url) === '/api/version') {
             return Response.json({
                 success: true,
-                data: { contractVersion: 1, commit: 'fast', mode: url.origin === jioSaavnSearchOrigin ? 'redirect' : 'relay', capabilities: ['search', 'audio', 'version', 'trending', 'browse', 'suggestions'] },
+                data: { contractVersion: 1, commit: 'fast', mode: url.origin === jioSaavnSearchOrigin ? 'redirect' : 'metadata', capabilities: ['search', 'audio', 'version', 'trending', 'browse', 'suggestions'] },
             });
         }
-        if (url.pathname === '/api/trending') {
+        if (canonicalMetadataPath(url) === '/api/trending') {
             if (url.origin === jioSaavnSearchOrigin) {
                 await new Promise(resolve => setTimeout(resolve, 15));
                 return new Response('unavailable', { status: 503 });
@@ -1509,7 +1513,7 @@ test('discovery enforces one shared 4.5s slice budget across /api/version and or
                 },
             });
         }
-        if (url.pathname === '/api/search/songs') {
+        if (canonicalMetadataPath(url) === '/api/search/songs') {
             searchHits += 1;
             throw new Error('Search should not run when secondary discovery succeeds in slice');
         }
@@ -1536,10 +1540,10 @@ test('discovery enforces one shared 4.5s slice budget across /api/version and or
     });
     t.mock.method(globalThis, 'fetch', async (input, init) => {
         const url = new URL(String(input));
-        if (url.pathname === '/api/version') {
+        if (canonicalMetadataPath(url) === '/api/version') {
             return new Response(null, { status: 404 });
         }
-        if (url.pathname === '/api/search/songs') {
+        if (canonicalMetadataPath(url) === '/api/search/songs') {
             return slowHangingFetch(10_000, init?.signal);
         }
         throw new Error(`Unexpected URL: ${url.href}`);
@@ -1570,7 +1574,6 @@ test('fresh page load with release approval fails over stalled primary on /api/t
         resetJioSaavnVersionCacheForTest();
         setJioSaavnDiscoveryReleaseApprovalForTest({
             vercelCommit: 'sub-budget-vercel',
-            renderCommit: 'sub-budget-render',
         });
         assert.equal(hasReleaseApprovalForHomeDiscovery(), true);
     };
@@ -1579,7 +1582,7 @@ test('fresh page load with release approval fails over stalled primary on /api/t
     let searchHits = 0;
     t.mock.method(globalThis, 'fetch', async (input, init) => {
         const url = new URL(String(input));
-        if (url.pathname === '/api/version') {
+        if (canonicalMetadataPath(url) === '/api/version') {
             if (url.origin === jioSaavnSearchOrigin && stallMode === 'primary-version') {
                 return hangingFetch(init?.signal);
             }
@@ -1588,12 +1591,12 @@ test('fresh page load with release approval fails over stalled primary on /api/t
                 data: {
                     contractVersion: 1,
                     commit: url.origin === jioSaavnSearchOrigin ? 'sub-budget-vercel' : 'sub-budget-render',
-                    mode: url.origin === jioSaavnSearchOrigin ? 'redirect' : 'relay',
+                    mode: url.origin === jioSaavnSearchOrigin ? 'redirect' : 'metadata',
                     capabilities: ['search', 'audio', 'version', 'trending', 'browse', 'suggestions'],
                 },
             });
         }
-        if (url.pathname === '/api/browse') {
+        if (canonicalMetadataPath(url) === '/api/browse') {
             return Response.json({
                 success: true,
                 meta: { entitiesDecoded: true },
@@ -1606,7 +1609,7 @@ test('fresh page load with release approval fails over stalled primary on /api/t
                 },
             });
         }
-        if (url.pathname === '/api/trending') {
+        if (canonicalMetadataPath(url) === '/api/trending') {
             if (url.origin === jioSaavnSearchOrigin && stallMode === 'primary-endpoint') {
                 return hangingFetch(init?.signal);
             }
@@ -1626,7 +1629,7 @@ test('fresh page load with release approval fails over stalled primary on /api/t
                 },
             });
         }
-        if (url.pathname === '/api/songs/seed-stall/suggestions') {
+        if (canonicalMetadataPath(url) === '/api/songs/seed-stall/suggestions') {
             if (url.origin === jioSaavnSearchOrigin && stallMode === 'primary-endpoint') {
                 return hangingFetch(init?.signal);
             }
@@ -1641,7 +1644,7 @@ test('fresh page load with release approval fails over stalled primary on /api/t
                 }],
             });
         }
-        if (url.pathname === '/api/search/songs') {
+        if (canonicalMetadataPath(url) === '/api/search/songs') {
             searchHits += 1;
             throw new Error('Search fallback should not run when secondary succeeds within 4.5s slice');
         }
@@ -1683,14 +1686,13 @@ test('fresh page load with release approval fails over stalled primary on /api/t
     assert.ok(sugVersionElapsed >= 2000 && sugVersionElapsed < 4000, `Expected ~2.2s primary version abort + secondary success, took ${sugVersionElapsed}ms`);
 });
 
-test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deployment commits and supports fresh-page rollback on either origin', async (t) => {
+test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus the Vercel deployment commit and supports fresh-page rollback on either origin', async (t) => {
     t.mock.method(Capacitor, 'isNativePlatform', () => false);
 
     const VERCEL_COMMIT = 'sha-vercel-verified';
     const RENDER_COMMIT = 'sha-render-verified';
     const commitDefines = {
         'import.meta.env.VITE_JIOSAAVN_VERCEL_COMMIT': JSON.stringify(VERCEL_COMMIT),
-        'import.meta.env.VITE_JIOSAAVN_RENDER_COMMIT': JSON.stringify(RENDER_COMMIT),
     };
 
     // The flag, both release commits and distinct origins are required.
@@ -1698,20 +1700,10 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
         ['bare flag without commits', { 'import.meta.env.VITE_JIOSAAVN_DISCOVERY': JSON.stringify('true') }],
         ['commit pair without flag', { ...commitDefines, 'import.meta.env.VITE_JIOSAAVN_DISCOVERY': JSON.stringify('') }],
         [
-            'flag and pair with a single origin',
-            {
-                ...commitDefines,
-                'import.meta.env.VITE_JIOSAAVN_DISCOVERY': JSON.stringify('true'),
-                'import.meta.env.VITE_JIOSAAVN_API_URL': JSON.stringify('https://saavn.example'),
-                'import.meta.env.VITE_JIOSAAVN_FALLBACK_URL': JSON.stringify('https://saavn.example/'),
-            },
-        ],
-        [
-            'flag with empty render commit',
+            'flag with empty Vercel commit',
             {
                 'import.meta.env.VITE_JIOSAAVN_DISCOVERY': JSON.stringify('true'),
-                'import.meta.env.VITE_JIOSAAVN_VERCEL_COMMIT': JSON.stringify('sha-vercel-only'),
-                'import.meta.env.VITE_JIOSAAVN_RENDER_COMMIT': JSON.stringify('   '),
+                'import.meta.env.VITE_JIOSAAVN_VERCEL_COMMIT': JSON.stringify('   '),
             },
         ],
     ]) {
@@ -1732,14 +1724,14 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
             const hits = [];
             t.mock.method(globalThis, 'fetch', async (input) => {
                 const url = new URL(String(input));
-                hits.push(`${url.origin}${url.pathname}`);
-                if (url.pathname.endsWith('/suggestions')) {
+                hits.push(`${url.origin}${canonicalMetadataPath(url)}`);
+                if (canonicalMetadataPath(url).endsWith('/suggestions')) {
                 if (scenario === 'render-no-suggestions' && isPrimary) {
                     return new Response('down', { status: 502 });
                 }
                 throw new Error(`Unexpected suggestions request to ${url.origin}`);
             }
-            if (url.pathname === '/api/search/songs') {
+            if (canonicalMetadataPath(url) === '/api/search/songs') {
                     return Response.json({
                         success: true,
                         meta: { entitiesDecoded: true },
@@ -1782,10 +1774,10 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
         const hits = [];
         t.mock.method(globalThis, 'fetch', async (input) => {
             const url = new URL(String(input));
-            hits.push(`${url.origin}${url.pathname}`);
+            hits.push(`${url.origin}${canonicalMetadataPath(url)}`);
             const isPrimary = url.origin === envSaavn.jioSaavnSearchOrigin;
 
-            if (url.pathname === '/api/version') {
+            if (canonicalMetadataPath(url) === '/api/version') {
                 if (scenario === 'vercel-404' && isPrimary) {
                     return new Response(null, { status: 404 });
                 }
@@ -1841,7 +1833,7 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
                     data: {
                         contractVersion: 1,
                         commit: isPrimary ? VERCEL_COMMIT : RENDER_COMMIT,
-                        mode: isPrimary && scenario === 'vercel-wrong-mode' ? 'relay' : isPrimary ? 'redirect' : 'relay',
+                        mode: isPrimary && scenario === 'vercel-wrong-mode' ? 'relay' : isPrimary ? 'redirect' : 'metadata',
                         capabilities:
                             !isPrimary && scenario === 'render-no-suggestions'
                                 ? ['search', 'audio', 'version', 'albums', 'playlists', 'artists', 'trending', 'browse']
@@ -1849,7 +1841,7 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
                     },
                 });
             }
-            if (url.pathname === '/api/trending') {
+            if (canonicalMetadataPath(url) === '/api/trending') {
                 if ((scenario === 'malformed-primary' || scenario === 'render-no-suggestions') && isPrimary) {
                     return Response.json({ success: true, data: { songs: 'not-an-array' } });
                 }
@@ -1869,7 +1861,7 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
                     },
                 });
             }
-            if (url.pathname === '/api/browse') {
+            if (canonicalMetadataPath(url) === '/api/browse') {
                 if (scenario === 'render-no-suggestions' && isPrimary) {
                     return new Response('down', { status: 502 });
                 }
@@ -1885,13 +1877,13 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
                     },
                 });
             }
-            if (url.pathname.endsWith('/suggestions')) {
+            if (canonicalMetadataPath(url).endsWith('/suggestions')) {
                 if (scenario === 'render-no-suggestions' && isPrimary) {
                     return new Response('down', { status: 502 });
                 }
                 throw new Error(`Unexpected suggestions request to ${url.origin}`);
             }
-            if (url.pathname === '/api/search/songs') {
+            if (canonicalMetadataPath(url) === '/api/search/songs') {
                 return Response.json({
                     success: true,
                     meta: { entitiesDecoded: true },
@@ -1934,7 +1926,7 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
             assert.equal(top[0].id, 'jiosaavn:env-pri-1', renderRollbackScenario);
             assert.equal(browse.ok, true, renderRollbackScenario);
             assert.equal(browse.charts[0].id, 'pri-ch', renderRollbackScenario);
-            assert.equal(hits.includes(`${envSaavn.jioSaavnFallbackOrigin}/api/trending`), false, renderRollbackScenario);
+            assert.equal(hits.includes(`${WORKER_ORIGIN}/api/jiosaavn/trending`), false, renderRollbackScenario);
         }
 
         // 4. Fresh page: Both origins rolled back to legacy commit -> discovery never called; degrades cleanly to search
@@ -1962,7 +1954,7 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
         assert.equal(noSugBrowse.ok, true);
         assert.equal(noSugBrowse.charts[0].id, 'sec-ch');
         assert.deepEqual(noSugList, []);
-        assert.equal(hits.some(h => h.startsWith(envSaavn.jioSaavnFallbackOrigin) && h.includes('/suggestions')), false);
+        assert.equal(hits.some(h => h.startsWith(WORKER_ORIGIN) && h.includes('/suggestions')), false);
     } finally {
         await envServer.close();
     }

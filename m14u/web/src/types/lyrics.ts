@@ -22,5 +22,6 @@ export interface LyricsData {
     synced: LyricLine[] | null;
     unsynced: string | null;
     instrumental: boolean;
-    source: 'lrclib';
+    source: 'lrclib' | 'jiosaavn';
+    copyright?: string | null;
 }

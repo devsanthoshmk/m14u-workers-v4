@@ -1234,3 +1234,30 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
   assert.equal((await emptyReq('/api/artists/missing/songs')).status, 404);
   assert.equal((await emptyReq('/api/artists/missing/albums')).status, 404);
 });
+
+test('audio-only release accepts audio requests and rejects every metadata family', async (t) => {
+  const request = await startFixtureServer(t, {
+    audioOnly: true,
+    enableDiscovery: true,
+    fetch: async () => { throw new Error('Unexpected upstream request'); },
+  });
+  const version = await request('/api/version').then(response => response.json());
+  assert.deepEqual(version.data.capabilities, ['audio', 'version']);
+  for (const route of [
+    '/api/search/songs?query=music',
+    '/api/search?query=music',
+    '/api/songs?ids=fixture',
+    '/api/songs/fixture',
+    '/api/songs/fixture/lyrics',
+    '/api/albums?id=fixture',
+    '/api/browse',
+    '/api/trending',
+  ]) {
+    const response = await request(route);
+    await response.body?.cancel();
+    assert.equal(response.status, 404, route);
+  }
+  const validation = await request('/api/audio/malformed!');
+  await validation.body?.cancel();
+  assert.equal(validation.status, 400);
+});

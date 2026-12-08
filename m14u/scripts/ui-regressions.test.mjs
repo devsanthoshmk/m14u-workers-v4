@@ -473,10 +473,10 @@ test('JioSaavn recommendations preserve symmetric artist credits, dedupe IDs acr
 
     t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
         const url = new URL(input, 'https://example.test');
-        if (url.pathname === '/api/version') {
+        if (url.pathname.endsWith('/version')) {
             return new Response(null, { status: 404 });
         }
-        requests.push({ url: url.href, pathname: url.pathname, search: Object.fromEntries(url.searchParams) });
+        requests.push({ url: url.href, pathname: url.pathname.replace(/^\/api\/jiosaavn\//, '/api/'), search: Object.fromEntries(url.searchParams) });
         if (mode === 'fast' && url.hostname === 'saavn.example.test' && url.pathname === '/api/search/songs') {
             if (url.searchParams.get('query') === 'Sabrina Carpenter') {
                 return saavnOk([
@@ -498,7 +498,7 @@ test('JioSaavn recommendations preserve symmetric artist credits, dedupe IDs acr
             }
         }
         if (mode === 'artist-fail-recover') {
-            if (url.pathname === '/api/search/songs' && url.searchParams.get('query') === 'Chappell Roan') {
+            if (url.pathname.endsWith('/search/songs') && url.searchParams.get('query') === 'Chappell Roan') {
                 return new Response(null, { status: 503 });
             }
             if (url.pathname === '/api/search') {
@@ -665,7 +665,7 @@ test('JioSaavn refills only near the queue end and cancels on Clear, catalog swi
     const saavnRow = (id, name, artist = 'Artist') => ({ id, name, artists: { primary: [{ name: artist }] } });
     const requests = [];
     t.mock.method(globalThis, 'fetch', (url, { signal }) => {
-        if (String(url).includes('/api/version')) {
+        if (new URL(String(url), 'https://example.test').pathname.endsWith('/version')) {
             return Promise.resolve(new Response(null, { status: 404 }));
         }
         return new Promise(resolve => requests.push({ url, signal, resolve }));

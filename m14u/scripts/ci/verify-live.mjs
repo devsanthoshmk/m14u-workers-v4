@@ -334,6 +334,7 @@ export async function verifyCloudflareLive({
   pagesOrigin = 'https://m14u.pages.dev',
   workerOrigin = 'https://m14u-api.sanpro.workers.dev',
   expectedManifestVersion,
+  requireJioSaavnFallback = false,
   fetchImpl = fetch,
   retryOptions,
   requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
@@ -371,6 +372,23 @@ export async function verifyCloudflareLive({
   if (expectedManifestVersion !== undefined) {
     assert.equal(pagesManifest.version, expectedManifestVersion, 'Pages resolver manifest version mismatch');
     assert.equal(workerManifest.version, expectedManifestVersion, 'Worker resolver manifest version mismatch');
+  }
+
+  if (requireJioSaavnFallback) {
+    const base = `${workerOrigin}/api/jiosaavn`;
+    const version = await retry(() => fetchJson(fetchImpl, `${base}/version`, {}, budget), cfRetry);
+    assert.equal(version?.data?.mode, 'metadata', 'Worker JioSaavn fallback must be metadata-only');
+    assert.equal(version?.data?.contractVersion, 1, 'Worker JioSaavn fallback contract mismatch');
+    for (const capability of ['search', 'trending', 'browse', 'lyrics', 'catalog-search']) {
+      assert.ok(version.data.capabilities.includes(capability), `Worker JioSaavn missing ${capability}`);
+    }
+    assert.ok(!version.data.capabilities.includes('audio'), 'Worker must leave audio fallback to Render');
+    const search = await retry(
+      () => fetchJson(fetchImpl, `${base}/search/songs?query=believer&limit=3&format=normalized`, {}, budget),
+      cfRetry,
+    );
+    assert.equal(search?.success, true);
+    assert.ok(search.data.results.length > 0, 'Worker JioSaavn fallback search returned no tracks');
   }
 
   const openSearch = await retry(() => fetchJson(fetchImpl, `${workerOrigin}/api/search?q=lofi`, {}, budget), cfRetry);
@@ -501,7 +519,11 @@ async function verifyVersionContract({
     assert.equal(data?.commit, expectedCommit, `/api/version commit mismatch (expected ${expectedCommit}, got ${data?.commit})`);
   }
   assert.ok(Array.isArray(data?.capabilities), '/api/version capabilities must be an array');
-  const required = REQUIRED_CAPABILITIES[mode]?.[profile] ?? [];
+  const audioOnly = mode === 'render' && !data.capabilities.includes('search');
+  const required = audioOnly ? ['audio', 'version'] : REQUIRED_CAPABILITIES[mode]?.[profile] ?? [];
+  if (audioOnly) {
+    assert.ok(data.capabilities.every(cap => required.includes(cap)), 'Unexpected capability on Render audio-only origin');
+  }
   for (const cap of required) {
     assert.ok(data.capabilities.includes(cap), `/api/version missing required capability "${cap}" for ${mode}/${profile}`);
   }
@@ -855,6 +877,8 @@ export async function verifyJioSaavnLive({
   runId = String(Date.now()),
   requestHeaders = null,
   strictCdn = false,
+  requireVercelCatalog = false,
+  requireRenderAudioOnly = false,
   fetchImpl = fetch,
   retryOptions,
   requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
@@ -926,25 +950,54 @@ export async function verifyJioSaavnLive({
       .filter((id) => typeof id === 'string' && SAFE_ID_RE.test(id));
   };
 
-  const searchPayload = await retry(
-    () => fetchJson(originFetch, `${base}/api/search/songs?query=hello&limit=5&verify=${encodeURIComponent(runId)}`, {}),
-    budgetedRetry,
-  );
-  const trackIds = [...new Set(collectTrackIds(searchPayload))];
-  if (trackIds.length < 2) {
-    const fallbackSearch = await retry(
-      () => fetchJson(originFetch, `${base}/api/search/songs?query=arijit&limit=5&verify=${encodeURIComponent(runId)}`, {}),
+  const renderAudioOnly = mode === 'render' && version && !version.capabilities.includes('search');
+  if (requireRenderAudioOnly) {
+    assert.ok(renderAudioOnly, 'Render release must advertise only audio and version');
+  }
+  if (requireVercelCatalog) {
+    const expected = ['catalog-search', 'albums', 'playlists', 'artists', 'feeds', 'channels', 'radio', 'lyrics', 'podcasts'];
+    for (const capability of expected) {
+      assert.ok(version?.capabilities.includes(capability), `Vercel catalog missing ${capability}`);
+    }
+    const albumSearch = await retry(
+      () => fetchJson(originFetch, `${base}/api/search/albums?query=arijit&limit=2&format=normalized`, {}),
       budgetedRetry,
     );
-    for (const id of collectTrackIds(fallbackSearch)) {
-      if (!trackIds.includes(id)) trackIds.push(id);
-    }
+    assert.ok(albumSearch?.success && albumSearch.data.results.length > 0, 'Vercel album search returned no results');
+    const podcast = await retry(
+      () => fetchJson(originFetch, `${base}/api/podcasts/show?token=PjReFP-Sguk_&season=1&limit=2`, {}),
+      budgetedRetry,
+    );
+    assert.ok(podcast?.success && podcast.data.episodes.length > 0, 'Vercel podcast lookup returned no episodes');
   }
-  assert.ok(trackIds.length >= 2, `JioSaavn search expected >= 2 stable tracks (got ${trackIds.length})`);
+  let trackIds = ['A6Sj39O_', 'aRZbUYD7'];
+  if (renderAudioOnly) {
+    for (const path of ['/api/search/songs?query=hello', '/api/songs/A6Sj39O_', '/api/browse']) {
+      const response = await originFetch(`${base}${path}`);
+      await response.body?.cancel?.();
+      assert.equal(response.status, 404, `Render audio-only origin exposed metadata route ${path}`);
+    }
+  } else {
+    const searchPayload = await retry(
+      () => fetchJson(originFetch, `${base}/api/search/songs?query=hello&limit=5&verify=${encodeURIComponent(runId)}`, {}),
+      budgetedRetry,
+    );
+    trackIds = [...new Set(collectTrackIds(searchPayload))];
+    if (trackIds.length < 2) {
+      const fallbackSearch = await retry(
+        () => fetchJson(originFetch, `${base}/api/search/songs?query=arijit&limit=5&verify=${encodeURIComponent(runId)}`, {}),
+        budgetedRetry,
+      );
+      for (const id of collectTrackIds(fallbackSearch)) {
+        if (!trackIds.includes(id)) trackIds.push(id);
+      }
+    }
+    assert.ok(trackIds.length >= 2, `JioSaavn search expected >= 2 stable tracks (got ${trackIds.length})`);
+  }
   const tracksToVerify = trackIds.slice(0, 2);
   const songId = tracksToVerify[0];
 
-  if (profile !== 'legacy') {
+  if (profile !== 'legacy' && !renderAudioOnly) {
     const headSearch = await retry(async () => {
       const res = await originFetch(`${base}/api/search/songs?query=hello&limit=1`, { method: 'HEAD' });
       if (res.status !== 200) {
@@ -1357,7 +1410,7 @@ async function verifyTrackAudio({
   const versionAdvertisesDiscovery =
     Array.isArray(version?.capabilities) &&
     (version.capabilities.includes('trending') || version.capabilities.includes('browse'));
-  if (profile === 'discovery' || versionAdvertisesDiscovery) {
+  if (!renderAudioOnly && (profile === 'discovery' || versionAdvertisesDiscovery)) {
     discovery = await verifyDiscoveryEndpoints({
       base,
       mode,

@@ -1226,76 +1226,79 @@ async function probeOriginSurface({
     }
   }
 
-  // 2. Search probe (retry control query once on valid empty 200 before flagging)
-  const searchStart = performance.now();
-  let searchFault = 'OK';
-  let searchStatus = 0;
-  let searchCt = '-';
-  let searchDetail = '';
-  let searchRetryAfterSec = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const searchProbe = await executeBoundedProbe({
-      fetchImpl,
-      now,
-      sleep,
-      budgetEndMs,
-      probeTimeoutMs,
-      url: `${origin}/api/search/songs?query=${encodeURIComponent(query)}&limit=5`,
-    });
-    searchStatus = searchProbe.status;
-    searchCt = searchProbe.contentType;
-    if (searchProbe.faultCode) {
-      searchFault = searchProbe.faultCode;
-      searchDetail = searchProbe.detail || '';
-      searchRetryAfterSec = searchProbe.retryAfterSec ?? null;
-      if (searchFault === 'CHALLENGE_DETECTED' || searchFault === 'RATE_LIMITED' || searchFault === 'ENV_RESTRICTED') {
-        abortedByChallenge = true;
-        if (searchFault === 'CHALLENGE_DETECTED') haltedByChallenge = true;
-      }
-      break;
-    }
-    if (!searchProbe.ok) {
-      searchFault = searchProbe.status === 404 ? 'ORIGIN_OUTDATED' : 'UPSTREAM_HTTP_ERROR';
-      searchDetail = `Search endpoint returned HTTP ${searchProbe.status}`;
-      break;
-    }
-    try {
-      const payload = JSON.parse(searchProbe.bodyText || '{}');
-      const results = payload?.data?.results;
-      if (payload?.success !== true || !Array.isArray(results)) {
-        searchFault = 'SCHEMA_DRIFT';
-        searchDetail = 'Search response missing data.results array';
+  const audioOnly = detectedMode === 'relay' && capabilities?.includes('audio') && !capabilities.includes('search');
+  if (!audioOnly) {
+    // 2. Search probe (retry control query once on valid empty 200 before flagging)
+    const searchStart = performance.now();
+    let searchFault = 'OK';
+    let searchStatus = 0;
+    let searchCt = '-';
+    let searchDetail = '';
+    let searchRetryAfterSec = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const searchProbe = await executeBoundedProbe({
+        fetchImpl,
+        now,
+        sleep,
+        budgetEndMs,
+        probeTimeoutMs,
+        url: `${origin}/api/search/songs?query=${encodeURIComponent(query)}&limit=5`,
+      });
+      searchStatus = searchProbe.status;
+      searchCt = searchProbe.contentType;
+      if (searchProbe.faultCode) {
+        searchFault = searchProbe.faultCode;
+        searchDetail = searchProbe.detail || '';
+        searchRetryAfterSec = searchProbe.retryAfterSec ?? null;
+        if (searchFault === 'CHALLENGE_DETECTED' || searchFault === 'RATE_LIMITED' || searchFault === 'ENV_RESTRICTED') {
+          abortedByChallenge = true;
+          if (searchFault === 'CHALLENGE_DETECTED') haltedByChallenge = true;
+        }
         break;
       }
-      if (results.length === 0) {
-        if (attempt === 0) continue;
-        searchFault = 'CATALOG_MISS';
-        searchDetail = 'Control search returned empty results twice';
+      if (!searchProbe.ok) {
+        searchFault = searchProbe.status === 404 ? 'ORIGIN_OUTDATED' : 'UPSTREAM_HTTP_ERROR';
+        searchDetail = `Search endpoint returned HTTP ${searchProbe.status}`;
         break;
       }
-      searchFault = 'OK';
-      break;
-    } catch {
-      searchFault = 'UPSTREAM_INVALID_JSON';
-      searchDetail = 'Search endpoint returned non-JSON payload';
-      break;
+      try {
+        const payload = JSON.parse(searchProbe.bodyText || '{}');
+        const results = payload?.data?.results;
+        if (payload?.success !== true || !Array.isArray(results)) {
+          searchFault = 'SCHEMA_DRIFT';
+          searchDetail = 'Search response missing data.results array';
+          break;
+        }
+        if (results.length === 0) {
+          if (attempt === 0) continue;
+          searchFault = 'CATALOG_MISS';
+          searchDetail = 'Control search returned empty results twice';
+          break;
+        }
+        searchFault = 'OK';
+        break;
+      } catch {
+        searchFault = 'UPSTREAM_INVALID_JSON';
+        searchDetail = 'Search endpoint returned non-JSON payload';
+        break;
+      }
     }
+    rows.push(
+      redactDiagnosticRow({
+        stage: 'origin_search',
+        vantage,
+        operation: 'GET /api/search/songs',
+        elapsedMs: performance.now() - searchStart,
+        faultCode: searchFault,
+        status: searchStatus,
+        contentType: searchCt,
+        profile,
+        detail: searchDetail,
+        retryAfterSec: searchRetryAfterSec,
+      }),
+    );
+    if (abortedByChallenge) return { rows, abortedByChallenge: true, haltedByChallenge, healthy: false };
   }
-  rows.push(
-    redactDiagnosticRow({
-      stage: 'origin_search',
-      vantage,
-      operation: 'GET /api/search/songs',
-      elapsedMs: performance.now() - searchStart,
-      faultCode: searchFault,
-      status: searchStatus,
-      contentType: searchCt,
-      profile,
-      detail: searchDetail,
-      retryAfterSec: searchRetryAfterSec,
-    }),
-  );
-  if (abortedByChallenge) return { rows, abortedByChallenge: true, haltedByChallenge, healthy: false };
 
   // 3. Audio probe (redirect on Vercel / byte-range on Render)
   const audioStart = performance.now();

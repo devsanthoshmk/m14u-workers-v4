@@ -43,6 +43,10 @@ const ALLOWED_OPERATIONS = Object.freeze({
   'content.getCharts': { ctx: 'web6dot0' },
   'content.getTrending': { ctx: 'web6dot0' },
   'channel.getDetails': { ctx: 'web6dot0' },
+  'content.getAlbums': { ctx: 'web6dot0' },
+  'content.getFeaturedPlaylists': { ctx: 'web6dot0' },
+  'webradio.getFeaturedStations': { ctx: 'android' },
+  'lyrics.getLyrics': { ctx: 'web6dot0' },
 });
 
 const ANONYMOUS_HEADERS = Object.freeze({
@@ -395,7 +399,7 @@ export function createSaavnClient({
   deadlineMs = DEFAULT_VERCEL_DEADLINE_MS,
   maxBytes = MAX_UPSTREAM_JSON_BYTES,
 } = {}) {
-  const doFetch = (...args) => (fetchImpl ?? globalThis.fetch)(...args);
+  const doFetch = (...args) => fetchImpl ? fetchImpl(...args) : globalThis.fetch(...args);
   function createBudget(customDeadlineMs = deadlineMs, parentSignal = null) {
     const startMs = now();
     const totalMs = Math.max(1, customDeadlineMs);
@@ -461,12 +465,17 @@ export function createSaavnClient({
         const result = await budget.runWithAttemptSignal(async (attemptSignal) => {
           const response = await doFetch(endpoint, {
             method: 'GET',
-            redirect: 'error',
+            redirect: 'manual',
             headers,
             signal: attemptSignal,
           });
 
           const status = response.status;
+          if (status >= 300 && status < 400) {
+            await cancelStreamNonBlocking(response.body);
+            throw new UpstreamError('HTTP_ERROR', 'Unexpected upstream redirect', { status });
+          }
+
           const contentType = response.headers?.get?.('content-type') || '';
           const retryAfter = response.headers?.get?.('retry-after') || null;
 
@@ -528,7 +537,9 @@ export function createSaavnClient({
             throw new UpstreamError('INVALID_JSON', 'Invalid upstream JSON payload', { status });
           }
 
-          if (isUpstreamJsonError(data)) {
+          const missingPodcastSeason = operation === 'webapi.get' && params.type === 'show' &&
+            data?.status === 'failure' && data?.message === 'season not available';
+          if (!missingPodcastSeason && isUpstreamJsonError(data)) {
             const detail = {
               keys: Object.keys(data).slice(0, 8),
               errorCode: data?.error?.code ?? null,

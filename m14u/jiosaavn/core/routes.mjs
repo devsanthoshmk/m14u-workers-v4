@@ -10,15 +10,18 @@ import {
 } from './client.mjs';
 import { selectAudioCandidates } from './des.mjs';
 import {
+  decodeEntities,
   hasOnlyContradictingTrendingItems,
   isValidBrowseChartsPayload,
   isValidBrowseModulePayload,
   isValidTrendingPayload,
   normalizeAlbum,
+  normalizeAlbumSummary,
   normalizeArtist,
   normalizeBrowseResponse,
   normalizeLegacyVercelSearchSongs,
   normalizePlaylist,
+  normalizePlaylistSummary,
   normalizeSearch,
   normalizeSearchAlbums,
   normalizeSearchArtists,
@@ -39,6 +42,52 @@ const BASE_VERCEL_CAPABILITIES = ['search', 'audio', 'version'];
 const DISCOVERY_CAPABILITIES = ['suggestions', 'trending', 'browse'];
 const BASE_RENDER_CAPABILITIES = ['search', 'audio', 'version', 'albums', 'playlists', 'artists'];
 const RENDER_DISCOVERY_CAPABILITIES = ['trending', 'browse'];
+const CATALOG_CAPABILITIES = ['catalog-search', 'albums', 'playlists', 'artists', 'lyrics', 'feeds', 'channels', 'radio', 'podcasts'];
+export const WORKER_CAPABILITIES = ['search', 'version', 'trending', 'browse', ...CATALOG_CAPABILITIES];
+export const AUDIO_RELAY_CAPABILITIES = ['audio', 'version'];
+const FEED_ROUTES = {
+  '/api/albums/new': ['content.getAlbums', normalizeAlbumSummary],
+  '/api/playlists/featured': ['content.getFeaturedPlaylists', normalizePlaylistSummary],
+};
+
+function normalizeRadioStation(item) {
+  if (!isPlainObject(item) || typeof item.title !== 'string' || !item.title.trim()) {
+    throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected featured station payload shape');
+  }
+  const query = typeof item.more_info?.query === 'string' ? item.more_info.query.trim() : '';
+  const id = (typeof item.id === 'string' && item.id.trim()) || query;
+  if (!id) throw new UpstreamError('INVALID_PAYLOAD', 'Featured station has no ID or query');
+  return { id, name: decodeEntities(item.title), image: item.image || null, type: 'radio_station' };
+}
+
+function readPodcastPage(params) {
+  const season = parseOptionalBoundedInt(params, 'season', { defaultValue: 1, min: 1, max: 100 });
+  const page = parseOptionalBoundedInt(params, 'page', { defaultValue: 1, min: 1, max: 1000 });
+  const limit = parseOptionalBoundedInt(params, 'limit', { defaultValue: 20, min: 1, max: 50 });
+  if (season === null || page === null || limit === null) {
+    throw new RequestValidationError('Invalid podcast pagination', 400);
+  }
+  return { season_number: season, p: page, n: limit };
+}
+
+function normalizePodcastEntity(item) {
+  return {
+    id: item.id,
+    name: decodeEntities(item.title),
+    url: typeof item.perma_url === 'string' ? item.perma_url : '',
+    image: typeof item.image === 'string' ? item.image : null,
+    language: typeof item.language === 'string' ? item.language : null,
+    description: typeof item.more_info?.description === 'string' ? decodeEntities(item.more_info.description) : null,
+    duration: Number(item.more_info?.duration) || null,
+  };
+}
+
+function podcastToken(item) {
+  const url = typeof item.perma_url === 'string' && URL.parse(item.perma_url);
+  const token = url?.pathname?.split('/').filter(Boolean).at(-1);
+  return url?.protocol === 'https:' && ALLOWED_SHARE_HOSTS.has(url.hostname) && url.pathname.startsWith('/shows/') &&
+    token && /^[A-Za-z0-9_,-]{1,64}$/.test(token) ? token : null;
+}
 
 function buildBaseHeaders(originProfile) {
   const headers = {
@@ -326,6 +375,7 @@ export function createRouter({
   originProfile = 'vercel',
   commitSha = 'dev',
   enableDiscovery = false,
+  extendedCatalog = false,
   capabilities = null,
   client: injectedClient = null,
   fetch: fetchImpl = null,
@@ -342,9 +392,13 @@ export function createRouter({
       : enableDiscovery
         ? [...BASE_VERCEL_CAPABILITIES, ...DISCOVERY_CAPABILITIES]
         : BASE_VERCEL_CAPABILITIES;
-  const capabilitySet = new Set(Array.isArray(capabilities) ? capabilities : defaultCapabilities);
+  const capabilitySet = new Set(Array.isArray(capabilities) ? capabilities : [
+    ...defaultCapabilities,
+    ...(extendedCatalog ? CATALOG_CAPABILITIES : []),
+  ]);
   const client = injectedClient || createSaavnClient({ fetch: fetchImpl, now, deadlineMs });
-  const doFetchMedia = (...args) => (fetchMedia ?? fetchImpl ?? globalThis.fetch)(...args);
+  const mediaFetch = fetchMedia ?? fetchImpl;
+  const doFetchMedia = (...args) => mediaFetch ? mediaFetch(...args) : globalThis.fetch(...args);
 
   async function probeAudioCandidates(candidates, budget) {
     for (const candidate of candidates) {
@@ -633,6 +687,9 @@ export function createRouter({
 
     // 4. /api/songs
     if (rawPath === '/api/songs') {
+      if (!capabilitySet.has('search')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
       const idsRaw = searchParams.get('ids');
       const linkRaw = searchParams.get('link');
       if (searchParams.getAll('ids').length > 1 || searchParams.getAll('link').length > 1) {
@@ -856,8 +913,50 @@ export function createRouter({
       }
     }
 
+    // Resolve lyrics using the song's metadata. Some lyric-bearing rows leave lyrics_id blank.
+    if (rawPath.startsWith('/api/songs/') && rawPath.endsWith('/lyrics')) {
+      const responseOptions = { method: upperMethod, originProfile };
+      if (!capabilitySet.has('lyrics')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, responseOptions);
+      }
+      const songId = rawPath.match(/^\/api\/songs\/([A-Za-z0-9_-]{1,64})\/lyrics$/)?.[1];
+      if (!songId) {
+        return jsonResponse(400, { success: false, message: 'Invalid song ID' }, responseOptions);
+      }
+      try {
+        const budget = client.createBudget(deadlineMs, signal);
+        const lookup = await client.call('song.getDetails', { pids: songId }, { budget });
+        if (!isValidSongDetailsPayload(lookup.data, [songId])) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected song lookup payload shape');
+        }
+        const song = resolveSongFromLookup(lookup.data, songId);
+        if (!song) return jsonResponse(404, { success: false, message: 'song not found' }, responseOptions);
+
+        const lyricsId = song.more_info?.lyrics_id;
+        if (song.more_info?.has_lyrics === 'false' && !lyricsId) {
+          return jsonResponse(404, { success: false, message: 'lyrics not found' }, responseOptions);
+        }
+        const { data } = await client.call('lyrics.getLyrics', {
+          lyrics_id: typeof lyricsId === 'string' && SAFE_ID_RE.test(lyricsId) ? lyricsId : songId,
+        }, { budget });
+        if (!isPlainObject(data) || typeof data.lyrics !== 'string') {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected lyrics payload shape');
+        }
+        const lyrics = decodeEntities(data.lyrics.replace(/<br\s*\/?>/gi, '\n')).trim();
+        if (!lyrics) return jsonResponse(404, { success: false, message: 'lyrics not found' }, responseOptions);
+        const copyright = typeof data.lyrics_copyright === 'string' ? decodeEntities(data.lyrics_copyright) : null;
+        return jsonResponse(200, { success: true, data: { id: songId, lyrics, copyright } }, responseOptions);
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, responseOptions);
+      }
+    }
+
     // 6. /api/songs/:id
     if (rawPath.startsWith('/api/songs/')) {
+      if (!capabilitySet.has('search')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+      }
       const match = rawPath.match(/^\/api\/songs\/([A-Za-z0-9_-]{1,64})$/);
       if (!match || !reconcileFrameworkId(frameworkParams, match[1])) {
         return jsonResponse(400, { success: false, message: 'Invalid song ID' }, { method: upperMethod, originProfile });
@@ -1151,16 +1250,133 @@ export function createRouter({
       }
     }
 
-    // Render-only compatibility catalog routes below (404 on Vercel).
-    if (originProfile !== 'render') {
-      return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
+    const feed = Object.hasOwn(FEED_ROUTES, rawPath) ? FEED_ROUTES[rawPath] : null;
+    if (feed || rawPath === '/api/radio/stations' || rawPath.startsWith('/api/channels/')) {
+      const responseOptions = { method: upperMethod, originProfile };
+      const channel = rawPath.startsWith('/api/channels/');
+      const capability = feed ? 'feeds' : channel ? 'channels' : 'radio';
+      if (!capabilitySet.has(capability)) return jsonResponse(404, { success: false, message: 'Not found' }, responseOptions);
+      try {
+        const languages = parseLanguageCsv(searchParams);
+        if (feed) {
+          const page = parseOptionalBoundedInt(searchParams, 'page', { defaultValue: 1, min: 1, max: 1000 });
+          const limit = parseOptionalBoundedInt(searchParams, 'limit', { defaultValue: 30, min: 1, max: 50 });
+          if (page === null || limit === null) {
+            return jsonResponse(400, { success: false, message: 'Invalid pagination' }, responseOptions);
+          }
+          const [operation, normalize] = feed;
+          const { data } = await client.call(operation, { p: page, n: limit }, { signal, languages });
+          if (!isPlainObject(data) || !isEntityList(data.data) ||
+              typeof data.count !== 'number' || typeof data.last_page !== 'boolean') {
+            throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected catalog feed payload shape');
+          }
+          return jsonResponse(200, { success: true, data: {
+            page, limit, total: data.count, lastPage: data.last_page, results: data.data.map(item => normalize(item)),
+          } }, responseOptions);
+        }
+        if (channel) {
+          const id = rawPath.match(/^\/api\/channels\/([A-Za-z0-9_-]{1,64})$/)?.[1];
+          if (!id) return jsonResponse(400, { success: false, message: 'Invalid channel ID' }, responseOptions);
+          const { data } = await client.call('channel.getDetails', { channel_id: id }, { signal, languages });
+          if (data?.available === '0' || data?.available === 'false') {
+            return jsonResponse(404, { success: false, message: 'channel not found' }, responseOptions);
+          }
+          if (!isPlainObject(data) || !hasValidOptionalEntityLists(data, ['top_playlists', 'top_albums', 'top_songs']) ||
+              !['top_playlists', 'top_albums', 'top_songs'].some(key => Array.isArray(data[key]))) {
+            if (Array.isArray(data?.modules) && data.modules.length === 0) {
+              return jsonResponse(404, { success: false, message: 'channel not found' }, responseOptions);
+            }
+            throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected channel details payload shape');
+          }
+          return jsonResponse(200, { success: true, data: {
+            id,
+            language: typeof data.language === 'string' ? data.language : null,
+            playlists: (data.top_playlists || []).map(item => normalizePlaylistSummary(item)),
+            albums: (data.top_albums || []).map(item => normalizeAlbumSummary(item)),
+            songs: (data.top_songs || []).map(item => normalizeSong(item, { decode: true })),
+          } }, responseOptions);
+        }
+        const { data } = await client.call('webradio.getFeaturedStations', {}, { signal, languages });
+        if (!Array.isArray(data)) throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected featured station payload shape');
+        return jsonResponse(200, { success: true, data: data.map(normalizeRadioStation) }, responseOptions);
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, responseOptions);
+      }
     }
+
+    if (['/api/podcasts', '/api/podcasts/show', '/api/podcasts/episode'].includes(rawPath)) {
+      const responseOptions = { method: upperMethod, originProfile };
+      if (!capabilitySet.has('podcasts')) {
+        return jsonResponse(404, { success: false, message: 'Not found' }, responseOptions);
+      }
+      try {
+        const languages = parseLanguageCsv(searchParams);
+        if (rawPath === '/api/podcasts') {
+          const { data } = await client.call('content.getBrowseModules', {}, { signal, languages });
+          if (!isEntityList(data?.top_shows?.shows)) {
+            throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected featured podcasts payload shape');
+          }
+          const results = data.top_shows.shows.map(item => ({
+            ...normalizePodcastEntity(item),
+            token: podcastToken(item),
+          }));
+          return jsonResponse(200, { success: true, data: { results } }, responseOptions);
+        }
+
+        const token = searchParams.get('token');
+        if (searchParams.getAll('token').length !== 1 || !/^[A-Za-z0-9_,-]{1,64}$/.test(token)) {
+          return jsonResponse(400, { success: false, message: 'Invalid podcast token' }, responseOptions);
+        }
+        const type = rawPath.endsWith('/show') ? 'show' : 'episode';
+        const result = await client.call('webapi.get', {
+          token,
+          type,
+          ...(type === 'show' ? readPodcastPage(searchParams) : {}),
+        }, { signal, languages });
+        const { data } = result;
+        if (type === 'episode') {
+          const episode = data?.episodes?.[0];
+          if (episode?.id === '' || (Array.isArray(data?.episodes) && !data.episodes.length)) {
+            return jsonResponse(404, { success: false, message: 'episode not found' }, responseOptions);
+          }
+          if (!isValidEntityRow(episode)) {
+            throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected episode payload shape');
+          }
+          return jsonResponse(200, { success: true, data: normalizePodcastEntity(episode) }, responseOptions);
+        }
+        if (data?.status === 'failure' && data?.message === 'season not available') {
+          return jsonResponse(404, { success: false, message: 'podcast or season not found' }, responseOptions);
+        }
+        if (!isValidEntityRow(data?.show_details) || !isEntityList(data.seasons) || !isEntityList(data.episodes)) {
+          throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected podcast payload shape');
+        }
+        return jsonResponse(200, { success: true, data: {
+          show: normalizePodcastEntity(data.show_details),
+          seasons: data.seasons.map(item => ({
+            ...normalizePodcastEntity(item),
+            number: Number(item.more_info?.season_number) || null,
+          })),
+          episodes: data.episodes.map(item => ({
+            ...normalizePodcastEntity(item),
+            token: podcastToken(item),
+          })),
+        } }, responseOptions);
+      } catch (error) {
+        const mapped = mapStandardUpstreamError(error);
+        return jsonResponse(mapped.status, { success: false, message: mapped.message }, responseOptions);
+      }
+    }
+
+    // Legacy Render compatibility remains available until the audio-only profile is enabled.
+    const hasCatalogSearch = capabilitySet.has('catalog-search') ||
+      (originProfile === 'render' && capabilitySet.has('search'));
 
     const decode = searchParams.get('format') === 'normalized';
 
     // 9. /api/search
     if (rawPath === '/api/search') {
-      if (!capabilitySet.has('search')) {
+      if (!hasCatalogSearch) {
         return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
       }
       const queryValues = searchParams.getAll('query');
@@ -1186,7 +1402,7 @@ export function createRouter({
 
     // 10. /api/search/albums, /api/search/artists, /api/search/playlists
     if (rawPath === '/api/search/albums' || rawPath === '/api/search/artists' || rawPath === '/api/search/playlists') {
-      if (!capabilitySet.has('search')) {
+      if (!hasCatalogSearch) {
         return jsonResponse(404, { success: false, message: 'Not found' }, { method: upperMethod, originProfile });
       }
       const queryValues = searchParams.getAll('query');

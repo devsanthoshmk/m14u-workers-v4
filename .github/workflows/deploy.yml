@@ -163,8 +163,8 @@ jobs:
       - name: Build web bundle and dry-run Worker bundle
         env:
           VITE_JIOSAAVN_DISCOVERY: ${{ vars.VITE_JIOSAAVN_DISCOVERY }}
-          VITE_JIOSAAVN_VERCEL_COMMIT: ${{ vars.VITE_JIOSAAVN_VERCEL_COMMIT }}
-          VITE_JIOSAAVN_RENDER_COMMIT: ${{ vars.VITE_JIOSAAVN_RENDER_COMMIT }}
+          VITE_JIOSAAVN_VERCEL_COMMIT: ${{ needs.plan.outputs.deploy_vercel == 'true' && github.sha || vars.VITE_JIOSAAVN_VERCEL_COMMIT }}
+          VITE_JIOSAAVN_WORKER_URL: ${{ vars.VITE_JIOSAAVN_WORKER_URL }}
         run: |
           pnpm build
           node scripts/stage-resolver-assets.mjs
@@ -238,10 +238,13 @@ jobs:
 
   deploy-render:
     if: >-
+      !cancelled() &&
       github.ref == 'refs/heads/main' &&
       needs.plan.outputs.deploy_render == 'true' &&
-      needs.validate.result == 'success'
-    needs: [plan, validate]
+      needs.validate.result == 'success' &&
+      (needs.plan.outputs.deploy_vercel != 'true' || needs.deploy-vercel.result == 'success') &&
+      (needs.plan.outputs.deploy_cloudflare != 'true' || needs.deploy-cloudflare.result == 'success')
+    needs: [plan, validate, deploy-vercel, deploy-cloudflare]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     concurrency:
@@ -296,10 +299,12 @@ jobs:
 
   deploy-cloudflare:
     if: >-
+      !cancelled() &&
       github.ref == 'refs/heads/main' &&
       needs.plan.outputs.deploy_cloudflare == 'true' &&
-      needs.validate.result == 'success'
-    needs: [plan, validate]
+      needs.validate.result == 'success' &&
+      (needs.plan.outputs.deploy_vercel != 'true' || needs.deploy-vercel.result == 'success')
+    needs: [plan, validate, deploy-vercel]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:

@@ -217,7 +217,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     cfApi,
     wrangler,
     commitHash: process.env.GITHUB_SHA || 'manual',
-    verifyLive: () => verifyCloudflareLive({ expectedManifestVersion: manifest.version }),
+    verifyLive: () => verifyCloudflareLive({ expectedManifestVersion: manifest.version, requireJioSaavnFallback: true }),
   });
   console.log(JSON.stringify(result));
 }

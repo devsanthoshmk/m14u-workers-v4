@@ -1,5 +1,24 @@
 import { createRouter } from './routes.mjs';
 
+const DISPATCH_PATH = '/api/dispatch';
+const DISPATCH_QUERY = '__m14u_path';
+
+function reconstructRewrittenTarget(rawUrl, frameworkQuery) {
+  if (rawUrl.split('?')[0] !== DISPATCH_PATH) return rawUrl;
+  const query = new URLSearchParams(rawUrl.slice(DISPATCH_PATH.length + 1));
+  for (const [key, value] of Object.entries(frameworkQuery ?? {})) {
+    if (query.has(key)) continue;
+    for (const entry of Array.isArray(value) ? value : [value]) {
+      if (typeof entry === 'string') query.append(key, entry);
+    }
+  }
+  const paths = query.getAll(DISPATCH_QUERY);
+  if (paths.length !== 1 || !/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(paths[0])) return undefined;
+  query.delete(DISPATCH_QUERY);
+  const qs = query.toString();
+  return `/api/${paths[0]}${qs ? `?${qs}` : ''}`;
+}
+
 function buildRequestUrl(req, defaultPath) {
   if (typeof req?.url === 'string' && req.url) {
     return req.url;
@@ -28,6 +47,7 @@ export function createVercelHandler({
   defaultPath = null,
   commitSha = process.env.VERCEL_GIT_COMMIT_SHA || process.env.M14U_COMMIT_SHA || 'dev',
   enableDiscovery = process.env.M14U_ENABLE_DISCOVERY === 'true',
+  extendedCatalog = false,
   capabilities = null,
   fetch,
   fetchMedia,
@@ -40,6 +60,7 @@ export function createVercelHandler({
     originProfile: 'vercel',
     commitSha,
     enableDiscovery,
+    extendedCatalog,
     capabilities,
     fetch,
     fetchMedia,
@@ -49,11 +70,13 @@ export function createVercelHandler({
   });
 
   return async function vercelHandler(req, res) {
-    const url = buildRequestUrl(req, defaultPath);
+    const rawUrl = buildRequestUrl(req, defaultPath);
+    const rewritten = rawUrl?.split('?')[0] === DISPATCH_PATH;
+    const url = rewritten ? reconstructRewrittenTarget(rawUrl, req?.query) : rawUrl;
     const result = await router.handle({
       method: req?.method || 'GET',
       url,
-      frameworkParams: req?.query ?? null,
+      frameworkParams: rewritten ? null : req?.query ?? null,
     });
 
     for (const [name, value] of Object.entries(result.headers)) {

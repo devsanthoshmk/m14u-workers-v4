@@ -75,6 +75,7 @@ function classifyPaths(changedFiles) {
     if (
       file.startsWith('m14u/web/') ||
       file.startsWith('m14u/public/') ||
+      file.startsWith('m14u/jiosaavn/core/') ||
       file.startsWith('m14u/scripts/') ||
       file === 'm14u/wrangler.toml' ||
       file === 'm14u/package.json' ||

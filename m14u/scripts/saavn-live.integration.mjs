@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
-import { join, relative } from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import { createSaavnClient } from '../jiosaavn/core/client.mjs';
 import {
@@ -16,6 +15,7 @@ import {
 } from '../jiosaavn/core/normalize.mjs';
 import { createRouter } from '../jiosaavn/core/routes.mjs';
 import { formatReport, redactDiagnosticRow } from '../jiosaavn/scripts/diagnose-saavn.mjs';
+import { handleJioSaavnWorker } from '../jiosaavn/core/cloudflare.mjs';
 import { createWebServer } from '../jiosaavn/web.mjs';
 import { verifyJioSaavnLive } from './ci/verify-live.mjs';
 
@@ -27,9 +27,7 @@ const LIVE_FAILURE_RE =
   /\[LIVE_EVIDENCE_UNAVAILABLE\]|fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|UND_ERR_|TimeoutError|AbortError|timed out|total timeout budget|returned (?:HTTP )?(?:403|429|502|504)|HTTP (?:403|429|502|504)|CHALLENGE_DETECTED|RATE_LIMITED|ENV_RESTRICTED|CDN_FETCH_REJECTED|ORIGIN_UNREACHABLE|ORIGIN_TIMEOUT|Access Denied|akamai|edgesuite|cloudflare|Audio CDN unavailable|JioSaavn upstream/i;
 
 const ROOT_DIR = fileURLToPath(new URL('..', import.meta.url));
-const JIOSAAVN_DIR = fileURLToPath(new URL('../jiosaavn', import.meta.url));
-const JIOSAAVN_API_DIR = join(JIOSAAVN_DIR, 'api');
-const JIOSAAVN_VERCEL_JSON = join(JIOSAAVN_DIR, 'vercel.json');
+const JIOSAAVN_VERCEL_JSON = new URL('../jiosaavn/vercel.json', import.meta.url);
 const WEB_SRC_DIR = fileURLToPath(new URL('../web/src', import.meta.url));
 const DIAGNOSE_SCRIPT = fileURLToPath(new URL('../jiosaavn/scripts/diagnose-saavn.mjs', import.meta.url));
 
@@ -49,7 +47,7 @@ const ENV_KEYS = [
   'VITE_JIOSAAVN_FALLBACK_URL',
   'VITE_JIOSAAVN_DISCOVERY',
   'VITE_JIOSAAVN_VERCEL_COMMIT',
-  'VITE_JIOSAAVN_RENDER_COMMIT',
+  'VITE_JIOSAAVN_WORKER_URL',
 ];
 const VERCEL_ENV_KEYS = ['VERCEL_GIT_COMMIT_SHA', 'M14U_COMMIT_SHA', 'M14U_ENABLE_DISCOVERY'];
 const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
@@ -60,6 +58,8 @@ const activeViteServers = new Set();
 const activeChildren = new Set();
 let renderServer = null;
 let vercelServer = null;
+let workerServer = null;
+let workerUrl = '';
 let renderUrl = '';
 let vercelUrl = '';
 let vercelClosed = false;
@@ -81,223 +81,22 @@ function recordTelemetry(origin, req, extras = {}) {
   return entry;
 }
 
-async function collectFilesRecursive(dir) {
-  const entries = await readdir(dir, { withFileTypes: true });
-  const files = [];
-  for (const entry of entries) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await collectFilesRecursive(fullPath)));
-    } else if (entry.isFile() && /\.(?:js|mjs)$/.test(entry.name)) {
-      files.push(fullPath);
-    }
-  }
-  return files;
-}
-
-function parseVercelRouteSegments(relPath) {
-  const normalized = relPath.replace(/\\/g, '/').replace(/\.(?:js|mjs)$/, '');
-  const withoutIndex = normalized === 'index' ? '' : normalized.replace(/\/index$/, '');
-  if (!withoutIndex) return [];
-  return withoutIndex.split('/').map((part) => {
-    const catchAllMatch = part.match(/^\[\.\.\.([^\]]+)\]$/);
-    if (catchAllMatch) return { kind: 'catchall', name: catchAllMatch[1], weight: 1 };
-    const paramMatch = part.match(/^\[([^\]]+)\]$/);
-    if (paramMatch) return { kind: 'param', name: paramMatch[1], weight: 2 };
-    return { kind: 'static', value: part, weight: 3 };
-  });
-}
-
-function compareVercelRoutes(a, b) {
-  const minLen = Math.min(a.segments.length, b.segments.length);
-  for (let i = 0; i < minLen; i++) {
-    if (a.segments[i].weight !== b.segments[i].weight) {
-      return b.segments[i].weight - a.segments[i].weight;
-    }
-  }
-  return b.segments.length - a.segments.length;
-}
-
-async function loadVercelApiRoutes() {
-  const vercelJson = JSON.parse(await readFile(JIOSAAVN_VERCEL_JSON, 'utf8'));
-  assert.ok(vercelJson?.functions?.['api/**/*.js'], 'vercel.json missing api/**/*.js function configuration');
-
-  const files = await collectFilesRecursive(JIOSAAVN_API_DIR);
-  const routes = [];
-  for (const filePath of files) {
-    const rel = relative(JIOSAAVN_API_DIR, filePath);
-    const mod = await import(pathToFileURL(filePath).href);
-    assert.equal(typeof mod?.default, 'function', `Vercel entrypoint api/${rel} missing default handler export`);
-    routes.push({
-      file: `api/${rel.replace(/\\/g, '/')}`,
-      segments: parseVercelRouteSegments(rel),
-      handler: mod.default,
-    });
-  }
-  routes.sort(compareVercelRoutes);
-
-  const loadedFiles = new Set(routes.map((r) => r.file));
-  for (const requiredFile of [
-    'api/version.js',
-    'api/search/songs.js',
-    'api/audio/[id].js',
-    'api/songs/index.js',
-    'api/songs/[id].js',
-    'api/songs/[id]/suggestions.js',
-    'api/trending.js',
-    'api/browse.js',
-  ]) {
-    assert.ok(loadedFiles.has(requiredFile), `Missing expected Vercel API entrypoint ${requiredFile}`);
-  }
-  return routes;
-}
-
-function tryDecodeUriSegment(raw) {
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
-
-function matchVercelRoute(rawPathname, routes) {
-  if (!rawPathname.startsWith('/api')) return null;
-  const subPath = rawPathname.slice('/api'.length);
-  if (subPath && !subPath.startsWith('/')) return null;
-  const trimmed = subPath.replace(/^\/+/, '');
-  const parts = trimmed ? trimmed.split('/') : [];
-
-  for (const route of routes) {
-    const params = {};
-    const segs = route.segments;
-    let i = 0;
-    let matched = true;
-    while (i < segs.length) {
-      const seg = segs[i];
-      if (seg.kind === 'catchall') {
-        if (i >= parts.length) {
-          matched = false;
-          break;
-        }
-        const rest = parts.slice(i).map(tryDecodeUriSegment);
-        params[seg.name] = rest.length === 1 ? rest[0] : rest;
-        i = parts.length;
-        break;
-      }
-      if (i >= parts.length) {
-        matched = false;
-        break;
-      }
-      const part = parts[i];
-      if (seg.kind === 'static') {
-        if (part !== seg.value) {
-          matched = false;
-          break;
-        }
-      } else if (seg.kind === 'param') {
-        params[seg.name] = tryDecodeUriSegment(part);
-      }
-      i += 1;
-    }
-    if (matched && i === parts.length) {
-      return { route, params };
-    }
-  }
-  return null;
-}
-
-function buildVercelQuery(searchParams, routeParams) {
-  const query = {};
-  for (const key of new Set(searchParams.keys())) {
-    const all = searchParams.getAll(key);
-    query[key] = all.length > 1 ? all : all[0];
-  }
-  for (const [key, value] of Object.entries(routeParams)) {
-    if (!Object.hasOwn(query, key)) {
-      query[key] = value;
-    } else if (Array.isArray(query[key])) {
-      query[key] = [...query[key], ...(Array.isArray(value) ? value : [value])];
-    } else if (Array.isArray(value) || query[key] !== value) {
-      query[key] = [query[key], ...(Array.isArray(value) ? value : [value])];
-    }
-  }
-  return query;
-}
-
-function createVercelAdapterServer(routes) {
+async function createVercelAdapterServer() {
+  const config = JSON.parse(await readFile(JIOSAAVN_VERCEL_JSON, 'utf8'));
+  assert.deepEqual(Object.keys(config.functions), ['api/dispatch.js']);
+  assert.deepEqual(config.rewrites, [
+    { source: '/api/:path*', destination: '/api/dispatch?__m14u_path=:path*' },
+  ]);
+  const { default: dispatch } = await import('../jiosaavn/api/dispatch.js');
   return createHttpServer(async (req, res) => {
-    const telemetryEntry = recordTelemetry('vercel', req);
-    res.setHeader('x-content-type-options', 'nosniff');
-    res.status = (code) => {
-      res.statusCode = code;
-      return res;
-    };
-
-    try {
-      if (!req.url?.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) {
-        const body = JSON.stringify({ success: false, message: 'Invalid request URL' });
-        telemetryEntry.responseStatus = 400;
-        telemetryEntry.responseBody = body;
-        res.writeHead(400, {
-          'access-control-allow-origin': '*',
-          'cache-control': 'no-store',
-          'content-type': 'application/json; charset=utf-8',
-        });
-        res.end(body);
-        return;
-      }
-
-      const qIdx = req.url.indexOf('?');
-      const hIdx = req.url.indexOf('#');
-      if (hIdx !== -1 && (qIdx === -1 || hIdx < qIdx)) {
-        const body = JSON.stringify({ success: false, message: 'Invalid request URL' });
-        telemetryEntry.responseStatus = 400;
-        telemetryEntry.responseBody = body;
-        res.writeHead(400, {
-          'access-control-allow-origin': '*',
-          'cache-control': 'no-store',
-          'content-type': 'application/json; charset=utf-8',
-        });
-        res.end(body);
-        return;
-      }
-
-      const rawPath = qIdx === -1 ? req.url : req.url.slice(0, qIdx);
-      const parsed = URL.parse(`http://127.0.0.1${req.url}`);
-      const matched = matchVercelRoute(rawPath, routes);
-      if (!matched) {
-        const body = JSON.stringify({ success: false, message: 'Not found' });
-        telemetryEntry.responseStatus = 404;
-        telemetryEntry.responseBody = body;
-        res.writeHead(404, {
-          'access-control-allow-origin': '*',
-          'cache-control': 'no-store',
-          'content-type': 'application/json; charset=utf-8',
-        });
-        res.end(req.method === 'HEAD' ? undefined : body);
-        return;
-      }
-
-      req.query = buildVercelQuery(parsed ? parsed.searchParams : new URLSearchParams(), matched.params);
-      const result = await matched.route.handler(req, res);
-      telemetryEntry.responseStatus = result?.status ?? res.statusCode;
-      telemetryEntry.responseBody = result?.body ?? null;
-    } catch (error) {
-      if (res.destroyed) return;
-      if (res.headersSent) {
-        res.destroy(error);
-        return;
-      }
-      const body = JSON.stringify({ success: false, message: 'Vercel adapter upstream error' });
-      telemetryEntry.responseStatus = 502;
-      telemetryEntry.responseBody = body;
-      res.writeHead(502, {
-        'access-control-allow-origin': '*',
-        'cache-control': 'no-store',
-        'content-type': 'application/json; charset=utf-8',
-      });
-      res.end(body);
-    }
+    const entry = recordTelemetry('vercel', req);
+    const [path, query = ''] = (req.url || '').split(/\?(.*)/s);
+    const params = new URLSearchParams(query);
+    params.append('__m14u_path', path.slice('/api/'.length));
+    req.url = `/api/dispatch?${params}`;
+    const result = await dispatch(req, res);
+    entry.responseStatus = result.status;
+    entry.responseBody = result.body;
   });
 }
 
@@ -473,11 +272,20 @@ before(async () => {
   delete process.env.VERCEL_GIT_COMMIT_SHA;
   process.env.M14U_COMMIT_SHA = 'live-local-vercel';
   process.env.M14U_ENABLE_DISCOVERY = 'true';
-  const vercelRoutes = await loadVercelApiRoutes();
-  vercelServer = createVercelAdapterServer(vercelRoutes);
+  vercelServer = await createVercelAdapterServer();
   vercelServer.listen(0, '127.0.0.1');
   await once(vercelServer, 'listening');
   vercelUrl = `http://127.0.0.1:${vercelServer.address().port}`;
+  workerServer = createHttpServer(async (req, res) => {
+    const entry = recordTelemetry('worker', req);
+    const response = await handleJioSaavnWorker(new URL(req.url, workerUrl), req.method);
+    entry.responseStatus = response.status;
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(response.body ? await response.text() : undefined);
+  });
+  workerServer.listen(0, '127.0.0.1');
+  await once(workerServer, 'listening');
+  workerUrl = `http://127.0.0.1:${workerServer.address().port}`;
 });
 
 after(async () => {
@@ -514,7 +322,7 @@ after(async () => {
       activeViteServers.delete(viteServer);
     }
   }
-  await Promise.all([closeHttpServer(vercelServer), closeHttpServer(renderServer)]);
+  await Promise.all([closeHttpServer(vercelServer), closeHttpServer(renderServer), closeHttpServer(workerServer)]);
   for (const key of ENV_KEYS) {
     if (savedEnv[key] === undefined) {
       delete process.env[key];
@@ -1207,9 +1015,8 @@ test('Test 4: Render Catalog Compatibility Routes against Live Discovered IDs', 
   const playlist = browseRes.json?.data?.featuredPlaylists?.find((p) => SAFE_ID_RE.test(p?.id || ''));
   assert.ok(playlist, 'Could not discover live playlist ID from browse');
 
-  // Verify Vercel rejects Render-only catalog route with 404
-  const vercelAlbums404 = await fetchJsonStatus(`${vercelUrl}/api/albums?id=${encodeURIComponent(albumId)}`);
-  assert.equal(vercelAlbums404.status, 404, 'Vercel should return 404 for Render-only /api/albums');
+  const primaryAlbum = await fetchJsonStatus(`${vercelUrl}/api/albums?id=${encodeURIComponent(albumId)}`);
+  assert.equal(primaryAlbum.status, 200, 'Vercel should serve the extended catalog');
 
   // /api/albums (legacy + normalized + link=)
   const [albumLegacy, albumNorm] = await runLiveStep('render /api/albums', () =>
@@ -1322,6 +1129,7 @@ test('Test 5: Real Vite SSR Web Client (jiosaavn.ts, homeDiscovery.ts, saavnDisc
     viteOff = await createConfiguredViteSsrServer({
       VITE_JIOSAAVN_API_URL: vercelUrl,
       VITE_JIOSAAVN_FALLBACK_URL: renderUrl,
+      VITE_JIOSAAVN_WORKER_URL: workerUrl,
       VITE_JIOSAAVN_DISCOVERY: 'false',
     });
     const jiosaavnOff = await viteOff.ssrLoadModule('/web/src/services/jiosaavn/jiosaavn.ts');
@@ -1361,9 +1169,9 @@ test('Test 5: Real Vite SSR Web Client (jiosaavn.ts, homeDiscovery.ts, saavnDisc
     viteOn = await createConfiguredViteSsrServer({
       VITE_JIOSAAVN_API_URL: vercelUrl,
       VITE_JIOSAAVN_FALLBACK_URL: renderUrl,
+      VITE_JIOSAAVN_WORKER_URL: workerUrl,
       VITE_JIOSAAVN_DISCOVERY: 'true',
       VITE_JIOSAAVN_VERCEL_COMMIT: 'live-local-vercel',
-      VITE_JIOSAAVN_RENDER_COMMIT: 'live-local-render',
     });
     const jiosaavn = await viteOn.ssrLoadModule('/web/src/services/jiosaavn/jiosaavn.ts');
     const home = await viteOn.ssrLoadModule('/web/src/services/homeDiscovery.ts');
@@ -1608,33 +1416,33 @@ test('Test 5: Real Vite SSR Web Client (jiosaavn.ts, homeDiscovery.ts, saavnDisc
       'recommendSaavnTracks must overlap direct /api/songs/:id/suggestions IDs',
     );
 
-    // 5c. Failover test: shut down local Vercel server and prove real TCP failover to local Render
+    // 5c. Failover test: shut down local Vercel server and prove real TCP failover to the local Worker
     await closeHttpServer(vercelServer);
     vercelClosed = true;
     jiosaavn.resetJioSaavnVersionCacheForTest();
     telemetry.length = 0;
 
-    const failoverSearch = await runLiveStep('Vite SSR failover searchJioSaavn -> Render', () =>
+    const failoverSearch = await runLiveStep('Vite SSR failover searchJioSaavn -> Worker', () =>
       jiosaavn.searchJioSaavn('believer', AbortSignal.timeout(15_000), 5),
     );
     assert.ok(failoverSearch.length > 0, 'Failover searchJioSaavn returned zero tracks');
     assert.ok(failoverSearch.every((t) => t.id.startsWith('jiosaavn:')));
     assert.equal(
-      telemetry.some((req) => req.origin === 'render' && req.pathname === '/api/search/songs'),
+      telemetry.some((req) => req.origin === 'worker' && req.pathname === '/api/jiosaavn/search/songs'),
       true,
-      'Failover searchJioSaavn must hit local Render /api/search/songs over TCP',
+      'Failover searchJioSaavn must hit local Worker /api/jiosaavn/search/songs over TCP',
     );
 
     telemetry.length = 0;
-    const failoverTop = await runLiveStep('Vite SSR failover getJioSaavnGlobalTop -> Render', () =>
+    const failoverTop = await runLiveStep('Vite SSR failover getJioSaavnGlobalTop -> Worker', () =>
       home.getJioSaavnGlobalTop('hindi'),
     );
     assert.ok(failoverTop.length > 0, 'Failover getJioSaavnGlobalTop returned zero tracks');
     assert.ok(failoverTop.every((t) => t.id.startsWith('jiosaavn:')));
     assert.equal(
-      telemetry.some((req) => req.origin === 'render' && req.pathname === '/api/trending'),
+      telemetry.some((req) => req.origin === 'worker' && req.pathname === '/api/jiosaavn/trending'),
       true,
-      'Failover getJioSaavnGlobalTop must hit local Render /api/trending over TCP',
+      'Failover getJioSaavnGlobalTop must hit local Worker /api/jiosaavn/trending over TCP',
     );
   } finally {
     await closeViteSsrServer(viteOn);

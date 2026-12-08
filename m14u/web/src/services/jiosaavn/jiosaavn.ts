@@ -7,6 +7,9 @@ import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abort
 export const jioSaavnSearchOrigin = (import.meta.env.VITE_JIOSAAVN_API_URL?.trim() || 'https://m14u-jiosaavn.vercel.app').replace(/\/+$/, '');
 const renderOrigin = (import.meta.env.VITE_JIOSAAVN_FALLBACK_URL?.trim() || 'https://m14u-jiosaavn.onrender.com').replace(/\/+$/, '');
 export const jioSaavnFallbackOrigin = renderOrigin;
+const workerOrigin = (import.meta.env.VITE_JIOSAAVN_WORKER_URL?.trim() || 'https://m14u-api.sanpro.workers.dev').replace(/\/+$/, '');
+const primaryMetadataBase = `${jioSaavnSearchOrigin}/api`;
+const fallbackMetadataBase = `${workerOrigin}/api/jiosaavn`;
 const songPrefix = 'jiosaavn:';
 const SAFE_ID_RE = /^[\w-]{1,64}$/;
 const VERSION_CACHE_TTL_MS = 60_000;
@@ -15,7 +18,6 @@ const VERSION_FALLBACK_TIMEOUT_MS = 4000;
 export const DISCOVERY_SLICE_MS = 4500;
 const EMPTY_SUGGESTIONS_MESSAGE = 'no suggestions found for the given song';
 const HOME_PRIMARY_DISCOVERY_CAPABILITIES: readonly JioSaavnCapability[] = ['trending', 'browse', 'suggestions'];
-const HOME_FALLBACK_DISCOVERY_CAPABILITIES: readonly JioSaavnCapability[] = ['trending', 'browse'];
 
 const JIOSAAVN_LANGUAGE_ALIASES: Record<string, string> = {
     gu: 'gujarati',
@@ -122,9 +124,7 @@ function assertSaavnAccess(options?: JioSaavnAccessOptions) {
 }
 
 function candidateOrigins(): string[] {
-    return renderOrigin !== jioSaavnSearchOrigin
-        ? [jioSaavnSearchOrigin, renderOrigin]
-        : [jioSaavnSearchOrigin];
+    return [primaryMetadataBase, fallbackMetadataBase];
 }
 
 function buildAudioUrl(origin: string, id: string, options?: JioSaavnAccessOptions) {
@@ -314,38 +314,19 @@ function normalizeLanguageList(value: unknown): string[] {
 
 export interface JioSaavnDiscoveryReleaseApproval {
     vercelCommit: string;
-    renderCommit: string;
 }
 
 const versionCache = new Map<string, { value: JioSaavnVersionInfo | null; expiresAt: number }>();
 const inFlightVersion = new Map<string, Promise<JioSaavnVersionInfo | null>>();
 let discoveryReleaseApprovalOverride: JioSaavnDiscoveryReleaseApproval | null | undefined;
 
-function normalizeDiscoveryReleaseApproval(
-    vercelCommit: unknown,
-    renderCommit: unknown,
-): JioSaavnDiscoveryReleaseApproval | null {
-    const vercel = typeof vercelCommit === 'string' ? vercelCommit.trim() : '';
-    const render = typeof renderCommit === 'string' ? renderCommit.trim() : '';
-    if (!vercel || !render || renderOrigin === jioSaavnSearchOrigin) return null;
-    return { vercelCommit: vercel, renderCommit: render };
-}
-
 function getActiveDiscoveryReleaseApproval(): JioSaavnDiscoveryReleaseApproval | null {
     if (discoveryReleaseApprovalOverride !== undefined) {
-        if (!discoveryReleaseApprovalOverride) return null;
-        return normalizeDiscoveryReleaseApproval(
-            discoveryReleaseApprovalOverride.vercelCommit,
-            discoveryReleaseApprovalOverride.renderCommit,
-        );
+        return discoveryReleaseApprovalOverride;
     }
-    if (import.meta.env.VITE_JIOSAAVN_DISCOVERY !== 'true') {
-        return null;
-    }
-    return normalizeDiscoveryReleaseApproval(
-        import.meta.env.VITE_JIOSAAVN_VERCEL_COMMIT,
-        import.meta.env.VITE_JIOSAAVN_RENDER_COMMIT,
-    );
+    if (import.meta.env.VITE_JIOSAAVN_DISCOVERY !== 'true') return null;
+    const vercelCommit = import.meta.env.VITE_JIOSAAVN_VERCEL_COMMIT?.trim();
+    return vercelCommit ? { vercelCommit } : null;
 }
 
 export function hasReleaseApprovalForHomeDiscovery(): boolean {
@@ -376,14 +357,11 @@ function isVersionEligibleForDiscovery(
     if (!version || version.contractVersion < 1) return false;
     if (!approval) return version.capabilities.includes(capability);
 
-    const primary = origin === jioSaavnSearchOrigin;
-    const expectedCommit = primary ? approval.vercelCommit : approval.renderCommit;
-    const requiredCapabilities = primary ? HOME_PRIMARY_DISCOVERY_CAPABILITIES : HOME_FALLBACK_DISCOVERY_CAPABILITIES;
-    return version.contractVersion === 1 &&
-        version.mode === (primary ? 'redirect' : 'relay') &&
-        version.commit === expectedCommit &&
-        requiredCapabilities.every(cap => version.capabilities.includes(cap)) &&
-        version.capabilities.includes(capability);
+    if (version.contractVersion !== 1 || !version.capabilities.includes(capability)) return false;
+    if (origin === fallbackMetadataBase) return version.mode === 'metadata';
+    return version.mode === 'redirect' &&
+        version.commit === approval.vercelCommit &&
+        HOME_PRIMARY_DISCOVERY_CAPABILITIES.every(cap => version.capabilities.includes(cap));
 }
 
 function isValidEmptySuggestions404(payload: Row | null): boolean {
@@ -422,7 +400,9 @@ export async function getJioSaavnVersion(
     assertSaavnAccess(options);
     signal?.throwIfAborted();
 
-    const normalizedOrigin = origin.replace(/\/+$/, '');
+    const normalized = origin.replace(/\/+$/, '');
+    const normalizedOrigin = normalized === workerOrigin ? fallbackMetadataBase
+        : normalized.endsWith('/api') || normalized.endsWith('/api/jiosaavn') ? normalized : `${normalized}/api`;
     const cached = versionCache.get(normalizedOrigin);
     if (cached && Date.now() < cached.expiresAt) {
         return cached.value;
@@ -430,12 +410,12 @@ export async function getJioSaavnVersion(
 
     let pending = inFlightVersion.get(normalizedOrigin);
     if (!pending) {
-        const timeoutMs = normalizedOrigin === renderOrigin ? VERSION_FALLBACK_TIMEOUT_MS : VERSION_PRIMARY_TIMEOUT_MS;
+        const timeoutMs = normalizedOrigin === fallbackMetadataBase ? VERSION_FALLBACK_TIMEOUT_MS : VERSION_PRIMARY_TIMEOUT_MS;
         pending = (async () => {
             const timeoutControl = timeoutAbortSignal(timeoutMs);
             try {
                 const res = await raceSignal(
-                    fetch(`${normalizedOrigin}/api/version`, {
+                    fetch(`${normalizedOrigin}/version`, {
                         signal: timeoutControl.signal,
                     }),
                     timeoutControl.signal,
@@ -483,7 +463,9 @@ async function fetchJsonWithSignal(
     signal: AbortSignal,
     shouldKeep404Cache?: (payload: Row | null) => boolean,
 ): Promise<{ status: number; payload: Row | null }> {
-    const normalizedOrigin = origin.replace(/\/+$/, '');
+    const normalized = origin.replace(/\/+$/, '');
+    const normalizedOrigin = normalized === workerOrigin ? fallbackMetadataBase
+        : normalized.endsWith('/api') || normalized.endsWith('/api/jiosaavn') ? normalized : `${normalized}/api`;
     const res = await raceSignal(fetch(url, { signal }), signal);
     const previousVersion = res.status === 404 ? versionCache.get(normalizedOrigin) : undefined;
     if (res.status === 404) {
@@ -573,7 +555,7 @@ async function fetchTrendingDiscovery(
 ): Promise<DiscoveryAttemptResponse<JioSaavnTrendingResult>> {
     const { status, payload } = await fetchJsonWithSignal(
         origin,
-        `${origin}/api/trending${qs ? `?${qs}` : ''}`,
+        `${origin}/trending${qs ? `?${qs}` : ''}`,
         signal,
     );
     if (status < 200 || status >= 300 || !payload || payload.success !== true) {
@@ -623,7 +605,7 @@ async function fetchBrowseDiscovery(
 ): Promise<DiscoveryAttemptResponse<JioSaavnBrowseResult>> {
     const { status, payload } = await fetchJsonWithSignal(
         origin,
-        `${origin}/api/browse${qs ? `?${qs}` : ''}`,
+        `${origin}/browse${qs ? `?${qs}` : ''}`,
         signal,
     );
     if (status < 200 || status >= 300 || !payload || payload.success !== true) {
@@ -739,6 +721,37 @@ async function runDiscoveryOrigins<T>({
     }
 }
 
+async function requestMetadata<T>(
+    path: string,
+    signal: AbortSignal,
+    parse: (payload: Row, status: number) => T,
+): Promise<T> {
+    const bases = candidateOrigins();
+    let lastError: unknown;
+    for (const base of bases) {
+        signal.throwIfAborted();
+        const timeout = timeoutAbortSignal(8000);
+        const combined = anyAbortSignal([signal, timeout.signal]);
+        try {
+            const response = await fetch(`${base}${path}`, { signal: combined.signal });
+            if (response.status === 403 || response.status === 408 || response.status === 429 || response.status >= 500) {
+                void response.body?.cancel().catch(() => {});
+                throw new Error(`JioSaavn returned ${response.status}`);
+            }
+            const payload = row(await response.json());
+            signal.throwIfAborted();
+            return parse(payload, response.status);
+        } catch (error) {
+            signal.throwIfAborted();
+            lastError = error;
+        } finally {
+            combined.cleanup();
+            timeout.cleanup();
+        }
+    }
+    throw lastError;
+}
+
 export async function searchJioSaavn(
     query: string,
     signal: AbortSignal,
@@ -746,39 +759,41 @@ export async function searchJioSaavn(
     options?: JioSaavnAccessOptions,
 ): Promise<TrackItem[]> {
     assertSaavnAccess(options);
+    if (!query.trim() || query.trim().length > 300 ||
+        (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100))) {
+        throw new Error('Invalid JioSaavn search parameters');
+    }
     const params = new URLSearchParams({ query });
     if (limit !== undefined) params.set('limit', String(limit));
     params.set('format', 'normalized');
-    async function search(origin: string, timeout: number) {
-        const timeoutControl = timeoutAbortSignal(timeout);
-        const combined = anyAbortSignal([signal, timeoutControl.signal]);
-        try {
-            const res = await fetch(`${origin}/api/search/songs?${params}`, {
-                signal: combined.signal,
-            });
-            if (!res.ok) throw new Error(`JioSaavn returned ${res.status}`);
-            const payload = row(await res.json());
-            signal.throwIfAborted();
-            const { results } = row(payload.data);
-            if (payload.success !== true || !Array.isArray(results)) throw new Error('Invalid JioSaavn response');
-            const entitiesDecoded = row(payload.meta).entitiesDecoded === true;
-            return { results: rows(results), entitiesDecoded };
-        } finally {
-            combined.cleanup();
-            timeoutControl.cleanup();
+    return requestMetadata(`/search/songs?${params}`, signal, (payload, status) => {
+        const { results } = row(payload.data);
+        if (status !== 200 || payload.success !== true || !Array.isArray(results) ||
+            results.some(item => !SAFE_ID_RE.test(text(row(item).id)))) {
+            throw new Error('Invalid JioSaavn search response');
         }
-    }
+        const entitiesDecoded = row(payload.meta).entitiesDecoded === true;
+        return normalizeSaavnSongs(rows(results), !entitiesDecoded);
+    });
+}
 
-    let response;
-    try {
-        response = await search(jioSaavnSearchOrigin, jioSaavnSearchOrigin === renderOrigin ? 60000 : 8000);
-    } catch (error) {
-        signal.throwIfAborted();
-        if (jioSaavnSearchOrigin === renderOrigin) throw error;
-        response = await search(renderOrigin, 60000);
-    }
-
-    return normalizeSaavnSongs(response.results, !response.entitiesDecoded);
+export async function getJioSaavnLyrics(
+    id: string,
+    signal: AbortSignal,
+    options?: JioSaavnAccessOptions,
+): Promise<{ lyrics: string; copyright: string | null } | null> {
+    assertSaavnAccess(options);
+    const rawId = id.slice(songPrefix.length);
+    if (!isJioSaavnTrack(id) || !SAFE_ID_RE.test(rawId)) return null;
+    return requestMetadata(`/songs/${encodeURIComponent(rawId)}/lyrics`, signal, (payload, status) => {
+        if (status === 404 && ['song not found', 'lyrics not found'].includes(text(payload.message))) return null;
+        const data = row(payload.data);
+        if (status !== 200 || payload.success !== true || data.id !== rawId || typeof data.lyrics !== 'string') {
+            throw new Error('Invalid JioSaavn lyrics response');
+        }
+        const lyrics = data.lyrics.trim();
+        return lyrics ? { lyrics, copyright: text(data.copyright) || null } : null;
+    });
 }
 
 export async function getJioSaavnTrending({
@@ -909,7 +924,7 @@ export async function getJioSaavnSuggestions(
 
                 const { status, payload } = await fetchJsonWithSignal(
                     origin,
-                    `${origin}/api/songs/${encodeURIComponent(rawId)}/suggestions?${params}`,
+                    `${origin}/songs/${encodeURIComponent(rawId)}/suggestions?${params}`,
                     attemptControl.signal,
                     isValidEmptySuggestions404,
                 );

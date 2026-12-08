@@ -856,3 +856,113 @@ test('enforces exact lookup ID priority, strict discovery schemas, legacy search
   const okRes = await okClient.call('song.getDetails', { pids: 's1' });
   assert.equal(okRes.data.songs[0].id, 's1');
 });
+
+test('upstream client does not follow or retry redirects', async () => {
+  let attempts = 0;
+  const client = createSaavnClient({
+    fetch: async (url, init) => {
+      attempts += 1;
+      assert.equal(new URL(url).hostname, 'www.jiosaavn.com');
+      assert.equal(init.redirect, 'manual');
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'https://outside.example/api.php' },
+      });
+    },
+  });
+  await assert.rejects(client.call('song.getDetails', { pids: 'lyrics1' }), (error) =>
+    error instanceof UpstreamError && error.code === 'HTTP_ERROR' && error.status === 302,
+  );
+  assert.equal(attempts, 1);
+});
+
+test('lyrics honor the explicit ID and fall back to the song ID for blank lyrics_id', async () => {
+  const calls = [];
+  const router = createRouter({
+    extendedCatalog: true,
+    fetch: async (url) => {
+      const params = new URL(url).searchParams;
+      const operation = params.get('__call');
+      if (operation === 'song.getDetails') {
+        const id = params.get('pids');
+        return Response.json({ songs: [{
+          id,
+          more_info: {
+            has_lyrics: id === 'no-lyrics' ? 'false' : 'true',
+            lyrics_id: id === 'explicit' ? 'lyric-id' : '',
+          },
+        }] });
+      }
+      assert.equal(operation, 'lyrics.getLyrics');
+      calls.push(params.get('lyrics_id'));
+      return Response.json({ lyrics: 'Fixture line<br />A &amp; B', lyrics_copyright: 'Fixture copyright' });
+    },
+  });
+  for (const id of ['explicit', 'same-id']) {
+    const response = await router.handle({ url: `/api/songs/${id}/lyrics` });
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body).data, {
+      id, lyrics: 'Fixture line\nA & B', copyright: 'Fixture copyright',
+    });
+  }
+  assert.equal((await router.handle({ url: '/api/songs/no-lyrics/lyrics' })).status, 404);
+  assert.deepEqual(calls, ['lyric-id', 'same-id']);
+});
+
+test('featured radio accepts names and artist-station queries as IDs', async () => {
+  const router = createRouter({
+    extendedCatalog: true,
+    fetch: async () => Response.json([
+      { id: 'Fixture Station', title: 'Featured &amp; Friends' },
+      { id: '', title: 'Fixture Artist', more_info: { query: 'Fixture Artist' } },
+    ]),
+  });
+  const response = await router.handle({ url: '/api/radio/stations' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(response.body).data.map(({ id, name }) => [id, name]), [
+    ['Fixture Station', 'Featured & Friends'],
+    ['Fixture Artist', 'Fixture Artist'],
+  ]);
+});
+
+test('podcast endpoints resolve show and episode tokens without exposing media fields', async () => {
+  const show = { id: '1', title: 'Fixture Show', perma_url: 'https://www.jiosaavn.com/shows/fixture/1/show-token' };
+  const episode = {
+    id: 'episode1',
+    title: 'Fixture Episode',
+    perma_url: 'https://www.jiosaavn.com/shows/fixture-episode/,episode-token',
+    more_info: { duration: '199', encrypted_media_url: 'never serialize upstream media fields' },
+  };
+  const router = createRouter({
+    extendedCatalog: true,
+    fetch: async (url) => {
+      const params = new URL(url).searchParams;
+      if (params.get('__call') === 'content.getBrowseModules') return Response.json({ top_shows: { shows: [show] } });
+      if (params.get('type') === 'episode') {
+        assert.equal(params.get('token'), ',episode-token');
+        return Response.json({ episodes: [episode] });
+      }
+      if (params.get('token') === 'missing') {
+        return Response.json({ status: 'failure', message: 'season not available' });
+      }
+      assert.equal(params.get('token'), 'show-token');
+      assert.equal(params.get('season_number'), '2');
+      assert.equal(params.get('n'), '3');
+      return Response.json({
+        show_details: show,
+        seasons: [{ id: 'season-2', title: 'Second Season', more_info: { season_number: '2' } }],
+        episodes: [episode],
+      });
+    },
+  });
+  const list = JSON.parse((await router.handle({ url: '/api/podcasts' })).body);
+  assert.equal(list.data.results[0].token, 'show-token');
+  const details = JSON.parse((await router.handle({ url: '/api/podcasts/show?token=show-token&season=2&limit=3' })).body);
+  assert.equal(details.data.episodes[0].token, ',episode-token');
+  assert.equal(details.data.seasons[0].number, 2);
+  const singleEpisode = JSON.parse((await router.handle({ url: '/api/podcasts/episode?token=%2Cepisode-token' })).body);
+  assert.equal(singleEpisode.data.duration, 199);
+  assert.equal(JSON.stringify(singleEpisode).includes('encrypted_media_url'), false);
+  assert.equal((await router.handle({ url: '/api/podcasts/show?token=missing' })).status, 404);
+  assert.equal((await router.handle({ url: '/api/podcasts/show?token=show-token&season=0' })).status, 400);
+});

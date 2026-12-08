@@ -6,6 +6,7 @@ import {
   TrackNotFound,
   type CatalogEnv,
 } from './catalogRoutes.js';
+import { handleJioSaavnWorker } from '../../../jiosaavn/core/cloudflare.mjs';
 import { ProviderBudget, ProviderTimeout } from './providerBudget.js';
 
 export type Env = CatalogEnv;
@@ -27,10 +28,14 @@ function jsonResponse(body: unknown, status: number, headers: Record<string, str
 
 export default {
   async fetch(
-    request: Pick<Request, 'url' | 'method'>,
+    request: Pick<Request, 'url' | 'method'> & { signal?: AbortSignal },
     env?: Env
   ): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname.startsWith('/api/jiosaavn/')) {
+      return handleJioSaavnWorker(url, request.method, request.signal);
+    }
 
     if (request.method === 'OPTIONS') {
       return new Response(null, {
