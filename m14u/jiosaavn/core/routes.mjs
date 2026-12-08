@@ -723,6 +723,7 @@ export function createRouter({
       const decode = searchParams.get('format') === 'normalized';
       const legacyRender = originProfile === 'render' && !decode;
       const budget = client.createBudget(deadlineMs, signal);
+      let stageStep = 'create_station';
       try {
         let stationRes;
         try {
@@ -746,6 +747,17 @@ export function createRouter({
         }
         const stationId = stationRes?.data?.stationid;
         if (typeof stationId !== 'string' || !stationId.trim()) {
+          if (originProfile === 'render') {
+            const d = stationRes?.data;
+            console.error({
+              stage: 'suggestions_station_missing',
+              dataType: Array.isArray(d) ? 'array' : typeof d,
+              length: Array.isArray(d) ? d.length : null,
+              keys: d && typeof d === 'object' && !Array.isArray(d) ? Object.keys(d).slice(0, 10) : null,
+              status: stationRes?.status ?? null,
+              contentType: stationRes?.contentType ?? null,
+            });
+          }
           if (legacyRender) {
             return jsonResponse(
               500,
@@ -760,6 +772,7 @@ export function createRouter({
           );
         }
 
+        stageStep = 'get_song';
         let suggestionsRes;
         try {
           suggestionsRes = await client.call(
@@ -825,6 +838,14 @@ export function createRouter({
           { method: upperMethod, originProfile },
         );
       } catch (error) {
+        if (originProfile === 'render') {
+          console.error({
+            stage: 'suggestions_upstream_error',
+            step: stageStep,
+            code: error?.code || error?.name || 'ERROR',
+            status: error?.status ?? null,
+          });
+        }
         const mapped = mapStandardUpstreamError(error);
         return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
       }
