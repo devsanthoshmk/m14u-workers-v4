@@ -334,6 +334,7 @@ export async function verifyCloudflareLive({
   pagesOrigin = 'https://m14u.pages.dev',
   workerOrigin = 'https://m14u-api.sanpro.workers.dev',
   expectedManifestVersion,
+  expectedPagesBundlePath,
   expectedWorkerCommit,
   requireJioSaavnFallback = false,
   fetchImpl = fetch,
@@ -344,23 +345,25 @@ export async function verifyCloudflareLive({
   const budget = createDeadlineBudget({ totalTimeoutMs, requestTimeoutMs });
   const cfRetry = { ...retryOptions, budget };
   const bust = Date.now();
-  const html = await retry(async () => {
-    const res = await fetchWithBudget(fetchImpl, `${pagesOrigin}/?_ci=${bust}`, {}, budget);
+  const bundlePath = await retry(async () => {
+    const nonce = Date.now();
+    const res = await fetchWithBudget(fetchImpl, `${pagesOrigin}/?_ci=${nonce}`, {}, budget);
     if (!res.ok) throw new Error(`Pages root returned HTTP ${res.status}`);
-    return res.text();
-  }, cfRetry);
+    const html = await res.text();
+    const path = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
+    assert.ok(path, 'Pages HTML missing main /assets/*.js script tag');
+    if (expectedPagesBundlePath) assert.equal(path, expectedPagesBundlePath, 'Pages bundle revision mismatch');
 
-  const scriptMatch = html.match(/src="(\/assets\/[^"]+\.js)"/);
-  assert.ok(scriptMatch, 'Pages HTML missing main /assets/*.js script tag');
-  const bundleUrl = `${pagesOrigin}${scriptMatch[1]}`;
-  const bundleRes = await fetchWithBudget(fetchImpl, bundleUrl, {}, budget);
-  if (!bundleRes.ok) throw new Error(`Pages bundle ${bundleUrl} returned HTTP ${bundleRes.status}`);
-  const bundleText = await bundleRes.text();
-
-  assert.ok(bundleText.includes(workerOrigin), `Pages bundle does not target ${workerOrigin}`);
-  for (const retired of RETIRED_WORKER_ROUTES) {
-    assert.ok(!bundleText.includes(retired), `Pages bundle still references retired Worker route "${retired}"`);
-  }
+    const bundleUrl = `${pagesOrigin}${path}${expectedPagesBundlePath ? `?_ci=${nonce}` : ''}`;
+    const bundleRes = await fetchWithBudget(fetchImpl, bundleUrl, {}, budget);
+    if (!bundleRes.ok) throw new Error(`Pages bundle ${bundleUrl} returned HTTP ${bundleRes.status}`);
+    const bundleText = await bundleRes.text();
+    assert.ok(bundleText.includes(workerOrigin), `Pages bundle does not target ${workerOrigin}`);
+    for (const retired of RETIRED_WORKER_ROUTES) {
+      assert.ok(!bundleText.includes(retired), `Pages bundle still references retired Worker route "${retired}"`);
+    }
+    return path;
+  }, expectedPagesBundlePath ? { ...cfRetry, attempts: 12, delayMs: 3000 } : cfRetry);
 
   const pagesManifest = await retry(
     () => fetchJson(fetchImpl, `${pagesOrigin}/resolvers/v2/manifest.json?_ci=${bust}`, {}, budget),
@@ -382,7 +385,7 @@ export async function verifyCloudflareLive({
       assert.equal(payload?.data?.mode, 'metadata', 'Worker JioSaavn fallback must be metadata-only');
       if (expectedWorkerCommit) assert.equal(payload?.data?.commit, expectedWorkerCommit, 'Worker revision mismatch');
       return payload;
-    }, cfRetry);
+    }, expectedWorkerCommit ? { ...cfRetry, attempts: 8, delayMs: 3000 } : cfRetry);
     assert.equal(version?.data?.contractVersion, 1, 'Worker JioSaavn fallback contract mismatch');
     for (const capability of ['search', 'trending', 'browse', 'lyrics', 'catalog-search']) {
       assert.ok(version.data.capabilities.includes(capability), `Worker JioSaavn missing ${capability}`);
@@ -443,7 +446,7 @@ export async function verifyCloudflareLive({
   assert.equal(retiredRes.status, 404, 'Retired /api/saavn-recommendations should return 404');
 
   return {
-    bundlePath: scriptMatch[1],
+    bundlePath,
     manifestVersion: pagesManifest.version,
     openRecsCount: openRecs.length,
     upNextCount: upNext.length,

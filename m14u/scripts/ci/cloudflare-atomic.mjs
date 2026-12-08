@@ -217,6 +217,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const manifest = JSON.parse(readFileSync(join(cwd, 'public/resolvers/v2/manifest.json'), 'utf8'));
   const cfApi = createCloudflareClient({ accountId, apiToken });
   const wrangler = createWranglerRunner({ cwd });
+  const pagesHtml = readFileSync(join(cwd, 'dist/index.html'), 'utf8');
+  const expectedPagesBundlePath = pagesHtml.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
+  if (!expectedPagesBundlePath) throw new Error('Built Pages HTML missing main bundle path');
   const commitHash = process.env.GITHUB_SHA || 'manual';
   const result = await runCloudflareAtomicDeploy({
     cfApi,
@@ -224,6 +227,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     commitHash,
     verifyLive: () => verifyCloudflareLive({
       expectedManifestVersion: manifest.version,
+      expectedPagesBundlePath,
       expectedWorkerCommit: commitHash,
       requireJioSaavnFallback: true,
     }),
