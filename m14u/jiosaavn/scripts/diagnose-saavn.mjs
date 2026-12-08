@@ -587,6 +587,14 @@ export async function runLocalDiagnosticSuite() {
     fetchMedia,
   });
 
+  const vercelSuggestions = createVercelHandler({
+    enableDiscovery: true,
+    defaultPath: (req) => `/api/songs/${encodeURIComponent(req?.query?.id ?? '')}/suggestions`,
+    commitSha: 'local-diag',
+    fetch: fetchUpstream,
+    fetchMedia,
+  });
+
   await runCheck('vercel_in_process', 'local-vercel', 'GET /api/version', 'unified-baseline', async () => {
     const res = await invokeVercelHandler(vercelVersion, { url: '/api/version' });
     const data = res.json()?.data;
@@ -710,25 +718,32 @@ export async function runLocalDiagnosticSuite() {
     await runCheck(
       'render_loopback',
       'local-render',
-      'GET discovery (/trending,/browse,/suggestions)',
+      'GET discovery (/trending,/browse) & Vercel /suggestions',
       'unified-discovery',
       async () => {
-        const [tr, br, sg] = await Promise.all([
+        const [tr, br, renderSug, vercelSug] = await Promise.all([
           fetch(`${baseUrl}/api/trending?language=hindi`),
           fetch(`${baseUrl}/api/browse?language=hindi`),
           fetch(`${baseUrl}/api/songs/${DEFAULT_CONTROL_SONG_ID}/suggestions?format=normalized`),
+          invokeVercelHandler(vercelSuggestions, {
+            url: `/api/songs/${DEFAULT_CONTROL_SONG_ID}/suggestions?format=normalized`,
+            query: { id: DEFAULT_CONTROL_SONG_ID, format: 'normalized' },
+          }),
         ]);
         const trJson = await tr.json();
         const brJson = await br.json();
-        const sgJson = await sg.json();
+        const vercelSugJson = vercelSug.json();
         if (tr.status !== 200 || !Array.isArray(trJson?.data?.songs)) {
           throw new Error(`Trending failed: ${tr.status}`);
         }
         if (br.status !== 200 || !Array.isArray(brJson?.data?.charts)) {
           throw new Error(`Browse failed: ${br.status}`);
         }
-        if (sg.status !== 200 || !Array.isArray(sgJson?.data)) {
-          throw new Error(`Suggestions failed: ${sg.status}`);
+        if (renderSug.status !== 404) {
+          throw new Error(`Expected Render /suggestions 404 when capability disabled, got ${renderSug.status}`);
+        }
+        if (vercelSug.status !== 200 || !Array.isArray(vercelSugJson?.data)) {
+          throw new Error(`Vercel suggestions failed: ${vercelSug.status}`);
         }
         return { status: tr.status, contentType: tr.headers.get('content-type') };
       },

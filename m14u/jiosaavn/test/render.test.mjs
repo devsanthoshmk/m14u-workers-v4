@@ -85,9 +85,10 @@ test('serves /healthz without upstream I/O, optional dist static files, CORS pre
       contractVersion: 1,
       commit: 'test-sha',
       mode: 'relay',
-      capabilities: ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists'],
+      capabilities: ['search', 'audio', 'version', 'albums', 'playlists', 'artists'],
     },
   });
+  assert.equal((await request('/api/songs/seed-1/suggestions')).status, 404);
 
   const discoveryReq = await startFixtureServer(t, { enableDiscovery: true });
   const discoveryVer = await (await discoveryReq('/api/version')).json();
@@ -95,7 +96,6 @@ test('serves /healthz without upstream I/O, optional dist static files, CORS pre
     'search',
     'audio',
     'version',
-    'suggestions',
     'albums',
     'playlists',
     'artists',
@@ -376,6 +376,7 @@ test('enforces 503 text/html non-retry, transport non-fallback, and separate cdn
 test('preserves Render compatibility catalog routes, bounds, and share-link validation', async (t) => {
   const seenCalls = [];
   const request = await startFixtureServer(t, {
+    capabilities: ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists'],
     fetch: createGoldenCatalogFetch({
       includeAutocompleteSections: true,
       onSearchParams: (entry) => seenCalls.push(entry),
@@ -584,8 +585,9 @@ test('aborts 404/410 CDN challenges, rejects bodyless GET 206/200, omits missing
   const bodyless200 = await bodylessReq('/api/audio/track-01');
   assert.equal(bodyless200.status, 502);
 
-  // 3. Legacy Render search preserves untrimmed language, non-song rows, omits missing artist groups, and maps webradio.getSong 404 to 404
+  // 3. Legacy Render search preserves untrimmed language, non-song rows, omits missing artist groups, and maps webradio.getSong 404 to 404 when suggestions is enabled
   const compatReq = await startFixtureServer(t, {
+    capabilities: ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists'],
     fetch: async (url) => {
       const op = new URL(url).searchParams.get('__call');
       if (op === 'search.getResults') {
@@ -695,7 +697,7 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
 
   const trendingCalls = [];
   const req = await startFixtureServer(t, {
-    enableDiscovery: true,
+    capabilities: ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists', 'trending', 'browse'],
     fetch: createGoldenCatalogFetch({
       songRaw: GOLDEN_SONG_RAW,
       onTrendingCall: (entry) => trendingCalls.push(entry),
@@ -1113,7 +1115,7 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
 
   // Schema drift & failure suppression regressions -> 502 across every compatibility route
   const driftReq = await startFixtureServer(t, {
-    enableDiscovery: true,
+    capabilities: ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists', 'trending', 'browse'],
     fetch: async (url) => {
       const op = new URL(url).searchParams.get('__call');
       if (op === 'webradio.createEntityStation') return Response.json({ stationid: 'st-drift' });
@@ -1121,7 +1123,7 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
     },
   });
   const failureIdReq = await startFixtureServer(t, {
-    enableDiscovery: true,
+    capabilities: ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists', 'trending', 'browse'],
     fetch: async () => Response.json({ status: 'failure', id: 'g-song-1' }),
   });
 
@@ -1153,6 +1155,7 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
 
   // Malformed empty item objects inside results/songs/suggestions return 502 instead of blank IDs or 404
   const blankRowReq = await startFixtureServer(t, {
+    capabilities: ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists'],
     fetch: async (url) => {
       const op = new URL(url).searchParams.get('__call');
       if (op === 'search.getResults' || op?.startsWith('search.')) return Response.json({ total: 1, start: 0, results: [{}] });

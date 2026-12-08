@@ -47,8 +47,8 @@ const REQUIRED_CAPABILITIES = {
     discovery: ['search', 'audio', 'version', 'suggestions', 'trending', 'browse'],
   },
   render: {
-    'unified-baseline': ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists'],
-    discovery: ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists', 'trending', 'browse'],
+    'unified-baseline': ['search', 'audio', 'version', 'albums', 'playlists', 'artists'],
+    discovery: ['search', 'audio', 'version', 'albums', 'playlists', 'artists', 'trending', 'browse'],
   },
 };
 
@@ -741,22 +741,33 @@ async function verifyDiscoveryEndpoints({
   }
   const playlistDetailVerified = true;
 
-  const suggestions = await retry(
-    () => fetchJson(originFetch, `${base}/api/songs/${encodeURIComponent(songId)}/suggestions?limit=5&format=normalized`, {}),
-    retryOptions,
-  );
-  assert.equal(suggestions?.success, true, '/api/songs/:id/suggestions success !== true');
-  assert.equal(suggestions?.meta?.entitiesDecoded, true, '/api/songs/:id/suggestions missing entitiesDecoded');
-  assert.ok(Array.isArray(suggestions?.data) && suggestions.data.length > 0 && suggestions.data.length <= 5,
-    '/api/songs/:id/suggestions must return 1-5 songs');
-  const seen = new Set();
+  const verifySuggestions = mode === 'vercel' || (Array.isArray(capabilities) && capabilities.includes('suggestions'));
+  let suggestions = null;
   const suggestionTrackIds = [];
-  for (const entry of suggestions.data) {
-    assert.match(String(entry?.id || ''), SAFE_ID_RE, 'Suggestion item has invalid song ID');
-    assert.notEqual(entry.id, songId, 'Suggestion response failed seed exclusion');
-    assert.ok(!seen.has(entry.id), `Duplicate suggestion ID "${entry.id}"`);
-    seen.add(entry.id);
-    suggestionTrackIds.push(entry.id);
+  if (verifySuggestions) {
+    suggestions = await retry(
+      () => fetchJson(originFetch, `${base}/api/songs/${encodeURIComponent(songId)}/suggestions?limit=5&format=normalized`, {}),
+      retryOptions,
+    );
+    assert.equal(suggestions?.success, true, '/api/songs/:id/suggestions success !== true');
+    assert.equal(suggestions?.meta?.entitiesDecoded, true, '/api/songs/:id/suggestions missing entitiesDecoded');
+    assert.ok(Array.isArray(suggestions?.data) && suggestions.data.length > 0 && suggestions.data.length <= 5,
+      '/api/songs/:id/suggestions must return 1-5 songs');
+    const seen = new Set();
+    for (const entry of suggestions.data) {
+      assert.match(String(entry?.id || ''), SAFE_ID_RE, 'Suggestion item has invalid song ID');
+      assert.notEqual(entry.id, songId, 'Suggestion response failed seed exclusion');
+      assert.ok(!seen.has(entry.id), `Duplicate suggestion ID "${entry.id}"`);
+      seen.add(entry.id);
+      suggestionTrackIds.push(entry.id);
+    }
+  } else {
+    const disabledRes = await retry(
+      () => originFetch(`${base}/api/songs/${encodeURIComponent(songId)}/suggestions?limit=5&format=normalized`, {}),
+      retryOptions,
+    );
+    await disabledRes.body?.cancel?.();
+    assert.equal(disabledRes.status, 404, 'Render /api/songs/:id/suggestions must return 404 when unadvertised');
   }
 
   const dedupeIds = (ids) => [...new Set(ids.filter((id) => typeof id === 'string' && SAFE_ID_RE.test(id)))];
@@ -771,7 +782,7 @@ async function verifyDiscoveryEndpoints({
     chart: dedupeIds(rawCategoryTrackPools.chart),
     mood: dedupeIds(rawCategoryTrackPools.mood),
     genre: dedupeIds(rawCategoryTrackPools.genre),
-    suggestions: dedupeIds(suggestionTrackIds),
+    ...(verifySuggestions ? { suggestions: dedupeIds(suggestionTrackIds) } : {}),
   };
 
   for (const [cat, pool] of Object.entries(categoryTrackPools)) {
@@ -797,7 +808,7 @@ async function verifyDiscoveryEndpoints({
     browseMultiTotal: countBrowseTotal(browseMulti.data),
     playlistDetailVerified,
     playlistDetailDependency,
-    suggestionsCount: suggestions.data.length,
+    suggestionsCount: suggestions ? suggestions.data.length : 0,
     categoryTrackPools,
     discoveryTrackIds,
   };
@@ -1359,7 +1370,7 @@ async function verifyTrackAudio({
       budget,
       retryOptions: budgetedRetry,
     });
-    const categoryOrder = ['trending', 'featuredPlaylist', 'chart', 'mood', 'genre', 'suggestions'];
+    const categoryOrder = Object.keys(discovery.categoryTrackPools || {});
     const verifiedAudioByCategory = {};
     const selectedIds = new Set();
     for (const cat of categoryOrder) {

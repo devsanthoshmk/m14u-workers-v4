@@ -48,7 +48,7 @@ Alongside `node jiosaavn/scripts/diagnose-saavn.mjs --live`, `pnpm test:live` (`
 
 ## Upstream payload validation
 
-Render compatibility routes retain their legacy success models. A malformed entity row in a result or nested catalog list returns `502`. A valid empty search returns `200` with empty results. A missing catalog entity returns `404`. See [upstream internals](docs/jiosaavn-internals.md) for the limits of the live language evidence.
+Render compatibility routes retain their legacy success models (`search`, `audio`, `version`, `albums`, `playlists`, `artists`; `/api/songs/:id/suggestions` is omitted from `BASE_RENDER_CAPABILITIES` and returns `404` by default because upstream `webradio.getSong` returns `"No new song found for current radio."` from Render's Singapore egress IP). A malformed entity row in a result or nested catalog list returns `502`. A valid empty search returns `200` with empty results. A missing catalog entity returns `404`. See [upstream internals](docs/jiosaavn-internals.md) for the limits of the live language evidence.
 
 ## Legacy-folder cutover status
 

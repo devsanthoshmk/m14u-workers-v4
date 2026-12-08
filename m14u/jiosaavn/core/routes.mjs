@@ -37,7 +37,7 @@ const TRENDING_TYPES = new Set(['songs', 'playlists', 'albums']);
 const BROWSE_TYPES = new Set(['charts', 'moods', 'genres', 'featuredPlaylists']);
 const BASE_VERCEL_CAPABILITIES = ['search', 'audio', 'version'];
 const DISCOVERY_CAPABILITIES = ['suggestions', 'trending', 'browse'];
-const BASE_RENDER_CAPABILITIES = ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists'];
+const BASE_RENDER_CAPABILITIES = ['search', 'audio', 'version', 'albums', 'playlists', 'artists'];
 const RENDER_DISCOVERY_CAPABILITIES = ['trending', 'browse'];
 
 function buildBaseHeaders(originProfile) {
@@ -784,7 +784,11 @@ export function createRouter({
             { budget, languages },
           );
         } catch (error) {
-          if (legacyRender && error instanceof UpstreamError && error.code === 'HTTP_ERROR') {
+          const emptyRadioMsg =
+            error instanceof UpstreamError &&
+            error.code === 'UPSTREAM_ERROR' &&
+            /no new song found/i.test(error.detail?.errorMsg || '');
+          if (emptyRadioMsg || (legacyRender && error instanceof UpstreamError && error.code === 'HTTP_ERROR')) {
             return jsonResponse(
               404,
               { success: false, message: 'no suggestions found for the given song' },

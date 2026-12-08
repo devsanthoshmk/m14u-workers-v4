@@ -1250,7 +1250,7 @@ test('verifyJioSaavnLive enforces strict Location allowlist, split runner-cdn-ra
           contractVersion: 1,
           commit: 'sha_render',
           mode: 'relay',
-          capabilities: ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists'],
+          capabilities: ['search', 'audio', 'version', 'albums', 'playlists', 'artists'],
         },
       });
     }
@@ -2045,7 +2045,7 @@ test('verifyJioSaavnLive enforces redirect:manual with bypass, oversized 206 str
           contractVersion: 1,
           commit: 'sha_r_disc',
           mode: 'relay',
-          capabilities: ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists', 'trending', 'browse'],
+          capabilities: ['search', 'audio', 'version', 'albums', 'playlists', 'artists', 'trending', 'browse'],
         },
       });
     }
@@ -2179,12 +2179,7 @@ test('verifyJioSaavnLive enforces redirect:manual with bypass, oversized 206 str
       });
     }
     if (u.pathname === '/api/songs/s1/suggestions') {
-      assert.equal(u.searchParams.get('format'), 'normalized');
-      return Response.json({
-        success: true,
-        meta: { entitiesDecoded: true },
-        data: [{ id: 'sug_a' }, { id: 'sug_b' }],
-      });
+      return Response.json({ success: false, message: 'Not found' }, { status: 404 });
     }
     throw new Error(`Unexpected ${url}`);
   };
@@ -2336,7 +2331,6 @@ test('verifyJioSaavnLive enforces redirect:manual with bypass, oversized 206 str
     chart: 'hindi_c1_s1',
     mood: 'hindi_mi_s1',
     genre: 'hindi_gi_s1',
-    suggestions: 'sug_a',
   });
   assert.deepEqual(seenPlaylistIds, [
     'hindi_fp1',
@@ -2880,7 +2874,7 @@ test('offline verifier contract: verifyJioSaavnLive runs directly against real c
   assert.equal(renderResult.discovery.playlistDetailDependency, 'self');
   assert.equal(renderResult.discovery.trendingNoCookieCount, 3);
   assert.equal(renderResult.discovery.trendingMultilingualCount, 4);
-  assert.equal(renderResult.discovery.suggestionsCount, 2);
+  assert.equal(renderResult.discovery.suggestionsCount, 0);
   assert.equal(renderResult.discovery.verifiedAudioTrackId, 'tr_hindi_1');
   assert.deepEqual(renderResult.discovery.verifiedAudioByCategory, {
     trending: 'tr_hindi_1',
@@ -2888,7 +2882,6 @@ test('offline verifier contract: verifyJioSaavnLive runs directly against real c
     chart: 'pl_song_hindi_chart_1',
     mood: 'pl_song_ch_hindi_ch_mood_pl1',
     genre: 'pl_song_ch_hindi_ch_genre_pl1',
-    suggestions: 'sug_real_1',
   });
 
   // Also exercise PoP CDN branch (ignores stale If-Range with 206 + audio 416 omitting Content-Range)
@@ -2933,7 +2926,7 @@ test('verifyJioSaavnLive enforces strict Render stale If-Range 200/206 and omitt
           contractVersion: 1,
           commit: 'sha_strict',
           mode: 'relay',
-          capabilities: ['search', 'audio', 'version', 'suggestions', 'albums', 'playlists', 'artists'],
+          capabilities: ['search', 'audio', 'version', 'albums', 'playlists', 'artists'],
         },
       });
     }

@@ -14,7 +14,8 @@ const VERSION_PRIMARY_TIMEOUT_MS = 2500;
 const VERSION_FALLBACK_TIMEOUT_MS = 4000;
 export const DISCOVERY_SLICE_MS = 4500;
 const EMPTY_SUGGESTIONS_MESSAGE = 'no suggestions found for the given song';
-const HOME_DISCOVERY_CAPABILITIES: readonly JioSaavnCapability[] = ['trending', 'browse', 'suggestions'];
+const HOME_PRIMARY_DISCOVERY_CAPABILITIES: readonly JioSaavnCapability[] = ['trending', 'browse', 'suggestions'];
+const HOME_FALLBACK_DISCOVERY_CAPABILITIES: readonly JioSaavnCapability[] = ['trending', 'browse'];
 
 const JIOSAAVN_LANGUAGE_ALIASES: Record<string, string> = {
     gu: 'gujarati',
@@ -377,10 +378,12 @@ function isVersionEligibleForDiscovery(
 
     const primary = origin === jioSaavnSearchOrigin;
     const expectedCommit = primary ? approval.vercelCommit : approval.renderCommit;
+    const requiredCapabilities = primary ? HOME_PRIMARY_DISCOVERY_CAPABILITIES : HOME_FALLBACK_DISCOVERY_CAPABILITIES;
     return version.contractVersion === 1 &&
         version.mode === (primary ? 'redirect' : 'relay') &&
         version.commit === expectedCommit &&
-        HOME_DISCOVERY_CAPABILITIES.every(cap => version.capabilities.includes(cap));
+        requiredCapabilities.every(cap => version.capabilities.includes(cap)) &&
+        version.capabilities.includes(capability);
 }
 
 function isValidEmptySuggestions404(payload: Row | null): boolean {

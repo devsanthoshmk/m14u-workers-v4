@@ -523,4 +523,34 @@ test('aborts 404/410 challenges without fallback and rejects arbitrary browse ob
   assert.equal((await invoke(discoveryTrending, { url: '/api/trending?language=tamil' })).status, 502);
   assert.equal((await invoke(discoveryTrending, { url: '/api/trending' })).status, 502);
   assert.equal((await invoke(discoverySuggestions, { url: '/api/songs/song-1/suggestions' })).status, 502);
+
+  // webradio.getSong empty-radio JSON error maps to 404 while generic upstream errors stay 502
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const op = new URL(url).searchParams.get('__call');
+    if (op === 'webradio.createEntityStation') return jsonResponse({ stationid: 'st-empty' });
+    if (op === 'webradio.getSong') {
+      return jsonResponse({ stationid: 'st-empty', error: { msg: 'No new song found for current radio.' } });
+    }
+    return jsonResponse({});
+  });
+  const emptySug = await invoke(discoverySuggestions, {
+    url: '/api/songs/song-1/suggestions?format=normalized',
+    query: { id: 'song-1', format: 'normalized' },
+  });
+  assert.equal(emptySug.status, 404);
+  assert.deepEqual(emptySug.json(), { success: false, message: 'no suggestions found for the given song' });
+
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const op = new URL(url).searchParams.get('__call');
+    if (op === 'webradio.createEntityStation') return jsonResponse({ stationid: 'st-err' });
+    if (op === 'webradio.getSong') {
+      return jsonResponse({ stationid: 'st-err', error: 'upstream failure' });
+    }
+    return jsonResponse({});
+  });
+  const errSug = await invoke(discoverySuggestions, {
+    url: '/api/songs/song-1/suggestions?format=normalized',
+    query: { id: 'song-1', format: 'normalized' },
+  });
+  assert.equal(errSug.status, 502);
 });

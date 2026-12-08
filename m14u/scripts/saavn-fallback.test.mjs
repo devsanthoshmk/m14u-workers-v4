@@ -1733,7 +1733,13 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
             t.mock.method(globalThis, 'fetch', async (input) => {
                 const url = new URL(String(input));
                 hits.push(`${url.origin}${url.pathname}`);
-                if (url.pathname === '/api/search/songs') {
+                if (url.pathname.endsWith('/suggestions')) {
+                if (scenario === 'render-no-suggestions' && isPrimary) {
+                    return new Response('down', { status: 502 });
+                }
+                throw new Error(`Unexpected suggestions request to ${url.origin}`);
+            }
+            if (url.pathname === '/api/search/songs') {
                     return Response.json({
                         success: true,
                         meta: { entitiesDecoded: true },
@@ -1836,12 +1842,15 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
                         contractVersion: 1,
                         commit: isPrimary ? VERCEL_COMMIT : RENDER_COMMIT,
                         mode: isPrimary && scenario === 'vercel-wrong-mode' ? 'relay' : isPrimary ? 'redirect' : 'relay',
-                        capabilities: ['search', 'audio', 'version', 'trending', 'browse', 'suggestions'],
+                        capabilities:
+                            !isPrimary && scenario === 'render-no-suggestions'
+                                ? ['search', 'audio', 'version', 'albums', 'playlists', 'artists', 'trending', 'browse']
+                                : ['search', 'audio', 'version', 'trending', 'browse', 'suggestions'],
                     },
                 });
             }
             if (url.pathname === '/api/trending') {
-                if (scenario === 'malformed-primary' && isPrimary) {
+                if ((scenario === 'malformed-primary' || scenario === 'render-no-suggestions') && isPrimary) {
                     return Response.json({ success: true, data: { songs: 'not-an-array' } });
                 }
                 return Response.json({
@@ -1861,6 +1870,9 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
                 });
             }
             if (url.pathname === '/api/browse') {
+                if (scenario === 'render-no-suggestions' && isPrimary) {
+                    return new Response('down', { status: 502 });
+                }
                 return Response.json({
                     success: true,
                     meta: { entitiesDecoded: true },
@@ -1872,6 +1884,12 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
                         featuredPlaylists: [{ id: 'fp-1', name: 'Featured', url: '' }],
                     },
                 });
+            }
+            if (url.pathname.endsWith('/suggestions')) {
+                if (scenario === 'render-no-suggestions' && isPrimary) {
+                    return new Response('down', { status: 502 });
+                }
+                throw new Error(`Unexpected suggestions request to ${url.origin}`);
             }
             if (url.pathname === '/api/search/songs') {
                 return Response.json({
@@ -1932,6 +1950,19 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus both deploymen
         scenario = 'malformed-primary';
         const malformedFailover = await envHome.getJioSaavnGlobalTop('tamil');
         assert.equal(malformedFailover[0].id, 'jiosaavn:env-sec-1');
+
+        // 6. Render omits 'suggestions' -> trending & browse fail over to Render while getJioSaavnSuggestions skips Render cleanly
+        resetFreshPage();
+        hits.length = 0;
+        scenario = 'render-no-suggestions';
+        const noSugTop = await envHome.getJioSaavnGlobalTop('tamil');
+        const noSugBrowse = await envHome.getJioSaavnBrowseDiscovery(['tamil']);
+        const noSugList = await envSaavn.getJioSaavnSuggestions('seed1', { requireRolloutGate: true });
+        assert.equal(noSugTop[0].id, 'jiosaavn:env-sec-1');
+        assert.equal(noSugBrowse.ok, true);
+        assert.equal(noSugBrowse.charts[0].id, 'sec-ch');
+        assert.deepEqual(noSugList, []);
+        assert.equal(hits.some(h => h.startsWith(envSaavn.jioSaavnFallbackOrigin) && h.includes('/suggestions')), false);
     } finally {
         await envServer.close();
     }

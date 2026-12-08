@@ -568,7 +568,9 @@ test('Test 1: Full verifyJioSaavnLive (discovery, strictCdn) on Vercel & Render 
   ]) {
     assert.ok(result.discovery, `${label}: missing discovery summary`);
     assert.equal(result.discovery.cdnPlaybackConfirmed, true, `${label}: cdnPlaybackConfirmed must be true`);
-    for (const cat of DISCOVERY_CATEGORIES) {
+    const expectedCategories =
+      label === 'Vercel' ? DISCOVERY_CATEGORIES : DISCOVERY_CATEGORIES.filter((cat) => cat !== 'suggestions');
+    for (const cat of expectedCategories) {
       const songId = result.discovery.verifiedAudioByCategory?.[cat];
       assert.match(String(songId || ''), SAFE_ID_RE, `${label}: missing verified audio ID for ${cat}`);
       assert.equal(
@@ -576,6 +578,9 @@ test('Test 1: Full verifyJioSaavnLive (discovery, strictCdn) on Vercel & Render 
         true,
         `${label}: category ${cat} CDN playback not confirmed`,
       );
+    }
+    if (label === 'Render') {
+      assert.equal(result.discovery.suggestionsCount, 0);
     }
   }
 
