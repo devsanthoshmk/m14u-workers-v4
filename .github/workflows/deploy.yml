@@ -349,7 +349,11 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ needs.validate.outputs.pages_artifact_id }}
+          merge-multiple: true
           path: m14u/dist
+
+      - name: Require Pages artifact entry point
+        run: test -f dist/index.html
 
       - name: Atomic Pages + Worker deploy and live verification
         env:

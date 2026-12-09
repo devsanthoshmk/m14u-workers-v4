@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
@@ -3209,4 +3210,14 @@ test('verifyJioSaavnLive enforces strict Render stale If-Range 200/206 and omitt
       `Expected 416 without Content-Range (${label}) to fail`,
     );
   }
+});
+
+
+test('Pages artifact ID download extracts the validated entry point at the deploy root', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/deploy.yml', import.meta.url), 'utf8');
+  const download = workflow.split('- name: Download validated Pages artifact by ID')[1].split('- name: Atomic Pages')[0];
+  assert.match(download, /artifact-ids: \$\{\{ needs\.validate\.outputs\.pages_artifact_id \}\}/);
+  assert.match(download, /merge-multiple: true/);
+  assert.match(download, /path: m14u\/dist/);
+  assert.match(download, /run: test -f dist\/index\.html/);
 });
