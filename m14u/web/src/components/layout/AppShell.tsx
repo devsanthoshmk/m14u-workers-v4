@@ -1,16 +1,25 @@
 /**
- * AppShell — Root layout wrapper.
- * Desktop: Sidebar(220px) + Content + RightPanel(Queue/Lyrics) + PlayerBar
- * Mobile: Content + MobileNav + PlayerBar
- *
- * Psychology: Spatial consistency — users always know where everything lives.
+ * AppShell — Root layout wrapper in Mineral Paper & Mineral Obsidian studio aesthetic.
+ * Desktop: seamless Topbar + Sidebar + Main Content + Collapsible 3-tab RightPanel (Lyrics/Up next/History) + PlayerBar
+ * Mobile: Compact Topbar + Main Content + Floating Compact PlayerBar + Floating Capsule/Circle MobileNav
  */
 
-import { lazy, Suspense, useState, useEffect, type ReactNode } from 'react';
-import { matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import {
+    Clock,
+    Moon,
+    Search,
+    Settings,
+    Sun,
+    X,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { useHomeCollections } from '@/hooks/useHomeCollections';
 import { Sidebar } from './Sidebar';
 import { ResizeHandle } from './ResizeHandle';
 import { MobileNav } from './MobileNav';
+import { HelpDialog } from './HelpDialog';
 import { MobileAppPromo } from '@/components/MobileAppPromo';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { isNative } from '@/lib/utils/platform';
@@ -18,11 +27,23 @@ import { getBrowserAudioCompatibility } from '@/lib/utils/browserAudioSupport';
 import { BrowserCompatibilityNotice } from '@/components/player/BrowserCompatibilityNotice';
 import { PlayerBar } from '@/components/player/PlayerBar';
 import { AndroidFallbackNotice } from '@/components/player/AndroidFallbackNotice';
-import { clampPanelWidth, PANEL_WIDTHS, useUIStore } from '@/stores/uiStore';
+import { applyThemePreference, clampPanelWidth, PANEL_WIDTHS, resolveTheme, useUIStore } from '@/stores/uiStore';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { usePlayerStore } from '@/stores/playerStore';
 import { routerRef } from '@/lib/testing/router-ref';
+import { cn } from '@/lib/utils';
+
+/**
+ * Single explicit breakpoint where docked 3-column desktop layout
+ * (Sidebar >= 180 + Main >= 320 + RightPanel >= 260, comfortable defaults ~960px)
+ * has room for a docked side panel.
+ */
+export const DESKTOP_SIDE_PANEL_BREAKPOINT = 1024;
+
+const HomeCollectionSheet = lazy(() =>
+    import('@/components/home/HomeCollectionSheet').then(module => ({ default: module.HomeCollectionSheet }))
+);
 
 const CatalogDialog = lazy(() =>
     import('./CatalogDialog').then((module) => ({ default: module.CatalogDialog }))
@@ -32,6 +53,9 @@ const QueuePanel = lazy(() =>
 );
 const LyricsPanel = lazy(() =>
     import('@/components/lyrics/LyricsPanel').then((module) => ({ default: module.LyricsPanel }))
+);
+const HistoryPanel = lazy(() =>
+    import('@/components/history/HistoryPanel').then((module) => ({ default: module.HistoryPanel }))
 );
 
 export function AppShell({ children }: { children?: ReactNode }) {
@@ -45,9 +69,41 @@ export function AppShell({ children }: { children?: ReactNode }) {
     useEffect(() => {
         routerRef.set(navigate, location);
     }, [navigate, location]);
+
     const isQueueOpen = useUIStore(s => s.isQueueOpen);
     const isLyricsOpen = useUIStore(s => s.isLyricsOpen);
+    const isHistoryOpen = useUIStore(s => s.isHistoryOpen);
+    const setQueueOpen = useUIStore(s => s.setQueueOpen);
+    const setLyricsOpen = useUIStore(s => s.setLyricsOpen);
+    const setHistoryOpen = useUIStore(s => s.setHistoryOpen);
+    const toggleHistory = useUIStore(s => s.toggleHistory);
+    const setHelpDialogOpen = useUIStore(s => s.setHelpDialogOpen);
+    const themePreference = useUIStore(s => s.themePreference);
+    const toggleTheme = useUIStore(s => s.toggleTheme);
+    const [systemDark, setSystemDark] = useState(() =>
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+            ? window.matchMedia('(prefers-color-scheme: dark)').matches
+            : false
+    );
+
+    useEffect(() => {
+        applyThemePreference(themePreference);
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+        const mq = window.matchMedia('(prefers-color-scheme: dark)');
+        const onChange = (event: MediaQueryListEvent) => {
+            setSystemDark(event.matches);
+            if (useUIStore.getState().themePreference === 'system') {
+                applyThemePreference('system');
+            }
+        };
+        mq.addEventListener('change', onChange);
+        return () => mq.removeEventListener('change', onChange);
+    }, [themePreference]);
+
+    const resolvedDark = themePreference === 'dark' || (themePreference === 'system' && (systemDark || resolveTheme('system') === 'dark'));
+
     const isCatalogDialogOpen = useCatalogStore(s => s.dialog !== null);
+    const openSettings = useCatalogStore(s => s.openSettings);
     const sidebarWidth = useUIStore(s => s.sidebarWidth);
     const rightPanelWidth = useUIStore(s => s.rightPanelWidth);
     const setSidebarWidth = useUIStore(s => s.setSidebarWidth);
@@ -58,7 +114,42 @@ export function AppShell({ children }: { children?: ReactNode }) {
     const [viewportWidth, setViewportWidth] = useState(() =>
         typeof window !== 'undefined' ? window.innerWidth : 1280
     );
+    const prevViewportWidthRef = useRef(viewportWidth);
     const [isResizingRight, setIsResizingRight] = useState(false);
+
+    const isSearchRoute = matchPath('/search', location.pathname) !== null;
+    const routeSearchQuery = isSearchRoute ? (new URLSearchParams(location.search).get('q') ?? '') : '';
+    const [searchDraft, setSearchDraft] = useState('');
+    const topbarQuery = isSearchRoute ? routeSearchQuery : searchDraft;
+    const topbarSearchRef = useRef<HTMLInputElement>(null);
+    const focusSearchOnRoute = useRef(false);
+    const sidebarDetailsActive = viewportWidth >= 768;
+    // This instance owns sidebar details only; it loads no discovery lanes.
+    const savedDetailRequest = useUIStore(state => state.savedLibraryDetailRequest);
+    const sidebarCollections = useHomeCollections({ active: sidebarDetailsActive, loadSongs: false, loadSections: false });
+    const selectSidebarCollection = sidebarCollections.select;
+    useEffect(() => {
+        if (!savedDetailRequest || !sidebarDetailsActive) return;
+        let cancelled = false;
+        queueMicrotask(() => {
+            if (!cancelled) void selectSidebarCollection(savedDetailRequest.target);
+        });
+        return () => { cancelled = true; };
+    }, [savedDetailRequest, sidebarDetailsActive, selectSidebarCollection]);
+    const closeSavedDetail = () => {
+        sidebarCollections.closeSelection();
+        useUIStore.getState().closeSavedLibraryDetail();
+    };
+    const exploreSavedMusic = () => {
+        focusSearchOnRoute.current = true;
+        navigate('/search');
+    };
+    useEffect(() => {
+        if (focusSearchOnRoute.current && isSearchRoute) {
+            focusSearchOnRoute.current = false;
+            topbarSearchRef.current?.focus();
+        }
+    }, [isSearchRoute, location.key]);
 
     useEffect(() => {
         const handleResize = () => setViewportWidth(window.innerWidth);
@@ -66,16 +157,54 @@ export function AppShell({ children }: { children?: ReactNode }) {
         return () => window.removeEventListener('resize', handleResize);
     }, []);
 
+    // Auto-close an open desktop side panel when crossing below DESKTOP_SIDE_PANEL_BREAKPOINT,
+    // and leave it closed when widening back. Deliberate opens below the breakpoint remain intact.
+    useEffect(() => {
+        const prevWidth = prevViewportWidthRef.current;
+        prevViewportWidthRef.current = viewportWidth;
+        if (prevWidth >= DESKTOP_SIDE_PANEL_BREAKPOINT && viewportWidth < DESKTOP_SIDE_PANEL_BREAKPOINT) {
+            const ui = useUIStore.getState();
+            if (ui.isQueueOpen || ui.isLyricsOpen || ui.isHistoryOpen) {
+                ui.setQueueOpen(false);
+                ui.setLyricsOpen(false);
+                ui.setHistoryOpen(false);
+            }
+        }
+    }, [viewportWidth]);
+
     const isNowPlaying = matchPath('/now-playing', location.pathname) !== null;
-    const showRightPanel = !isNowPlaying && (isQueueOpen || isLyricsOpen) && !!currentSong;
+    const isDesktopSidePanel = viewportWidth >= DESKTOP_SIDE_PANEL_BREAKPOINT;
+    const activePanelTab: 'lyrics' | 'upnext' | 'history' | null = isQueueOpen
+        ? 'upnext'
+        : isHistoryOpen
+            ? 'history'
+            : isLyricsOpen
+                ? 'lyrics'
+                : null;
+    const showRightPanel = !isNowPlaying && activePanelTab !== null;
+
+    // Close overlay drawer on Escape when below desktop side-panel breakpoint
+    useEffect(() => {
+        if (!showRightPanel || isDesktopSidePanel) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setQueueOpen(false);
+                setLyricsOpen(false);
+                setHistoryOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [showRightPanel, isDesktopSidePanel, setQueueOpen, setLyricsOpen, setHistoryOpen]);
 
     const availableForPanels = Math.max(0, viewportWidth - PANEL_WIDTHS.MAIN_MIN);
+    const dockedRightActive = showRightPanel && isDesktopSidePanel;
     const effectiveSidebarWidth = clampPanelWidth(
         sidebarWidth,
         PANEL_WIDTHS.SIDEBAR_MIN,
         Math.min(
             PANEL_WIDTHS.SIDEBAR_MAX,
-            Math.max(PANEL_WIDTHS.SIDEBAR_MIN, availableForPanels - (showRightPanel ? PANEL_WIDTHS.RIGHT_MIN : 0))
+            Math.max(PANEL_WIDTHS.SIDEBAR_MIN, availableForPanels - (dockedRightActive ? PANEL_WIDTHS.RIGHT_MIN : 0))
         )
     );
     const effectiveRightWidth = clampPanelWidth(
@@ -88,7 +217,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
     );
     const sidebarMaxForDrag = Math.min(
         PANEL_WIDTHS.SIDEBAR_MAX,
-        Math.max(PANEL_WIDTHS.SIDEBAR_MIN, availableForPanels - (showRightPanel ? effectiveRightWidth : 0))
+        Math.max(PANEL_WIDTHS.SIDEBAR_MIN, availableForPanels - (dockedRightActive ? effectiveRightWidth : 0))
     );
     const rightMaxForDrag = Math.min(
         PANEL_WIDTHS.RIGHT_MAX,
@@ -99,7 +228,52 @@ export function AppShell({ children }: { children?: ReactNode }) {
         useCatalogStore.getState().showIntro();
     }, []);
 
-    const rightPanelKey = isQueueOpen ? 'queue' : 'lyrics';
+    const selectPanelTab = (tab: 'lyrics' | 'upnext' | 'history') => {
+        if (tab === 'lyrics') setLyricsOpen(true);
+        else if (tab === 'upnext') setQueueOpen(true);
+        else setHistoryOpen(true);
+    };
+
+    const closeAllPanels = () => {
+        setQueueOpen(false);
+        setLyricsOpen(false);
+        setHistoryOpen(false);
+    };
+
+    const handleTopbarSearchChange = (value: string) => {
+        if (isSearchRoute) {
+            const params = new URLSearchParams(location.search);
+            if (value) params.set('q', value);
+            else params.delete('q');
+            const next = params.toString();
+            navigate(
+                { pathname: '/search', search: next ? `?${next}` : '' },
+                { replace: true },
+            );
+        } else {
+            setSearchDraft(value);
+        }
+    };
+
+    const handleTopbarSearchSubmit = (e: FormEvent) => {
+        e.preventDefault();
+        const trimmed = topbarQuery.trim();
+        if (!isSearchRoute) {
+            navigate(trimmed ? `/search?q=${encodeURIComponent(trimmed)}` : '/search');
+        }
+    };
+
+    const panelTabs: Array<{ id: 'lyrics' | 'upnext' | 'history'; label: string }> = [
+        { id: 'lyrics', label: 'Lyrics' },
+        { id: 'upnext', label: 'Up next' },
+        { id: 'history', label: 'History' },
+    ];
+
+    const mobileBottomClearance = isNowPlaying
+        ? '0px'
+        : currentSong
+            ? 'calc(152px + env(safe-area-inset-bottom))'
+            : 'calc(84px + env(safe-area-inset-bottom))';
 
     return (
         <>
@@ -108,8 +282,29 @@ export function AppShell({ children }: { children?: ReactNode }) {
                     <CatalogDialog />
                 </Suspense>
             )}
+            <HelpDialog />
+            {sidebarDetailsActive && sidebarCollections.selection && <Suspense fallback={null}>
+                <HomeCollectionSheet
+                    selection={sidebarCollections.selection}
+                    userPlaylists={sidebarCollections.sections.userPlaylists.items}
+                    onClose={closeSavedDetail}
+                    onPlay={sidebarCollections.play}
+                    onPlayRow={sidebarCollections.playRow}
+                    onLoadMore={sidebarCollections.loadMore}
+                    onRetrySelection={() => {
+                        if (sidebarCollections.selection) void sidebarCollections.select(sidebarCollections.selection.target);
+                    }}
+                    onCreatePlaylist={sidebarCollections.createPlaylist}
+                    onEditPlaylist={sidebarCollections.editPlaylist}
+                    onImportInto={sidebarCollections.importInto}
+                    onOpenLocalPlaylist={id => useUIStore.getState().openSavedLibraryDetail({ kind: 'local', id })}
+                />
+            </Suspense>}
 
-            <div className="flex h-dvh w-full flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)]">
+            <div
+                style={{ ['--mobile-bottom-clearance' as string]: mobileBottomClearance }}
+                className="flex h-dvh w-full flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+            >
                 {!isNative() && (
                     <div className="shrink-0 z-20">
                         {browserCompatibility.supported ? (
@@ -126,23 +321,154 @@ export function AppShell({ children }: { children?: ReactNode }) {
                         )}
                     </div>
                 )}
-                <div className="flex flex-1 min-h-0 overflow-hidden">
+
+                {/* Studio Topbar (seamless canvas, no hard box borders) */}
+                {!isNowPlaying && (
+                    <header className="flex h-[54px] md:h-[60px] shrink-0 items-center justify-between gap-3 bg-background px-3.5 md:px-5 z-30">
+                        <div className="flex min-w-0 flex-1 items-center gap-4">
+                            {/* Brand + ? Shortcuts button */}
+                            <div
+                                style={viewportWidth >= 768 ? { width: Math.max(140, effectiveSidebarWidth - 20) } : undefined}
+                                className="flex shrink-0 items-center gap-2"
+                            >
+                                <Link
+                                    to="/"
+                                    aria-label="M14U Home"
+                                    className="inline-flex items-center gap-2 font-heading text-xl font-bold tracking-[-0.03em] text-foreground no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded"
+                                >
+                                    <span>M14U</span>
+                                </Link>
+                                <button
+                                    type="button"
+                                    onClick={() => setHelpDialogOpen(true)}
+                                    aria-label="Keyboard shortcuts and playback guide"
+                                    title="Shortcuts & guide"
+                                    className="inline-flex size-6 items-center justify-center rounded-full border border-[var(--border-strong)] bg-card text-xs font-bold text-secondary-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                                >
+                                    ?
+                                </button>
+                            </div>
+
+                            {/* Desktop Search Pill */}
+                            <form
+                                role="search"
+                                onSubmit={handleTopbarSearchSubmit}
+                                className="relative hidden flex-1 max-w-[380px] md:block"
+                            >
+                                <Search
+                                    className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                                    aria-hidden="true"
+                                />
+                                <input
+                                    ref={topbarSearchRef}
+                                    type="search"
+                                    value={topbarQuery}
+                                    onChange={(e) => handleTopbarSearchChange(e.target.value)}
+                                    placeholder="Search tracks, artists, mixes..."
+                                    aria-label="Search tracks and artists"
+                                    className="h-[38px] w-full rounded-full border border-[var(--border-strong)] bg-card pl-9 pr-9 text-[13.5px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-primary focus:outline-none focus:ring-3 focus:ring-[var(--brand-soft)] [&::-webkit-search-cancel-button]:hidden"
+                                />
+                                {topbarQuery && (
+                                    <button
+                                        type="button"
+                                        aria-label="Clear search"
+                                        onClick={() => handleTopbarSearchChange('')}
+                                        className="absolute right-2 top-1/2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-surface hover:text-foreground"
+                                    >
+                                        <X className="size-3.5" aria-hidden="true" />
+                                    </button>
+                                )}
+                            </form>
+                        </div>
+
+                        {/* Topbar Right Actions (Theme + Mobile History + Settings) */}
+                        <div className="flex shrink-0 items-center gap-1 md:gap-2">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={toggleTheme}
+                                aria-label={resolvedDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                                aria-pressed={resolvedDark}
+                                title={resolvedDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                                className="rounded-lg text-foreground md:border md:border-[var(--border-strong)] md:bg-card"
+                            >
+                                {resolvedDark ? (
+                                    <Sun className="size-[18px] text-[var(--progress-accent)]" aria-hidden="true" />
+                                ) : (
+                                    <Moon className="size-[18px]" aria-hidden="true" />
+                                )}
+                            </Button>
+
+                            {/* Mobile History + Settings */}
+                            <button
+                                type="button"
+                                onClick={toggleHistory}
+                                aria-label="Open History"
+                                aria-pressed={isHistoryOpen}
+                                className={cn(
+                                    'inline-flex flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1 text-[10.5px] font-semibold transition-colors md:hidden focus-visible:outline-2 focus-visible:outline-primary',
+                                    isHistoryOpen
+                                        ? 'bg-[var(--brand-soft)] text-[var(--brand-ink)]'
+                                        : 'text-foreground hover:bg-surface-hover',
+                                )}
+                            >
+                                <Clock className="size-[18px]" aria-hidden="true" />
+                                <span>History</span>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={openSettings}
+                                aria-label="Open Settings"
+                                className="inline-flex flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1 text-[10.5px] font-semibold text-foreground transition-colors hover:bg-surface-hover md:hidden focus-visible:outline-2 focus-visible:outline-primary"
+                            >
+                                <Settings className="size-[18px]" aria-hidden="true" />
+                                <span>Settings</span>
+                            </button>
+
+                            {/* Desktop Settings */}
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={openSettings}
+                                className="hidden md:inline-flex h-9 gap-1.5 rounded-lg px-3.5 text-[13px] font-semibold shadow-none"
+                            >
+                                <Settings className="size-4" aria-hidden="true" />
+                                <span>Settings</span>
+                            </Button>
+                        </div>
+                    </header>
+                )}
+
+                <div className="relative flex flex-1 min-h-0 overflow-hidden">
                     {/* Desktop sidebar */}
-                    <div
-                        style={{ width: effectiveSidebarWidth }}
-                        className="relative hidden md:block shrink-0"
-                    >
-                        <Sidebar />
-                        <ResizeHandle
-                            side="left"
-                            width={effectiveSidebarWidth}
-                            defaultWidth={PANEL_WIDTHS.SIDEBAR_DEFAULT}
-                            minWidth={PANEL_WIDTHS.SIDEBAR_MIN}
-                            maxWidth={sidebarMaxForDrag}
-                            label="Resize navigation sidebar"
-                            onWidthChange={setSidebarWidth}
-                        />
-                    </div>
+                    {!isNowPlaying && (
+                        <div
+                            style={{ width: effectiveSidebarWidth }}
+                            className="relative hidden md:block shrink-0"
+                        >
+                            <Sidebar active={sidebarDetailsActive} onSelect={target => useUIStore.getState().openSavedLibraryDetail(target)} onExplore={exploreSavedMusic} />
+                            <div
+                                aria-hidden="true"
+                                data-sidebar-divider="faded"
+                                className="pointer-events-none absolute inset-y-3 right-0 z-10 w-px"
+                                style={{
+                                    background:
+                                        'linear-gradient(to bottom, transparent, color-mix(in srgb, var(--border-strong) 78%, transparent) 16%, color-mix(in srgb, var(--border-strong) 78%, transparent) 84%, transparent)',
+                                }}
+                            />
+                            <ResizeHandle
+                                side="left"
+                                width={effectiveSidebarWidth}
+                                defaultWidth={PANEL_WIDTHS.SIDEBAR_DEFAULT}
+                                minWidth={PANEL_WIDTHS.SIDEBAR_MIN}
+                                maxWidth={sidebarMaxForDrag}
+                                label="Resize navigation sidebar"
+                                onWidthChange={setSidebarWidth}
+                            />
+                        </div>
+                    )}
 
                     {/* Main content area */}
                     <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -150,49 +476,123 @@ export function AppShell({ children }: { children?: ReactNode }) {
                         <div className="relative min-h-0 flex-1 overflow-hidden">
                             {children ?? <Outlet />}
 
-                            <AndroidFallbackNotice variant="toast" isNowPlaying={isNowPlaying} />
+                            <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[var(--mobile-bottom-clearance,0px)] md:bottom-0 z-40">
+                                <AndroidFallbackNotice variant="toast" isNowPlaying={isNowPlaying} />
+                            </div>
                         </div>
                     </main>
 
-                    {/* Right panel: Queue OR Lyrics (desktop only) */}
-                    {showRightPanel && (
+                    {/* Right panel: Lyrics / Up next / History (docked at >= 1024px, overlay drawer below) */}
+                    {showRightPanel && activePanelTab && (
                         <aside
-                            key={rightPanelKey}
-                            style={{ width: effectiveRightWidth }}
-                            className={`relative hidden md:flex flex-col shrink-0 border-l border-white/6 bg-[hsl(240_6%_7%)] overflow-hidden ${
-                                isResizingRight ? '' : 'animate-fade-in transition-[width] duration-200 ease-in-out'
-                            }`}
+                            id="right-panel"
+                            aria-label="Playback panel"
+                            style={isDesktopSidePanel ? { width: effectiveRightWidth } : undefined}
+                            className={cn(
+                                'flex flex-col overflow-hidden',
+                                isDesktopSidePanel
+                                    ? cn(
+                                          'relative shrink-0 bg-card/65',
+                                          isResizingRight ? '' : 'animate-fade-in transition-[width] duration-200 ease-in-out',
+                                      )
+                                    : 'absolute right-0 top-0 bottom-[var(--mobile-bottom-clearance,0px)] md:bottom-0 z-45 w-[min(360px,100vw)] rounded-l-2xl border border-[var(--border-strong)] bg-card shadow-[0_14px_34px_rgba(12,16,24,0.22)]',
+                            )}
                         >
-                            <ResizeHandle
-                                side="right"
-                                width={effectiveRightWidth}
-                                defaultWidth={PANEL_WIDTHS.RIGHT_DEFAULT}
-                                minWidth={PANEL_WIDTHS.RIGHT_MIN}
-                                maxWidth={rightMaxForDrag}
-                                label={isQueueOpen ? 'Resize queue panel' : 'Resize lyrics panel'}
-                                onWidthChange={setRightPanelWidth}
-                                onResizeStateChange={setIsResizingRight}
-                            />
-                            <Suspense
-                                fallback={
-                                    <div className="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground">
-                                        Loading…
-                                    </div>
-                                }
-                            >
-                                {isQueueOpen ? <QueuePanel /> : <LyricsPanel />}
-                            </Suspense>
+                            {isDesktopSidePanel && (
+                                <ResizeHandle
+                                    side="right"
+                                    width={effectiveRightWidth}
+                                    defaultWidth={PANEL_WIDTHS.RIGHT_DEFAULT}
+                                    minWidth={PANEL_WIDTHS.RIGHT_MIN}
+                                    maxWidth={rightMaxForDrag}
+                                    label={
+                                        activePanelTab === 'upnext'
+                                            ? 'Resize queue panel'
+                                            : activePanelTab === 'history'
+                                                ? 'Resize history panel'
+                                                : 'Resize lyrics panel'
+                                    }
+                                    onWidthChange={setRightPanelWidth}
+                                    onResizeStateChange={setIsResizingRight}
+                                />
+                            )}
+
+                            {/* Tablist header */}
+                            <div className="flex shrink-0 items-center border-b border-border/35 px-2">
+                                <div role="tablist" aria-label="Playback panel tabs" className="grid flex-1 grid-cols-3">
+                                    {panelTabs.map((tab, index) => {
+                                        const selected = activePanelTab === tab.id;
+                                        return (
+                                            <button
+                                                key={tab.id}
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={selected}
+                                                tabIndex={selected ? 0 : -1}
+                                                onClick={() => selectPanelTab(tab.id)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                                                    e.preventDefault();
+                                                    const nextIdx = e.key === 'ArrowRight'
+                                                        ? (index + 1) % panelTabs.length
+                                                        : (index - 1 + panelTabs.length) % panelTabs.length;
+                                                    selectPanelTab(panelTabs[nextIdx].id);
+                                                }}
+                                                className={cn(
+                                                    'h-[44px] border-b-2 text-[13.5px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-primary',
+                                                    selected
+                                                        ? 'border-primary text-foreground'
+                                                        : 'border-transparent text-muted-foreground hover:text-foreground',
+                                                )}
+                                            >
+                                                {tab.label}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                {!isDesktopSidePanel && (
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        onClick={closeAllPanels}
+                                        aria-label="Close panel"
+                                        className="size-8 shrink-0 rounded-lg"
+                                    >
+                                        <X className="size-4" aria-hidden="true" />
+                                    </Button>
+                                )}
+                            </div>
+
+                            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                                <Suspense
+                                    fallback={
+                                        <div className="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground">
+                                            Loading…
+                                        </div>
+                                    }
+                                >
+                                    {activePanelTab === 'upnext' ? (
+                                        <QueuePanel embedded />
+                                    ) : activePanelTab === 'history' ? (
+                                        <HistoryPanel embedded />
+                                    ) : (
+                                        <LyricsPanel embedded />
+                                    )}
+                                </Suspense>
+                            </div>
                         </aside>
                     )}
                 </div>
 
-                {/* Player bar */}
-                {currentSong && !isNowPlaying && <PlayerBar />}
-
-                {/* Mobile bottom nav */}
+                {/* Persistent Player bar & Mobile floating bottom nav */}
                 {!isNowPlaying && (
-                    <div className="block md:hidden">
-                        <MobileNav />
+                    <div className="fixed inset-x-0 bottom-0 z-35 flex flex-col items-center bg-transparent pointer-events-none md:static md:block md:w-full md:shrink-0 md:pointer-events-auto">
+                        {currentSong && <PlayerBar />}
+
+                        <div className="relative z-40 block w-full md:hidden">
+                            <MobileNav />
+                        </div>
                     </div>
                 )}
             </div>

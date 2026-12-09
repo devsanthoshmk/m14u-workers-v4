@@ -5,12 +5,13 @@ import type { ProviderBudget } from '../providerBudget.js';
 // Suppress youtubei.js warning logs (set to ERROR level to hide warnings)
 Log.setLevel(Log.Level.ERROR);
 
-export function getClient(budget: ProviderBudget): Promise<Innertube> {
+export function getClient(budget: ProviderBudget, locale?: { lang: string; location: string; visitor_data?: string }): Promise<Innertube> {
   // Session setup can perform I/O. Keep its client and cache in this request.
   return Innertube.create({
     cache: new UniversalCache(false),
     generate_session_locally: true,
     retrieve_player: false,
+    ...locale,
     fetch: budget.fetch
   });
 }

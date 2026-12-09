@@ -35,7 +35,7 @@ import { CSS } from '@dnd-kit/utilities';
 import type { CollisionDetection, DragEndEvent } from '@dnd-kit/core';
 import type { QueueItem } from '@/types/player';
 
-const iconButton = 'inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-white/[0.07] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
+const iconButton = 'inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
 const nowPlayingDropId = 'now-playing-drop';
 const upcomingEndDropId = 'upcoming-end-drop';
 
@@ -128,7 +128,7 @@ export function QueuePanel({
     return (
         <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
             {/* Header */}
-            <header className={cn('flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-3', fullPage && 'sm:px-6 sm:py-5', embedded && 'border-white/6 px-4 py-3')}>
+            <header className={cn('flex shrink-0 items-center justify-between gap-2 px-3 py-3', !embedded && 'border-b border-border/60', fullPage && 'sm:px-6 sm:py-5', embedded && 'px-4 py-2.5')}>
                 <div className="flex min-w-0 items-center gap-2">
                     {fullPage && !embedded && (
                         <button
@@ -167,7 +167,13 @@ export function QueuePanel({
             </header>
 
             {/* Content */}
-            <div ref={scrollRef} className={cn('min-h-0 flex-1 overflow-y-auto scrollbar-thin px-2 pb-4', fullPage && 'sm:px-6')}>
+            <div
+                ref={scrollRef}
+                className={cn(
+                    'min-h-0 flex-1 overflow-y-auto scrollbar-thin px-2 pb-4',
+                    fullPage && 'pb-[max(1rem,var(--mobile-bottom-clearance,0px))] md:pb-4 sm:px-6',
+                )}
+            >
                 {queue.length === 0 ? (
                     <div className="mx-1 mt-4 rounded-xl bg-surface p-4 sm:p-5">
                         <ListMusic className="mb-3 size-6 text-primary" aria-hidden="true" />
@@ -238,12 +244,12 @@ function QueueItemRow({ item, isCurrent = false, isPlayed = false }: { item: Que
         <div
             aria-current={isCurrent ? 'true' : undefined}
             className={cn(
-                'flex min-w-0 items-center gap-2 rounded-lg px-1 py-1 transition-colors sm:px-2',
-                isCurrent ? 'bg-primary/9' : 'hover:bg-white/4'
+                'flex min-w-0 items-center gap-2 rounded-lg border px-1 py-1 transition-colors sm:px-2',
+                isCurrent ? 'border-primary/25 bg-[var(--brand-soft)]' : 'border-transparent hover:bg-surface-hover'
             )}
         >
-            <div className="relative size-9 shrink-0 overflow-hidden rounded-md bg-surface ring-1 ring-white/10 sm:size-10">
-                <TrackArtwork seed={s.id || title} sources={compactTrackArtworkUrls(s, 60)} className="size-full object-cover" lazy />
+            <div className="relative size-9 shrink-0 overflow-hidden rounded-md border border-border bg-surface sm:size-10">
+                <TrackArtwork seed={s.id || title} sources={compactTrackArtworkUrls(s, 60)} className="size-full object-cover" />
             </div>
             <div className="flex-1 min-w-0">
                 <p className={cn('truncate text-sm font-medium', isCurrent ? 'text-primary' : isPlayed ? 'text-secondary-foreground' : 'text-foreground')} title={title}>

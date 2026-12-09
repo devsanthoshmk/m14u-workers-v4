@@ -35,37 +35,7 @@ export default async function(budget: ProviderBudget, id: string) {
     }
   }
 
-  const items = songItems.map((item) => {
-    if (item.is(YTNodes.MusicResponsiveListItem)) {
-      const musicItem = item.as(YTNodes.MusicResponsiveListItem);
-      const album = musicItem.album?.name;
-      const views = musicItem.views?.toString();
-      const subtext = (album || '') + (views ? (album ? ' • ' : '') + views : '');
-
-      let duration = musicItem.duration?.text;
-      if (!duration && musicItem.subtitle) {
-        duration = musicItem.subtitle.runs?.find(r => r.text && /^(\d+:)?\d+:\d+$/.test(r.text))?.text;
-      }
-      if (!duration && musicItem.fixed_columns) {
-        const fixedColumn = musicItem.fixed_columns.find(c => c.is(YTNodes.MusicResponsiveListItemFixedColumn));
-        if (fixedColumn) {
-          duration = fixedColumn.as(YTNodes.MusicResponsiveListItemFixedColumn).title.toString();
-        }
-      }
-
-      return {
-        id: musicItem.id || '',
-        title: musicItem.title || '',
-        author: musicItem.author?.name || musicItem.artists?.[0]?.name || name,
-        authorId: musicItem.author?.channel_id || musicItem.artists?.[0]?.channel_id || id,
-        duration: formatDuration(duration),
-        albumId: musicItem.album?.id || '',
-        type: 'song' as const,
-        subtext
-      };
-    }
-    return null;
-  }).filter((i): i is NonNullable<typeof i> => i !== null);
+  const items = songItems.map(item => artistSongMapper(item, id, name)).filter(item => item !== null);
 
   const albumsSection = artist.sections?.find(s => s.is(YTNodes.MusicCarouselShelf) && s.as(YTNodes.MusicCarouselShelf).header?.is(YTNodes.MusicCarouselShelfBasicHeader) && s.as(YTNodes.MusicCarouselShelf).header?.as(YTNodes.MusicCarouselShelfBasicHeader).title?.text === 'Albums')?.as(YTNodes.MusicCarouselShelf);
   const singlesSection = artist.sections?.find(s => s.is(YTNodes.MusicCarouselShelf) && s.as(YTNodes.MusicCarouselShelf).header?.is(YTNodes.MusicCarouselShelfBasicHeader) && (s.as(YTNodes.MusicCarouselShelf).header?.as(YTNodes.MusicCarouselShelfBasicHeader).title?.text === 'Singles' || s.as(YTNodes.MusicCarouselShelf).header?.as(YTNodes.MusicCarouselShelfBasicHeader).title?.text?.includes('Singles')))?.as(YTNodes.MusicCarouselShelf);
@@ -100,5 +70,36 @@ export default async function(budget: ProviderBudget, id: string) {
     items,
     albums: [...albumList, ...epList],
     type: 'artist' as const
+  };
+}
+
+export function artistSongMapper(item: Helpers.YTNode, id: string, name: string) {
+  if (!item.is(YTNodes.MusicResponsiveListItem)) return null;
+
+  const musicItem = item.as(YTNodes.MusicResponsiveListItem);
+  const album = musicItem.album?.name;
+  const views = musicItem.views?.toString();
+  const subtext = (album || '') + (views ? (album ? ' • ' : '') + views : '');
+
+  let duration = musicItem.duration?.text;
+  if (!duration && musicItem.subtitle) {
+    duration = musicItem.subtitle.runs?.find(r => r.text && /^(\d+:)?\d+:\d+$/.test(r.text))?.text;
+  }
+  if (!duration && musicItem.fixed_columns) {
+    const fixedColumn = musicItem.fixed_columns.find(c => c.is(YTNodes.MusicResponsiveListItemFixedColumn));
+    if (fixedColumn) {
+      duration = fixedColumn.as(YTNodes.MusicResponsiveListItemFixedColumn).title.toString();
+    }
+  }
+
+  return {
+    id: musicItem.id || '',
+    title: musicItem.title || '',
+    author: musicItem.author?.name || musicItem.artists?.[0]?.name || name,
+    authorId: musicItem.author?.channel_id || musicItem.artists?.[0]?.channel_id || id,
+    duration: formatDuration(duration),
+    albumId: musicItem.album?.id || '',
+    type: 'song' as const,
+    subtext
   };
 }

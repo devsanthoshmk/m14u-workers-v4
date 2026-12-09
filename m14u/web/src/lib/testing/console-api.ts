@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { usePlayerStore } from '@/stores/playerStore';
-import { useUIStore } from '@/stores/uiStore';
+import { useUIStore, HOME_FILTER_IDS, resolveTheme, type HomeFilterId, type SavedLibraryTarget, type ThemePreference } from '@/stores/uiStore';
 import { getSuggestionsWithResults, searchWithResults, useSearchStore } from '@/lib/stores/search';
 import { useListStore } from '@/lib/stores/list';
 import type { TrackItem } from '@/types/music';
@@ -15,6 +15,15 @@ import { useListeningPreferences } from '@/stores/listeningPreferences';
 import { normalizeMusicLanguage } from '@/lib/utils/musicLanguage';
 import { playCatalogSelection } from '@/services/catalogPlayback';
 import { useSaavnFallbackStore } from '@/services/jiosaavn/saavnFallback';
+import type { EntityRef, ImportSource, Kind, PageRequest, PlaylistEdit, Ref, RequestContext, SavedRef, SearchRequest, Song, TrackCollectionRef } from '@/services/music';
+import { isKind, isProvider, validId } from '@/services/music/domain';
+
+import type { HomeSectionKey, HomeTarget } from '@/services/music/homeCollections';
+
+const appMusic = async () => (await import('@/services/music/appCollections')).getAppMusicCollections();
+const appPlaylists = async () => (await import('@/services/music/appCollections')).appUserPlaylists;
+const appSavedLibrary = async () => (await import('@/services/music/appCollections')).appSavedLibrary;
+const homeMusic = () => import('@/services/music/homeCollections');
 
 const player = () => usePlayerStore.getState();
 const ui = () => useUIStore.getState();
@@ -44,7 +53,12 @@ async function actAsync<T>(name: string, fn: () => Promise<T>, payload?: unknown
   const start = Date.now();
   try {
     const result = await fn();
-    logEntry({ type: 'ACTION', name, payload, result: result ?? 'ok', duration: Date.now() - start });
+    if (result && typeof result === 'object' && 'ok' in result && result.ok === false && 'error' in result) {
+      const failure = result.error as { message?: string };
+      logEntry({ type: 'ERROR', name, payload, result, error: failure.message ?? 'Command failed', duration: Date.now() - start });
+    } else {
+      logEntry({ type: 'ACTION', name, payload, result: result ?? 'ok', duration: Date.now() - start });
+    }
     return result;
   } catch (e) {
     logEntry({ type: 'ERROR', name, payload, error: errorMessage(e), duration: Date.now() - start });
@@ -133,6 +147,21 @@ const api = {
   },
   globalTopLanguage(language?: string) {
     return this.globalTopFilter(language);
+  },
+  homeFilters(filters?: HomeFilterId[] | HomeFilterId) {
+    return act('homeFilters', () => {
+      const uiState = useUIStore.getState();
+      if (filters !== undefined) {
+        const list = Array.isArray(filters) ? filters : filters ? [filters] : [];
+        for (const item of list) {
+          if (!HOME_FILTER_IDS.includes(item)) {
+            throw new Error(`Unknown home filter: ${String(item)}`);
+          }
+        }
+        uiState.setHomeFilters(list);
+      }
+      return useUIStore.getState().homeFilters;
+    }, filters);
   },
   completeListeningSetup() {
     return act('completeListeningSetup', () => useListeningPreferences.getState().completeSetup());
@@ -333,11 +362,14 @@ const api = {
   panels: {
     toggleQueue() { return act('panels.toggleQueue', () => ui().toggleQueue()); },
     toggleLyrics() { return act('panels.toggleLyrics', () => ui().toggleLyrics()); },
+    toggleHistory() { return act('panels.toggleHistory', () => ui().toggleHistory()); },
     toggleSidebar() { return act('panels.toggleSidebar', () => ui().toggleSidebar()); },
     openQueue() { return act('panels.openQueue', () => ui().setQueueOpen(true)); },
     closeQueue() { return act('panels.closeQueue', () => ui().setQueueOpen(false)); },
     openLyrics() { return act('panels.openLyrics', () => ui().setLyricsOpen(true)); },
     closeLyrics() { return act('panels.closeLyrics', () => ui().setLyricsOpen(false)); },
+    openHistory() { return act('panels.openHistory', () => ui().setHistoryOpen(true)); },
+    closeHistory() { return act('panels.closeHistory', () => ui().setHistoryOpen(false)); },
     setSidebarWidth(width?: number) {
       return act('panels.setSidebarWidth', () => {
         if (width !== undefined) ui().setSidebarWidth(width);
@@ -403,6 +435,94 @@ const api = {
     async channel(id: string) { return actAsync('load.channel', () => list().loadChannel(id), id); },
   },
 
+  theme(preference?: ThemePreference) {
+    return act('theme', () => {
+      if (preference !== undefined) {
+        if (preference !== 'system' && preference !== 'light' && preference !== 'dark') {
+          throw new Error('Theme must be system, light, or dark');
+        }
+        ui().setThemePreference(preference);
+      }
+      const current = ui().themePreference;
+      return { preference: current, resolved: resolveTheme(current) };
+    }, preference);
+  },
+  toggleTheme() {
+    return act('toggleTheme', () => {
+      ui().toggleTheme();
+      const preference = resolveTheme(ui().themePreference);
+      return { preference, resolved: preference };
+    });
+  },
+
+  music: {
+    search<K extends Kind>(input: SearchRequest<K>, context?: RequestContext) {
+      return actAsync('music.search', async () => (await appMusic()).search(input, context), input);
+    },
+    details(ref: EntityRef, page?: PageRequest, context?: RequestContext) {
+      return actAsync('music.details', async () => (await appMusic()).details(ref, page, context), ref);
+    },
+    tracks(ref: TrackCollectionRef, page?: PageRequest, context?: RequestContext) {
+      return actAsync('music.tracks', async () => (await appMusic()).tracks(ref, page, context), { ref, page });
+    },
+    homeBrowse(languages?: string | string[], signal?: AbortSignal) {
+      return actAsync('music.homeBrowse', async () => {
+        const { getHomeBrowseCollections } = await import('@/services/music/appCollections');
+        return getHomeBrowseCollections(languages, signal);
+      }, languages);
+    },
+    homeSection<K extends HomeSectionKey>(key: K, languages = useListeningPreferences.getState().languages, signal?: AbortSignal) {
+      return actAsync('music.homeSection', async () => {
+        const { homeSectionLoaders } = await homeMusic();
+        if (!Object.hasOwn(homeSectionLoaders, key)) throw new Error('Unknown Home section');
+        return homeSectionLoaders[key](languages, signal ?? new AbortController().signal);
+      }, key);
+    },
+    homeSongRef(track: TrackItem) {
+      return actAsync('music.homeSongRef', async () => (await homeMusic()).homeSongRef(track), track?.id);
+    },
+    homeDetails(target: HomeTarget, signal?: AbortSignal) {
+      return actAsync('music.homeDetails', async () => (await homeMusic()).loadHomeSelection(target, signal), target);
+    },
+    homeCover(ref: Ref<'album'> | Ref<'playlist'>, signal?: AbortSignal) {
+      return actAsync('music.homeCover', async () => (await homeMusic()).hydrateHomeCover(ref, signal), ref);
+    },
+    playTracks(tracks: Song[], index = 0) {
+      return actAsync('music.playTracks', async () => (await homeMusic()).playHomeTracks(tracks, index), { index, count: tracks.length });
+    },
+    playlists() {
+      return actAsync('music.playlists', async () => (await appPlaylists()).list());
+    },
+    saved() {
+      return actAsync('music.saved', async () => (await appSavedLibrary()).read());
+    },
+    setSaved(ref: SavedRef, saved: boolean) {
+      return actAsync('music.setSaved', async () => (await appSavedLibrary()).setSaved(ref, saved), { ref, saved });
+    },
+    openSavedDetail(target: SavedLibraryTarget) {
+      return act('music.openSavedDetail', () => {
+        if (target?.kind === 'local' && typeof target.id === 'string' && target.id.trim()) {
+          return ui().openSavedLibraryDetail(target);
+        }
+        if (target?.kind === 'provider') {
+          const ref: Ref | undefined = target.ref;
+          if (ref && isProvider(ref.provider) && isKind(ref.kind) && ref.kind !== 'song' &&
+              validId(ref.provider, ref.kind, ref.id)) return ui().openSavedLibraryDetail(target);
+        }
+        throw new Error('Pass a local playlist ID or a saved playlist, album, or artist reference');
+      }, target);
+    },
+    createPlaylist(name: string) {
+      return actAsync('music.createPlaylist', async () => (await appPlaylists()).create(name), name);
+    },
+    importInto(id: string, source: ImportSource, context?: RequestContext) {
+      return actAsync('music.importInto', async () => (await appMusic()).importInto(id, source, context), { id, source });
+    },
+    editPlaylist(id: string, edit: PlaylistEdit) {
+      return actAsync('music.editPlaylist', async () => (await appPlaylists()).edit(id, edit), { id, edit });
+    },
+  },
+
   // --- Android Fallback ---
   fallback: {
     status() {
@@ -447,7 +567,7 @@ const api = {
   },
   help() {
     const cmds = [
-      'route(path)', 'currentRoute()', 'catalog(provider)', 'catalogSettings(open?)', 'musicLanguage(language?)', 'musicLanguages(languages?)', 'globalTopFilter(language?)', 'completeListeningSetup()', 'search(q, filter?)', 'suggest(q)', 'clearSearch()',
+      'route(path)', 'currentRoute()', 'catalog(provider)', 'catalogSettings(open?)', 'musicLanguage(language?)', 'musicLanguages(languages?)', 'globalTopFilter(language?)', 'homeFilters(filters?)', 'completeListeningSetup()', 'search(q, filter?)', 'suggest(q)', 'clearSearch()',
       'play(songOrIndex?)', 'playSearchResult(index)', 'playAlternative(index)', 'pause()', 'toggle()', 'next()', 'prev()', 'seek(s)', 'nowPlaying()',
       'volume(level?)', 'mute()', 'unmute()', 'toggleMute()',
       'queue.list()', 'queue.add(song)', 'queue.addNext(song)', 'queue.remove(i)', 'queue.clear()',
@@ -456,8 +576,9 @@ const api = {
       'favorites.list()', 'favorites.toggle(song)', 'favorites.isFav(id)', 'favorites.playAll()',
       'favorites.shufflePlay()', 'favorites.count()',
       'history()', 'removeFromHistory(id)',
-      'panels.toggleQueue()', 'panels.toggleLyrics()', 'panels.toggleSidebar()',
+      'panels.toggleQueue()', 'panels.toggleLyrics()', 'panels.toggleHistory()', 'panels.toggleSidebar()',
       'panels.openQueue()', 'panels.closeQueue()', 'panels.openLyrics()', 'panels.closeLyrics()',
+      'panels.openHistory()', 'panels.closeHistory()',
       'panels.setSidebarWidth(w?)', 'panels.setRightPanelWidth(w?)', 'panels.resetWidths()', 'panels.state()',
       'wait.forPlaybackStart()', 'wait.forPlaybackPause()', 'wait.forRoute(path)',
       'wait.forResults()', 'wait.forQueueLength(n)', 'wait.forTime(s)', 'wait.forBuffering()',
@@ -469,8 +590,13 @@ const api = {
       'highlight(sel, label?)', 'highlightButton(text)', 'clearHighlights()',
       'state.player()', 'state.ui()', 'state.search()', 'state.list()',
       'load.album(id)', 'load.artist(id)', 'load.playlist(id, all?)', 'load.channel(id)',
+      'music.search(input, context?)', 'music.details(ref, page?, context?)', 'music.tracks(ref, page?, context?)',
+      'music.homeBrowse(languages?, signal?)', 'music.homeSection(key, languages?, signal?)',
+      'music.homeSongRef(track)', 'music.homeDetails(target, signal?)', 'music.homeCover(ref, signal?)', 'music.playTracks(tracks, index?)',
+      'music.playlists()', 'music.saved()', 'music.setSaved(ref, saved)', 'music.openSavedDetail(target)', 'music.createPlaylist(name)',
+      'music.importInto(id, source, context?)', 'music.editPlaylist(id, edit)',
       'fallback.status()', 'fallback.retryYouTube()', 'fallback.setEnabled(enabled)', 'fallback.reset()',
-      'diagnostics()', 'help()', 'version()',
+      'theme(preference?)', 'toggleTheme()', 'diagnostics()', 'help()', 'version()',
     ];
     console.log('%cm14u Console API', 'font-size:16px;font-weight:bold;color:#ff3b6b');
     console.log('Commands:', cmds.join('\n  m14u.'));

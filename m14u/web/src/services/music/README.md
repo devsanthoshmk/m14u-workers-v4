@@ -1,0 +1,105 @@
+# Music gateway
+
+The gateway provides typed search, metadata, lyrics, recommendations, playback resolution, and local library operations. Home and the console share the [app composition](appCollections.ts) and [Home services](homeCollections.ts). The shared gateway also accepts injected provider, storage, playback, and platform policy adapters. For the system context, see the [music gateway guide](../../../../../docs/MUSIC-GATEWAY.md).
+
+## Construct a gateway
+
+Construct this at the application boundary, where browser or Android capabilities are available. The public exports are in [index.ts](index.ts). The application-specific helpers live in [appAdapters.ts](appAdapters.ts).
+
+```ts
+import {
+  createHttpMusicGateway, createIndexedDbLibrary, jsonFetchTransport, webMusicPolicy,
+} from '@/services/music';
+import { appMusicOrigins, createAppPlaybackPort } from '@/services/music/appAdapters';
+
+const music = createHttpMusicGateway({
+  policy: webMusicPolicy,
+  origins: appMusicOrigins(),
+  transport: jsonFetchTransport(globalThis.fetch.bind(globalThis)),
+  repository: createIndexedDbLibrary(globalThis.indexedDB),
+  playback: createAppPlaybackPort(),
+  cache: {}, // Optional per-provider TTL cache and shared in-flight requests.
+});
+
+const controller = new AbortController();
+const request = { query: 'Tamil acoustic', kind: 'song' } as const;
+const first = await music.search(request, { signal: controller.signal });
+if (first.ok && first.data.nextCursor) {
+  const next = await music.search(
+    { ...request, cursor: first.data.nextCursor },
+    { signal: controller.signal },
+  );
+  // Use next.data only when next.ok is true.
+}
+```
+
+Use `androidMusicPolicy` for the Android default and pass native capabilities to `createAppPlaybackPort` at composition. A caller can supply an explicit policy to allow both providers and opt into the existing Android JioSaavn fallback. The playback port delegates to the existing resolver, which still checks Android fallback access and chooses the native reference when available. Device playback and queue ownership stay with the existing player and Android service. You can also use `createMusicGateway` with your own provider adapters, an async repository and an optional playback port.
+
+## Provider contracts
+
+| Operations | JioSaavn | YouTube |
+| --- | --- | --- |
+| Search by kind | Songs, albums, artists, playlists | Songs, albums, artists, playlists |
+| Details | Song, album, artist, playlist | Song, album, artist, playlist |
+| Track pages | Playlist and artist cursors, album track snapshot | Playlist and artist cursors, album track snapshot |
+| Recommendations | Provider suggestions | Up next |
+| Lyrics | Provider lyrics | Typed unsupported result |
+| Playback | Injected resolver; existing app adapter returns same-provider audio candidates | Injected resolver; existing Android adapter can return a native reference |
+
+YouTube song details expose basic video metadata. The uploader appears as a credit without an artist reference. YouTube single-song lookup uses public oEmbed metadata and may have no duration or music-artist identity; its author is an uploader credit. Search and artist or playlist paging return a single provider page. YouTube playlist details return metadata and track rows from one paged YouTube Music request. Each continuation returns the same playlist name, artwork and provider count when available. The gateway uses provider-sized pages on YouTube and for JioSaavn artist songs. The optional `limit` applies to JioSaavn search and playlist requests. YouTube paging accepts `locale.language` and `locale.region`, defaulting to `en` and `US`. The JioSaavn endpoints use their own locale behavior.
+
+Each reference consists of a provider, an entity kind and a raw provider ID. Continue with the exact original search or entity, provider and applicable page parameters. Cursors bind to the originating API and request. Keeping a continuation on its origin preserves page consistency during an outage. To switch origins after a continuation fails, start a new traversal. Initial JioSaavn metadata requests try Vercel and then the Worker on transient failure, malformed responses or an unavailable route. Entity-specific missing responses are terminal. The transport never reissues a request to a different provider. Each attempt and operation has a deadline and accepts cancellation. A rate-limit error retains `Retry-After` when available.
+
+`pageCount` is the number of normalized rows returned. `total` describes the provider's collection or result estimate, when present. It can include unavailable rows. `complete` means the provider reports exhaustion. Older JioSaavn builds without pagination metadata return an unknown page boundary and no continuation. Playlists preserve duplicate occurrences. Search-backed discovery builds a query from a requested language and mood and returns that strategy alongside the candidate page. Language and mood terms alone do not establish track-level labels.
+
+Use `getSelectedArtistSongs` to interleave one page per selected artist, with at most three requests in flight. Its continuation tracks each source separately and retains failed positions for retry. Callers receive per-artist failures with any successful candidate rows.
+
+## Local library
+
+The IndexedDB adapter opens a versioned database on first use. A read-write transaction updates the snapshot atomically, including ordered collection occurrences, liked songs, saved album/artist/playlist references and listening history. Existing player-store data requires a separate migration. A storage failure returns a typed result. A composition root can substitute any repository that implements atomic `update`.
+
+Filters operate on supplied candidates. They combine likes, collection membership, listening history, artist credits and known language. Selected artists match any listed reference. A filtered page keeps the supplied continuation and has no filtered total. `library.mix` returns a bounded, deduplicated list in input order. Save a mix with `saveCollection` when a persistent snapshot is wanted.
+
+Run `pnpm test:music`, `pnpm typecheck` and `pnpm lint` from [m14u](../../../../README.md). The offline gateway tests inject transport and repository fixtures.
+
+## Boundary validation
+
+Nonempty pages whose rows are all invalid return `invalid-response` and can trigger initial same-provider origin failover; valid empty pages remain successful. Dropping some rows preserves known source exhaustion, while stalled continuation remains unknown. JioSaavn search clamps requested limits to an effective 40 rows; follow the returned cursor rather than constructing page numbers.
+
+Local snapshots are validated before reads and updates. Corrupt data returns `storage` without overwrite; older snapshots missing `saved` default to an empty list. History keeps the latest 10,000 appended entries. The playback boundary lazily loads the existing application resolver and filters malformed, non-HTTPS and non-audio candidates. Known unsupported-format and timeout categories are retained without exposing raw resolver messages.
+
+YouTube opt-in song pages retain all linked artist credits so local artist filters can match any credited artist, including collaborators beyond the first credit.
+
+
+## Home and user playlists
+
+- `getAppMusicCollections()` captures the active catalog for an operation. Use `search({ kind, query, cursor? })` for typed song, artist, album, and provider playlist candidates. Use `details(ref)` for provider metadata and a cover descriptor, and `tracks(ref, page?)` to read collection or artist songs. Pass the same reference and request parameters with every continuation. The app uses the existing Worker and JioSaavn Vercel → Worker metadata paths.
+- `getHomeBrowseCollections(languages?, signal?)` projects the existing rollout-gated website browse data into typed chart, featured playlist, mood, and genre lanes. It defaults to listening preferences. Album, artist, and song candidates can be loaded with typed search. Typed metadata follows JioSaavn web, YouTube Android, and active Android F3 fallback. Open Audio retains its existing app services.
+- `entityArtwork` describes round artist images and square song images. Albums and playlists use a square 2×2 grid in row-major order from the first four ordered song occurrences, including repeated tracks. A track with missing artwork keeps its slot with a null URL. Unfilled slots are `empty` after confirmed exhaustion, `pending` when details or continuation are available, and `unknown` when exhaustion or source order cannot be established. If a page omitted rows, the cover positions are `unknown`. Provider collection artwork remains available as entity metadata. Detail covers use the first page only. A caller can pass a known ordered prefix to `collectionArtwork` if it has already loaded more rows. Building a cover performs zero extra track requests.
+- `appUserPlaylists` lists, creates, and edits local playlists through the existing `m14u-music-gateway` IndexedDB repository. Each playlist and track occurrence has its own stable local ID. Remove and move target occurrence IDs. Moving before `null` appends the occurrence. Existing app favorites, queue, listening history, and legacy list state retain their current storage and ownership. Local playlists remain usable across catalog changes on the same storage origin.
+- `importInto(id, source, { signal? })` accepts a provider-qualified song, album, or provider playlist reference. It reads the full source before making one atomic append to the latest destination. It skips songs already present by provider and song ID, including earlier duplicates in the same import, and preserves the first-seen source order of added songs. Existing duplicates stay intact. Success reports `added` and `skipped`. Importing the same source again can safely produce zero additions.
+- Imports have a 45-second fetch budget and stop at 25 pages or 2,500 normalized rows. A source failure, lost row, changed exact total, stalled cursor, unknown exhaustion, or cancellation before commit leaves the playlist untouched. Source failures retain their typed error and report `progress.loadedCount` and the cursor of the affected page, or the next page when stopped at the page cap. A retry starts a fresh traversal. Cancellation remains effective through IndexedDB transaction commit.
+- JioSaavn albums require the reported count to match the returned row count. YouTube albums use `/api/album?trackContract=gateway-v1` to confirm the existing album track snapshot. An older origin or truncated album without a supported continuation can provide details and preview rows, but cannot complete an import. Provider playlists use their own cursor endpoints.
+
+Use [the console quick reference](../../../../../docs/CONSOLE-API.md#music-collections) for runnable commands.
+
+
+## Saved library
+
+- `appSavedLibrary.read()` reads `{ saved, playlists }` from a single IndexedDB snapshot. Saved provider playlists, albums, and artists have provider-qualified references. Local playlists retain their ID, track occurrences, and cover. Reading this snapshot needs no provider requests.
+- `appSavedLibrary.setSaved(ref, saved)` writes membership in one transaction. Saving an existing reference preserves its position. Saving and removing work across catalog modes. Song Favorites remain in the player store.
+- `appSavedLibrary.subscribe(listener)` and `revision()` share change notifications with `appUserPlaylists`. Successful save, unsave, create, edit, and import operations notify subscribers after commit in the current app instance.
+- `appSavedLibrary.hydrate(refs, { signal })` resolves up to 12 references in input order, with up to three detail requests in flight. Each row keeps its original reference and typed result, including unsupported providers and unavailable entities. The caller can abort stale requests or hydrate another slice. Hydration performs no storage writes.
+
+## Home adoption
+
+[The Home hook](../../hooks/useHomeCollections.ts) owns lane requests, cover scheduling, selected detail, continuation, ordered playback, and mutation refresh. Pass the route's `active` flag and set `loadSongs: false` when existing Home song discovery already supplies the rendered shelf.
+
+The desktop shell uses the same hook with `loadSections: false` to open saved details from any route. This mode loads the local playlist list for the sheet's import controls and skips discovery requests, mix updates, and lane cover hydration.
+
+- The lanes are typed songs, artists, albums, provider playlists, charts, mood and genre categories, generated mixes, and local playlists. JioSaavn playlist discovery uses the gated featured and chart feeds with typed search fallback. Chart, mood, and genre groups share the browse request. Browse errors leave the independently loaded artist, album, song, and local lanes available. Artist and album lanes are search-backed candidates. Open Audio retains its existing song discovery and reports unsupported typed provider lanes. Local playlists load independently in every mode.
+- Settled lanes and loaded covers survive a warm Home reveal for the same catalog and languages. Hide cancels in-flight lanes, details, covers, and uncommitted Home imports. Reveal resumes interrupted lanes and previously requested covers. The mounted Home keeps its legacy scroll-readiness prerequisites. Each auxiliary lane has its own empty, unsupported, and retry state.
+- Visible cards may hydrate two covers concurrently. Each cover traverses at most two track pages and stops as soon as four known positions are available. JioSaavn playlist covers request four rows per page. The provider controls album snapshot size and YouTube page size.
+- Selection uses provider detail and track routes or the local library. Failed Load more keeps existing rows and the cursor for retry. Playback uses the loaded song rows in order and retains the player store's queue policy, including web JioSaavn deduplication. Cross-provider local playlists remain readable and editable, and playback reports unsupported when their selected rows cannot be queued on the active device.
+- Generated mixes use `library.mix` on up to 100 recent history rows from the active provider and return up to 25 distinct songs in history order. The mix refreshes when history changes, stays empty without eligible tracks, and does not create a saved playlist. `homeSongRef` converts existing shelf tracks into validated references under the current catalog policy.
+- Playlist creation, edits, and completed imports refresh the local lane and active local detail. Existing player queues, favorites, and history keep their storage ownership.

@@ -1055,3 +1055,102 @@ test('podcast endpoints resolve show and episode tokens without exposing media f
   assert.equal((await router.handle({ url: '/api/podcasts/show?token=missing' })).status, 404);
   assert.equal((await router.handle({ url: '/api/podcasts/show?token=show-token&season=0' })).status, 400);
 });
+
+test('catalog pages preserve provider totals and expose route-specific continuation', async () => {
+  const calls = [];
+  const track = { id: 'track1', type: 'song', title: 'Track' };
+  const router = createRouter({
+    extendedCatalog: true,
+    fetch: async (url) => {
+      const params = new URL(url).searchParams;
+      const operation = params.get('__call');
+      calls.push([operation, params.get('p') ?? params.get('page'), params.get('n')]);
+      switch (operation) {
+        case 'playlist.getDetails':
+        case 'webapi.get': {
+          const id = params.get('listid') ?? params.get('token');
+          const counts = { mix: '5', empty: 0, unknown: '', invalid: -1 };
+          const list = id === 'empty' ? [] : [track, { ...track, id: 'track2' }];
+          return jsonResponse({ id, title: 'Playlist', list_count: counts[id], list });
+        }
+        case 'search.getResults':
+        case 'search.getAlbumResults':
+        case 'search.getArtistResults':
+        case 'search.getPlaylistResults':
+          return jsonResponse({ start: '-1', results: [track] });
+        case 'artist.getArtistMoreSong':
+          return jsonResponse({ topSongs: { total: '30', last_page: false, songs: [track] } });
+        case 'artist.getArtistMoreAlbum':
+          return jsonResponse({ topAlbums: { total: '30', last_page: true, albums: [] } });
+        default:
+          throw new Error(operation);
+      }
+    },
+  });
+  const get = async (url) => {
+    const response = await router.handle({ url });
+    assert.equal(response.status, 200, url);
+    return JSON.parse(response.body);
+  };
+  const first = await get('/api/playlists?id=mix&limit=1');
+  assert.equal(first.data.songCount, 5);
+  assert.equal(first.data.songs.length, 1);
+  assert.deepEqual(first.meta.pagination, { page: 0, limit: 1, returnedCount: 1, total: 5, hasMore: true, nextPage: 2 });
+  const link = 'https://www.jiosaavn.com/featured/my-mix/mix';
+  const last = await get(`/api/playlists?link=${link}&limit=2&page=3&format=normalized`);
+  assert.equal(last.meta.entitiesDecoded, true);
+  assert.deepEqual(last.meta.pagination, { page: 3, limit: 2, returnedCount: 2, total: 5, hasMore: false, nextPage: null });
+  assert.deepEqual(calls.slice(0, 2), [['playlist.getDetails', '0', '1'], ['webapi.get', '3', '2']]);
+
+  const empty = await get('/api/playlists?id=empty');
+  assert.equal(empty.data.songCount, 0);
+  assert.deepEqual(empty.meta.pagination, { page: 0, limit: 10, returnedCount: 0, total: 0, hasMore: false, nextPage: null });
+  for (const id of ['unknown', 'invalid']) {
+    const unknown = await get(`/api/playlists?id=${id}`);
+    assert.equal(unknown.data.songCount, null);
+    assert.deepEqual(unknown.meta.pagination, { page: 0, limit: 10, returnedCount: 2, total: null, hasMore: null, nextPage: 2 });
+  }
+
+  for (const kind of ['songs', 'albums', 'artists', 'playlists']) {
+    const search = await get(`/api/search/${kind}?query=track&page=2&limit=3&format=normalized`);
+    assert.equal(search.data.total, 0);
+    assert.deepEqual(search.meta.pagination, { page: 2, limit: 3, returnedCount: 1, total: null, hasMore: null, nextPage: 3 });
+  }
+  const songs = await get('/api/artists/artist1/songs?page=0');
+  assert.deepEqual(songs.meta.pagination, { page: 0, limit: null, returnedCount: 1, total: 30, hasMore: true, nextPage: 1 });
+  const albums = await get('/api/artists/artist1/albums?page=3');
+  assert.deepEqual(albums.meta.pagination, { page: 3, limit: null, returnedCount: 0, total: 30, hasMore: false, nextPage: null });
+  assert.equal((await get('/api/artists/artist1/songs?page=1000')).meta.pagination.nextPage, null);
+
+  const callCount = calls.length;
+  for (const url of [
+    '/api/search/songs?query=track&page=-1',
+    '/api/search/albums?query=track&page=1001',
+    '/api/playlists?id=mix&page=0&page=1',
+    '/api/artists/artist1/songs?page=1.5',
+  ]) {
+    assert.equal((await router.handle({ url })).status, 400);
+  }
+  assert.equal(calls.length, callCount);
+});
+
+test('oversized typed search requests use one supported 40-row pagination window', async () => {
+  const requests = [];
+  const router = createRouter({ extendedCatalog: true, fetch: async url => {
+    const params = new URL(url).searchParams;
+    requests.push({ operation: params.get('__call'), n: params.get('n'), p: params.get('p') });
+    return jsonResponse({ total: 100, start: 1, results: [{ id: 'track1', type: 'song', title: 'Track' }] });
+  } });
+  for (const kind of ['songs', 'albums', 'artists', 'playlists']) {
+    const response = await router.handle({ url: `/api/search/${kind}?query=test&limit=100&page=0&pagination=gateway-v1` });
+    assert.equal(response.status, 200);
+    const body = JSON.parse(response.body);
+    assert.equal(body.meta.pagination.limit, 40);
+    assert.equal(body.meta.pagination.nextPage, 2);
+    assert.equal(requests.at(-1).n, '40');
+    const legacy = await router.handle({ url: `/api/search/${kind}?query=test&limit=100&page=2` });
+    assert.equal(legacy.status, 200);
+    assert.equal(requests.at(-1).n, '100');
+    assert.equal(requests.at(-1).p, '2');
+  }
+});

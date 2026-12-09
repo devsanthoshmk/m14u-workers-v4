@@ -4,6 +4,7 @@ Read the relevant docs below and the nearest local `AGENTS.md` / `README.md` **b
 
 - **Navigation:** Use the [system guide](../docs/README.md) to locate a subsystem. Apply its local `AGENTS.md` when editing that folder.
 - **Architecture:** Read [the architecture guide](../docs/ARCHITECTURE.md) when changing routes, state ownership, the catalog API, or playback. Trace catalog metadata and stream resolution separately.
+- **Music gateway:** Read [the gateway guide](../docs/MUSIC-GATEWAY.md) and [client contracts](web/src/services/music/README.md) before changing Home entity data, playlist imports, gateway provider routes, or local library persistence. Verify gateway changes with `pnpm test:music`, lint and typecheck; keep UI adoption a separate change.
 - **Android:** Read [the Android guide](../docs/CAPACITOR.md) for bridge contracts, APK builds, or media-session behavior. Keep TypeScript and Kotlin plugin contracts in sync. Check both browser and native paths when changing queue or transport behavior.
 - **Resolver:** Read [live resolver setup](../docs/LIVE-RESOLVER-SETUP.md) when changing bundle signing, delivery, or fallback.
 - **Setup:** Read [setup](../docs/SETUP.md) when changing build-time variables, local API routing, or deployments. Use the [JioSaavn guide](../docs/jiosaavn/README.md) to distinguish the metadata and audio services before changing either.

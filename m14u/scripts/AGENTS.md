@@ -1,6 +1,7 @@
 # Build and update scripts
 
 - `android-update.sh` installs on and launches an attached USB device (supporting `--local [PORT]` for Vite loopback debugging). Use `pnpm android:build` for build-only verification.
+- **Music gateway:** Keep `music-*.test.mjs` offline with injected provider/storage fixtures. Run them with `pnpm test:music`; see [gateway contracts](../web/src/services/music/README.md) for ownership and partial-result semantics.
 - **Resolver:** Read [live resolver setup](../../docs/LIVE-RESOLVER-SETUP.md) before changing the resolver entries, builder, or staging script.
 - **JioSaavn CI & diagnostics:**
   - Keep [`ci/detect-targets.mjs`](ci/detect-targets.mjs) NUL-safe, conservative on missing/zero base SHAs, and strictly enforcing `JIOSAAVN_MIGRATION_MODE` (`prepare` -> `render-cutover` -> `vercel-cutover` -> `unified`) and `--check-main-freshness`.

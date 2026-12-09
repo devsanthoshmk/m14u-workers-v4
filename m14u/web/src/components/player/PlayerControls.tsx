@@ -1,17 +1,13 @@
 /**
- * PlayerControls — Reimagined tactile playback controls.
- * Features:
- * - 'tactile': The 3 prominent tactile squircle buttons flanked by Shuffle and Repeat
- * - 'full': Wide circular transport deck
- * - 'compact': Minimalist player-bar cluster
+ * PlayerControls — Tactile and compact playback transport controls.
+ * Built on shared Button primitives and lucide-react icons for consistent alignment.
  */
 
+import { Button } from '@/components/ui/button';
 import { usePlayerStore } from '@/stores/playerStore';
-import { Shuffle, SkipBack, SkipForward, Repeat, Repeat1, Loader2 } from 'lucide-react';
+import { Shuffle, SkipBack, SkipForward, Repeat, Repeat1, Loader2, Play, Pause } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { RepeatMode } from '@/types/player';
-
-const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
 
 export function PlayerControls({
     layout = 'compact',
@@ -45,92 +41,81 @@ export function PlayerControls({
                 aria-label="Playback controls"
                 className="flex items-center justify-between w-full max-w-sm mx-auto select-none gap-2 sm:gap-3"
             >
-                {/* Shuffle */}
-                <button
+                <Button
                     type="button"
+                    variant="ghost"
+                    size="icon"
                     onClick={toggleShuffle}
                     className={cn(
-                        'relative size-10 grid place-items-center rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/6 active:scale-95',
-                        isShuffled && 'text-amber-400'
+                        'relative size-10 rounded-full',
+                        isShuffled && 'text-primary hover:text-primary',
                     )}
                     title={isShuffled ? 'Shuffle on' : 'Shuffle off'}
                     aria-label="Shuffle"
                     aria-pressed={isShuffled}
                 >
-                    <Shuffle className="size-4.5" />
+                    <Shuffle className="size-[18px]" aria-hidden="true" />
                     {isShuffled && (
-                        <span className="absolute bottom-1 size-1 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]" />
+                        <span className="absolute bottom-1 size-1 rounded-full bg-primary" />
                     )}
-                </button>
+                </Button>
 
-                {/* Previous squircle */}
-                <button
+                <Button
                     type="button"
+                    variant="outline"
                     onClick={previous}
-                    className={cn(
-                        'flex-1 h-14 sm:h-16 max-w-[88px] grid place-items-center rounded-2xl bg-white/8 hover:bg-white/[0.14] active:scale-95 text-foreground transition-all shadow-md border border-white/5',
-                        focus
-                    )}
+                    className="flex-1 h-14 sm:h-16 max-w-[88px] rounded-2xl active:scale-95"
                     title="Previous track"
                     aria-label="Previous track"
                 >
-                    <SkipBack className="size-6" fill="currentColor" />
-                </button>
+                    <SkipBack className="size-6" fill="currentColor" aria-hidden="true" />
+                </Button>
 
-                {/* Center Play/Pause luminous amber squircle */}
-                <button
+                <Button
                     type="button"
                     onClick={togglePlay}
-                    className={cn(
-                        'flex-1 h-14 sm:h-16 max-w-[110px] grid place-items-center rounded-2xl text-neutral-950 font-bold',
-                        'bg-linear-to-br from-amber-300 via-amber-400 to-amber-500',
-                        'shadow-[0_0_24px_rgba(245,158,11,0.45)] hover:shadow-[0_0_36px_rgba(245,158,11,0.65)]',
-                        'ring-1 ring-white/35 hover:scale-105 active:scale-95 transition-all duration-200',
-                        focus
-                    )}
+                    className="flex-1 h-14 sm:h-16 max-w-[110px] rounded-2xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground shadow-md hover:scale-[1.03] active:scale-95 transition-all duration-150"
                     title={playLabel}
                     aria-label={playLabel}
                     aria-busy={isBuffering}
                 >
                     {isBuffering ? (
-                        <Loader2 className="size-7 animate-spin text-neutral-950" />
+                        <Loader2 className="size-7 animate-spin" aria-hidden="true" />
                     ) : isPlaying ? (
-                        <PauseIcon size={26} />
+                        <Pause className="size-6" fill="currentColor" aria-hidden="true" />
                     ) : (
-                        <PlayIcon size={26} />
+                        <Play className="size-6 translate-x-[1px]" fill="currentColor" aria-hidden="true" />
                     )}
-                </button>
+                </Button>
 
-                {/* Next squircle */}
-                <button
+                <Button
                     type="button"
+                    variant="outline"
                     onClick={next}
-                    className={cn(
-                        'flex-1 h-14 sm:h-16 max-w-[88px] grid place-items-center rounded-2xl bg-white/8 hover:bg-white/[0.14] active:scale-95 text-foreground transition-all shadow-md border border-white/5',
-                        focus
-                    )}
+                    className="flex-1 h-14 sm:h-16 max-w-[88px] rounded-2xl active:scale-95"
                     title="Next track"
                     aria-label="Next track"
                 >
-                    <SkipForward className="size-6" fill="currentColor" />
-                </button>
+                    <SkipForward className="size-6" fill="currentColor" aria-hidden="true" />
+                </Button>
 
-                {/* Repeat */}
-                <button
+                <Button
                     type="button"
+                    variant="ghost"
+                    size="icon"
                     onClick={cycleRepeat}
                     className={cn(
-                        'relative size-10 grid place-items-center rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/6 active:scale-95',
-                        repeatMode !== 'off' && 'text-amber-400'
+                        'relative size-10 rounded-full',
+                        repeatMode !== 'off' && 'text-primary hover:text-primary',
                     )}
                     title={`Repeat: ${repeatLabel}`}
                     aria-label={`Repeat: ${repeatLabel}`}
                 >
-                    <RepeatIcon className="size-4.5" />
+                    <RepeatIcon className="size-[18px]" aria-hidden="true" />
                     {repeatMode !== 'off' && (
-                        <span className="absolute bottom-1 size-1 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]" />
+                        <span className="absolute bottom-1 size-1 rounded-full bg-primary" />
                     )}
-                </button>
+                </Button>
             </div>
         );
     }
@@ -143,119 +128,98 @@ export function PlayerControls({
             aria-label="Playback controls"
             className={cn(
                 'flex items-center select-none',
-                full ? 'justify-between w-full max-w-[320px] mx-auto gap-2' : 'gap-2 md:gap-3'
+                full ? 'justify-between w-full max-w-[320px] mx-auto gap-2' : 'gap-1.5 lg:gap-2.5',
             )}
         >
-            {/* Shuffle */}
-            <button
+            <Button
                 type="button"
+                variant="ghost"
+                size="icon"
                 onClick={toggleShuffle}
                 className={cn(
-                    'relative grid shrink-0 place-items-center rounded-full transition-all duration-200',
-                    full ? 'size-11 hover:bg-white/8' : 'p-2 hover:bg-white/6',
-                    isShuffled ? 'text-amber-400' : 'text-muted-foreground hover:text-foreground',
-                    focus
+                    'relative shrink-0 rounded-full',
+                    full ? 'size-11' : 'size-8',
+                    isShuffled && 'text-primary hover:text-primary',
                 )}
                 title={isShuffled ? 'Shuffle on' : 'Shuffle off'}
                 aria-label="Shuffle"
                 aria-pressed={isShuffled}
             >
-                <Shuffle className={full ? 'size-5' : 'size-4'} />
+                <Shuffle className={full ? 'size-5' : 'size-4'} aria-hidden="true" />
                 {isShuffled && (
-                    <span className="absolute bottom-1.5 size-1 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]" />
+                    <span className="absolute bottom-1 size-1 rounded-full bg-primary" />
                 )}
-            </button>
+            </Button>
 
-            {/* Previous */}
-            <button
+            <Button
                 type="button"
+                variant="outline"
+                size="icon"
                 onClick={previous}
                 className={cn(
-                    'grid shrink-0 place-items-center rounded-full text-foreground/90 hover:text-foreground transition-all duration-200 active:scale-90',
-                    full ? 'size-12 hover:bg-white/8' : 'p-2 hover:bg-white/6',
-                    focus
+                    'shrink-0 rounded-full active:scale-95 shadow-none',
+                    full ? 'size-12' : 'size-9',
                 )}
                 title="Previous track"
                 aria-label="Previous track"
             >
-                <SkipBack className={full ? 'size-6' : 'size-5'} fill="currentColor" />
-            </button>
+                <SkipBack className={full ? 'size-5' : 'size-4'} fill="currentColor" aria-hidden="true" />
+            </Button>
 
-            {/* Play/Pause */}
-            <button
+            <Button
                 type="button"
+                size="icon"
                 onClick={togglePlay}
                 className={cn(
-                    'relative grid shrink-0 place-items-center rounded-full text-neutral-950 font-bold',
-                    'bg-linear-to-br from-amber-300 via-amber-400 to-amber-500',
-                    'shadow-[0_0_24px_rgba(245,158,11,0.45)] hover:shadow-[0_0_36px_rgba(245,158,11,0.65)]',
-                    'ring-1 ring-white/35 hover:scale-105 active:scale-95 transition-all duration-200',
-                    full ? 'size-16' : 'size-11 shadow-[0_0_16px_rgba(245,158,11,0.35)]',
-                    focus
+                    'relative shrink-0 rounded-full bg-foreground text-background hover:bg-primary hover:text-primary-foreground active:scale-95 shadow-none transition-all duration-150',
+                    full ? 'size-16 shadow-md' : 'size-10',
                 )}
                 title={playLabel}
                 aria-label={playLabel}
                 aria-busy={isBuffering}
             >
                 {isBuffering ? (
-                    <Loader2 className={cn('motion-safe:animate-spin text-neutral-950', full ? 'size-7' : 'size-5')} />
+                    <Loader2 className={cn('motion-safe:animate-spin', full ? 'size-7' : 'size-5')} aria-hidden="true" />
                 ) : isPlaying ? (
-                    <PauseIcon size={full ? 24 : 18} />
+                    <Pause className={full ? 'size-6' : 'size-[18px]'} fill="currentColor" aria-hidden="true" />
                 ) : (
-                    <PlayIcon size={full ? 24 : 18} />
+                    <Play className={cn('translate-x-[1px]', full ? 'size-6' : 'size-[18px]')} fill="currentColor" aria-hidden="true" />
                 )}
-            </button>
+            </Button>
 
-            {/* Next */}
-            <button
+            <Button
                 type="button"
+                variant="outline"
+                size="icon"
                 onClick={next}
                 className={cn(
-                    'grid shrink-0 place-items-center rounded-full text-foreground/90 hover:text-foreground transition-all duration-200 active:scale-90',
-                    full ? 'size-12 hover:bg-white/8' : 'p-2 hover:bg-white/6',
-                    focus
+                    'shrink-0 rounded-full active:scale-95 shadow-none',
+                    full ? 'size-12' : 'size-9',
                 )}
                 title="Next track"
                 aria-label="Next track"
             >
-                <SkipForward className={full ? 'size-6' : 'size-5'} fill="currentColor" />
-            </button>
+                <SkipForward className={full ? 'size-5' : 'size-4'} fill="currentColor" aria-hidden="true" />
+            </Button>
 
-            {/* Repeat */}
-            <button
+            <Button
                 type="button"
+                variant="ghost"
+                size="icon"
                 onClick={cycleRepeat}
                 className={cn(
-                    'relative grid shrink-0 place-items-center rounded-full transition-all duration-200',
-                    full ? 'size-11 hover:bg-white/8' : 'p-2 hover:bg-white/6',
-                    repeatMode !== 'off' ? 'text-amber-400' : 'text-muted-foreground hover:text-foreground',
-                    focus
+                    'relative shrink-0 rounded-full',
+                    full ? 'size-11' : 'size-8',
+                    repeatMode !== 'off' && 'text-primary hover:text-primary',
                 )}
                 title={`Repeat: ${repeatLabel}`}
                 aria-label={`Repeat: ${repeatLabel}`}
             >
-                <RepeatIcon className={full ? 'size-5' : 'size-4'} />
+                <RepeatIcon className={full ? 'size-5' : 'size-4'} aria-hidden="true" />
                 {repeatMode !== 'off' && (
-                    <span className="absolute bottom-1.5 size-1 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]" />
+                    <span className="absolute bottom-1 size-1 rounded-full bg-primary" />
                 )}
-            </button>
+            </Button>
         </div>
-    );
-}
-
-function PlayIcon({ size = 20 }: { size?: number }) {
-    return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className="translate-x-0.5">
-            <path d="M8 5v14l11-7z" />
-        </svg>
-    );
-}
-
-function PauseIcon({ size = 20 }: { size?: number }) {
-    return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
-            <rect x="6" y="4" width="4" height="16" rx="1.5" />
-            <rect x="14" y="4" width="4" height="16" rx="1.5" />
-        </svg>
     );
 }

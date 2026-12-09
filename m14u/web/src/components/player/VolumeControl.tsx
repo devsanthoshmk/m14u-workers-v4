@@ -27,25 +27,32 @@ export function VolumeControl() {
     return (
         <div className="flex items-center gap-1 group">
             <button
+                type="button"
                 onClick={toggleMute}
-                className="p-2 rounded-full text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-all"
+                aria-label={isMuted || effectiveVolume === 0 ? 'Unmute' : 'Mute'}
+                aria-pressed={isMuted}
+                className="inline-flex size-9 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-surface-hover active:scale-95 transition-all focus-visible:outline-2 focus-visible:outline-ring"
                 title="Mute (M)"
             >
-                <VolumeIcon className="h-4 w-4" />
+                <VolumeIcon className="h-4 w-4" aria-hidden="true" />
             </button>
 
-            <div className="w-0 overflow-hidden group-hover:w-24 transition-all duration-300">
+            <div className="w-0 overflow-hidden can-hover:group-hover:w-24 group-focus-within:w-24 touch-only:w-20 transition-all duration-200">
                 <Slider.Root
-                    className="relative flex items-center w-24 h-5 cursor-pointer select-none touch-none"
+                    className="relative flex items-center w-full h-7 cursor-pointer select-none touch-none px-1"
                     value={[effectiveVolume * 100]}
                     max={100}
                     step={1}
+                    aria-label="Playback volume"
                     onValueChange={(val) => setVolume(val[0] / 100)}
                 >
                     <Slider.Track className="relative h-1 w-full rounded-full bg-muted">
                         <Slider.Range className="absolute h-full rounded-full bg-foreground" />
                     </Slider.Track>
-                    <Slider.Thumb className="block h-3 w-3 rounded-full bg-white shadow-sm focus:outline-none" />
+                    <Slider.Thumb
+                        aria-label="Volume level"
+                        className="block h-3 w-3 rounded-full bg-card border border-[var(--border-strong)] shadow-sm focus-visible:outline-2 focus-visible:outline-ring"
+                    />
                 </Slider.Root>
             </div>
         </div>

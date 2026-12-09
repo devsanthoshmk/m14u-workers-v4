@@ -1,11 +1,13 @@
 /**
- * PlayerBar — Persistent bottom audio bar with frosted glass aesthetic.
- * Seamless desktop control center + floating mobile capsule.
+ * PlayerBar — Persistent audio bar in Mineral Paper & Mineral Obsidian studio chrome.
+ * Desktop: seamless full-width studio bar with top-edge Signal Amber scrubber and Lyrics / Up next toggles.
+ * Mobile: compact inset floating card positioned above the floating MobileNav without overlap.
  */
 
 import { PlaybackError } from './PlaybackError';
 import { SlowLoadingNotice } from './SlowLoadingNotice';
 import { TrackArtwork } from '@/components/song/TrackArtwork';
+import { Button } from '@/components/ui/button';
 import { useNavigate } from 'react-router-dom';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUIStore } from '@/stores/uiStore';
@@ -22,6 +24,8 @@ import {
     ChevronUp,
     Loader2,
     Maximize2,
+    Play,
+    Pause,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useState, useCallback } from 'react';
@@ -29,6 +33,7 @@ import type { TrackItem } from '@/types/music';
 
 export function PlayerBar() {
     const navigate = useNavigate();
+
     const currentSong = usePlayerStore(s => s.currentSong);
     const isPlaying = usePlayerStore(s => s.isPlaying);
     const isBuffering = usePlayerStore(s => s.isBuffering);
@@ -37,12 +42,13 @@ export function PlayerBar() {
     const toggleFavorite = usePlayerStore(s => s.toggleFavorite);
     const togglePlay = usePlayerStore(s => s.togglePlay);
     const seek = usePlayerStore(s => s.seek);
+    usePlayerStore(s => s.favorites);
+    const queue = usePlayerStore(s => s.queue);
 
     const toggleQueue = useUIStore(s => s.toggleQueue);
     const toggleLyrics = useUIStore(s => s.toggleLyrics);
     const isQueueOpen = useUIStore(s => s.isQueueOpen);
     const isLyricsOpen = useUIStore(s => s.isLyricsOpen);
-    const queue = usePlayerStore(s => s.queue);
 
     const [isSeeking, setIsSeeking] = useState(false);
     const [seekValue, setSeekValue] = useState(0);
@@ -59,7 +65,6 @@ export function PlayerBar() {
 
     if (!currentSong) return null;
 
-    // Handle both TrackItem and legacy Song types
     const songId = currentSong.id;
     const songTitle = currentSong.name || currentSong.title;
     const songArtist = currentSong.artist?.name || currentSong.author;
@@ -67,17 +72,18 @@ export function PlayerBar() {
     const isFavorite = songId ? usePlayerStore.getState().isFavorite(songId) : false;
 
     const displayTime = isSeeking ? seekValue : currentTime;
-    const progressPercent = duration > 0 ? (displayTime / duration) * 100 : 0;
+    const progressPercent = duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
 
     return (
         <div
-            className="shrink-0 relative z-30 bg-background/90 backdrop-blur-2xl border-t border-white/8 shadow-[0_-10px_30px_rgba(0,0,0,0.5)] animate-slide-up"
+            className="pointer-events-auto shrink-0 relative z-30 mx-auto mb-2 w-[calc(100%-24px)] max-w-[456px] rounded-2xl border border-[var(--border-strong)] bg-card shadow-[0_6px_18px_rgba(20,25,35,0.08)] md:mx-0 md:mb-0 md:w-full md:max-w-none md:rounded-none md:border-0 md:bg-[hsl(var(--player-bg)/0.95)] md:backdrop-blur-md md:shadow-none min-[390px]:mb-2.5 min-[390px]:w-[calc(100%-32px)] animate-slide-up"
         >
             <SlowLoadingNotice variant="bar" />
+
             {/* Full-width seekbar along top edge (desktop) */}
-            <div className="hidden md:block px-0 relative mt-[-3px]">
+            <div className="hidden md:block px-0 relative mt-[-4px]">
                 <Slider.Root
-                    className="relative flex items-center w-full h-[14px] cursor-pointer select-none touch-none group"
+                    className="relative flex items-center w-full h-[14px] touch-only:h-[22px] cursor-pointer select-none touch-none group"
                     value={[displayTime]}
                     max={duration || 1}
                     step={0.1}
@@ -85,183 +91,193 @@ export function PlayerBar() {
                     onValueChange={handleValueChange}
                     onValueCommit={handleValueCommit}
                 >
-                    <Slider.Track className="relative h-[3px] group-hover:h-[5px] transition-all w-full bg-white/10">
-                        <Slider.Range className="absolute h-full bg-linear-to-r from-amber-500 to-amber-400" />
+                    <Slider.Track className="relative h-[3px] can-hover:group-hover:h-[5px] touch-only:h-[4px] transition-all w-full bg-[var(--progress-track)]">
+                        <Slider.Range className="absolute h-full bg-[var(--progress-accent)]" />
                     </Slider.Track>
-                    <Slider.Thumb aria-label="Current progress" className="block h-3 w-3 rounded-full bg-amber-200 ring-2 ring-amber-500 opacity-0 group-hover:opacity-100 transition-opacity shadow-md focus:opacity-100 focus:outline-none" />
+                    <Slider.Thumb
+                        aria-label="Current progress"
+                        className="block h-3.5 w-3.5 rounded-full bg-card border-2 border-[var(--progress-accent)] opacity-100 can-hover:opacity-0 can-hover:group-hover:opacity-100 touch-only:opacity-100 transition-opacity shadow-sm focus-visible:opacity-100 focus:opacity-100 focus:outline-none"
+                    />
                 </Slider.Root>
             </div>
 
-            {/* Controls row */}
-            <div className="flex min-w-0 items-center h-[72px] md:h-[76px] px-3 md:px-6 gap-2 md:gap-5">
+            {/* Micro progress line along top inside edge on mobile */}
+            <div className="md:hidden mx-3.5 mt-1 h-[2.5px] rounded-full bg-[var(--progress-track)] overflow-hidden">
+                <div
+                    className="h-full bg-[var(--progress-accent)] transition-all duration-150"
+                    style={{ width: `${progressPercent}%` }}
+                />
+            </div>
 
+            {/* Controls row */}
+            <div className="flex min-w-0 items-center h-[56px] md:h-[72px] px-2.5 md:px-4 lg:px-5 gap-2 md:gap-3 lg:gap-4">
                 {/* Left: Album art + song info */}
-                <div className="flex min-w-0 flex-1 md:flex-none md:w-[280px] items-center gap-3">
+                <div className="flex min-w-0 flex-1 md:flex-none md:w-[196px] lg:w-[252px] xl:w-[290px] items-center gap-2.5 md:gap-3">
                     <button
+                        type="button"
                         onClick={() => navigate('/now-playing')}
-                        className="group/art relative size-12 md:size-[52px] shrink-0 rounded-xl overflow-hidden ring-1 ring-white/15 shadow-md text-left"
+                        className="group/art relative size-[38px] md:size-[44px] shrink-0 rounded-[9px] overflow-hidden border border-border/70 bg-surface text-left focus-visible:outline-2 focus-visible:outline-primary"
                         aria-label="Open full screen now playing"
                     >
-                        <TrackArtwork seed={songId || songTitle} sources={artwork} className="size-full object-cover transition-transform duration-300 group-hover/art:scale-105" />
+                        <TrackArtwork
+                            seed={songId || songTitle}
+                            sources={artwork}
+                            className="size-full object-cover transition-transform duration-300 group-hover/art:scale-105"
+                        />
 
-                        {/* Animated wave overlay when playing */}
                         {isPlaying && !isBuffering && (
-                            <div className="absolute inset-0 bg-black/40 flex items-center justify-center gap-0.5 opacity-0 group-hover/art:opacity-100 transition-opacity">
-                                <span className="w-0.5 h-3 bg-amber-400 animate-now-playing" style={{ animationDelay: '0ms' }} />
-                                <span className="w-0.5 h-4 bg-amber-400 animate-now-playing" style={{ animationDelay: '200ms' }} />
-                                <span className="w-0.5 h-2 bg-amber-400 animate-now-playing" style={{ animationDelay: '400ms' }} />
+                            <div className="absolute inset-0 bg-[#141923]/45 flex items-center justify-center gap-0.5 opacity-0 can-hover:group-hover/art:opacity-100 transition-opacity">
+                                <span className="w-0.5 h-3 bg-white animate-now-playing" style={{ animationDelay: '0ms' }} />
+                                <span className="w-0.5 h-4 bg-white animate-now-playing" style={{ animationDelay: '200ms' }} />
+                                <span className="w-0.5 h-2 bg-white animate-now-playing" style={{ animationDelay: '400ms' }} />
                             </div>
                         )}
 
                         {isBuffering && (
-                            <div className="absolute inset-0 flex items-center justify-center bg-black/60">
-                                <Loader2 className="size-5 animate-spin text-amber-400" />
+                            <div className="absolute inset-0 flex items-center justify-center bg-[#141923]/55">
+                                <Loader2 className="size-4 animate-spin text-white" aria-hidden="true" />
                             </div>
                         )}
                     </button>
 
                     <div className="min-w-0 flex-1">
                         <button
+                            type="button"
                             onClick={() => navigate('/now-playing')}
-                            className="text-left w-full group/info block"
+                            className="text-left w-full group/info block rounded focus-visible:outline-2 focus-visible:outline-primary"
                         >
-                            <p className="text-[13px] md:text-sm font-semibold text-foreground line-clamp-1 group-hover/info:text-amber-400 transition-colors">
+                            <p className="text-[13px] md:text-sm font-bold text-foreground line-clamp-1 group-hover/info:text-primary transition-colors">
                                 {songTitle}
                             </p>
-                            <p className="text-[11px] md:text-xs text-muted-foreground line-clamp-1 mt-0.5">
+                            <p className="text-[11.5px] md:text-xs text-muted-foreground line-clamp-1 mt-0.5">
                                 {songArtist}
                             </p>
                         </button>
                     </div>
 
-                    <button
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
                         onClick={(e) => { e.stopPropagation(); toggleFavorite(currentSong as TrackItem); }}
                         aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
                         aria-pressed={isFavorite}
-                        className="hidden md:grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground hover:bg-white/6 transition-colors"
+                        className="hidden md:inline-flex shrink-0 rounded-full"
                     >
-                        <Heart className={cn('size-4', isFavorite && 'fill-amber-400 text-amber-400 drop-shadow-[0_0_6px_rgba(251,191,36,0.5)]')} />
-                    </button>
+                        <Heart className={cn('size-4', isFavorite && 'fill-[var(--progress-accent)] text-[var(--progress-accent)]')} aria-hidden="true" />
+                    </Button>
                 </div>
 
                 {/* Center: Time + Controls (Desktop) */}
-                <div className="hidden md:flex flex-1 items-center justify-center gap-4">
-                    <span className="text-[11px] font-mono text-muted-foreground tabular-nums w-12 text-right">
+                <div className="hidden md:flex flex-1 min-w-0 items-center justify-center gap-3 lg:gap-4">
+                    <span className="hidden lg:inline-block text-[11.5px] font-mono text-muted-foreground tabular-nums w-12 text-right">
                         {formatDuration(displayTime)}
                     </span>
                     <PlayerControls layout="compact" />
-                    <span className="text-[11px] font-mono text-muted-foreground tabular-nums w-12">
+                    <span className="hidden lg:inline-block text-[11.5px] font-mono text-muted-foreground tabular-nums w-12">
                         {formatDuration(duration)}
                     </span>
                 </div>
 
                 {/* Mobile controls (Heart + Play/Pause + Expand) */}
-                <div className="flex shrink-0 items-center gap-1.5 md:hidden">
-                    <button
+                <div className="flex shrink-0 items-center gap-1 md:hidden">
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
                         onClick={(e) => { e.stopPropagation(); toggleFavorite(currentSong as TrackItem); }}
                         aria-label="Favorite"
                         aria-pressed={isFavorite}
-                        className="grid size-10 place-items-center rounded-full text-muted-foreground hover:text-foreground active:scale-95"
+                        className="rounded-full active:scale-95"
                     >
-                        <Heart className={cn('size-5', isFavorite && 'fill-amber-400 text-amber-400 drop-shadow-[0_0_6px_rgba(251,191,36,0.6)]')} />
-                    </button>
+                        <Heart className={cn('size-[18px]', isFavorite && 'fill-[var(--progress-accent)] text-[var(--progress-accent)]')} aria-hidden="true" />
+                    </Button>
 
-                    <button
+                    <Button
+                        type="button"
+                        size="icon"
                         onClick={(e) => { e.stopPropagation(); togglePlay(); }}
                         aria-label={isPlaying ? 'Pause' : 'Play'}
                         aria-busy={isBuffering}
-                        className="grid size-11 place-items-center rounded-full bg-linear-to-br from-amber-300 via-amber-400 to-amber-500 text-neutral-950 font-bold shadow-[0_0_16px_rgba(245,158,11,0.4)] active:scale-90 transition-transform"
+                        className="rounded-full bg-foreground text-background hover:bg-primary hover:text-primary-foreground active:scale-90 shadow-none"
                     >
                         {isBuffering ? (
-                            <Loader2 className="size-5 animate-spin text-neutral-950" />
+                            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                         ) : isPlaying ? (
-                            <PauseIcon size={18} />
+                            <Pause className="size-4" fill="currentColor" aria-hidden="true" />
                         ) : (
-                            <PlayIcon size={18} />
+                            <Play className="size-4 translate-x-[1px]" fill="currentColor" aria-hidden="true" />
                         )}
-                    </button>
+                    </Button>
 
-                    <button
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
                         onClick={() => navigate('/now-playing')}
                         aria-label="Expand player"
-                        className="grid size-9 place-items-center rounded-full text-muted-foreground hover:text-foreground"
+                        className="size-8 rounded-full"
                     >
-                        <ChevronUp className="size-5" />
-                    </button>
+                        <ChevronUp className="size-[18px]" aria-hidden="true" />
+                    </Button>
                 </div>
 
-                {/* Right: Secondary controls (Desktop) */}
-                <div className="hidden md:flex items-center gap-1 shrink-0">
+                {/* Right: Volume + Lyrics / Up next panel toggles + Sleep + Fullscreen (Desktop) */}
+                <div className="hidden md:flex items-center gap-0.5 lg:gap-1 shrink-0">
                     <VolumeControl />
 
-                    <button
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
                         onClick={toggleLyrics}
                         className={cn(
-                            'p-2.5 rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/6',
-                            isLyricsOpen && 'text-amber-400 bg-amber-400/10'
+                            'rounded-full',
+                            isLyricsOpen && 'bg-[var(--brand-soft)] text-[var(--brand-ink)] hover:bg-[var(--brand-soft)] hover:text-[var(--brand-ink)]',
                         )}
                         title="Lyrics (L)"
                         aria-label="Lyrics"
                         aria-pressed={isLyricsOpen}
                     >
-                        <Mic2 className="size-4" />
-                    </button>
+                        <Mic2 className="size-4" aria-hidden="true" />
+                    </Button>
 
-                    <button
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
                         onClick={toggleQueue}
                         className={cn(
-                            'relative p-2.5 rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/6',
-                            isQueueOpen && 'text-amber-400 bg-amber-400/10'
+                            'relative rounded-full',
+                            isQueueOpen && 'bg-[var(--brand-soft)] text-[var(--brand-ink)] hover:bg-[var(--brand-soft)] hover:text-[var(--brand-ink)]',
                         )}
-                        title="Queue (Q)"
-                        aria-label="Queue"
+                        title="Up next (Q)"
+                        aria-label="Up next"
                         aria-pressed={isQueueOpen}
                     >
-                        <ListMusic className="size-4" />
+                        <ListMusic className="size-4" aria-hidden="true" />
                         {queue.length > 0 && (
-                            <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber-400" />
+                            <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-[var(--progress-accent)]" />
                         )}
-                    </button>
+                    </Button>
 
                     <SleepTimerButton />
 
-                    <button
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
                         onClick={() => navigate('/now-playing')}
-                        className="p-2.5 rounded-full transition-all text-muted-foreground hover:text-foreground hover:bg-white/6"
+                        className="rounded-full"
                         title="Expand to Fullscreen"
                         aria-label="Expand to Fullscreen"
                     >
-                        <Maximize2 className="size-4" />
-                    </button>
+                        <Maximize2 className="size-4" aria-hidden="true" />
+                    </Button>
                 </div>
-            </div>
-
-            {/* Micro progress line along bottom on mobile */}
-            <div className="md:hidden h-[2px] w-full bg-white/10 overflow-hidden">
-                <div
-                    className="h-full bg-linear-to-r from-amber-500 to-amber-400 transition-all duration-150"
-                    style={{ width: `${progressPercent}%` }}
-                />
             </div>
 
             <PlaybackError />
         </div>
-    );
-}
-
-function PlayIcon({ size = 18 }: { size?: number }) {
-    return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className="translate-x-0.5">
-            <path d="M8 5v14l11-7z" />
-        </svg>
-    );
-}
-
-function PauseIcon({ size = 18 }: { size?: number }) {
-    return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
-            <rect x="6" y="4" width="4" height="16" rx="1.5" />
-            <rect x="14" y="4" width="4" height="16" rx="1.5" />
-        </svg>
     );
 }

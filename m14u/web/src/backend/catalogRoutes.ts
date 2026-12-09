@@ -1,3 +1,5 @@
+import { getSong } from './youtube/getSong.js';
+import { getMusicPage, parseMusicPageRequest } from './youtube/getMusicPage.js';
 import getAlbum from './youtube/getAlbum.js';
 import getArtist from './youtube/getArtist.js';
 import getChannel from './youtube/getChannel.js';
@@ -58,8 +60,24 @@ function requireYouTubeId(searchParams: URLSearchParams): string {
   return id;
 }
 
+function youtubePage(operation: 'search' | 'playlist' | 'artist-songs'): CatalogRouteHandler {
+  return async ({ searchParams, budget }) => {
+    const request = await parseMusicPageRequest(operation, searchParams);
+    if (!request) throw new InvalidCatalogRequest('Invalid YouTube page parameters or cursor');
+    return getMusicPage(budget, request);
+  };
+}
+
 const CATALOG_ROUTES = new Map<string, CatalogRouteHandler>([
-  ['album', ({ searchParams, budget }) => getAlbum(budget, requireParam(searchParams, 'id'))],
+  ['music/song', async ({ searchParams, budget }) => {
+    const song = await getSong(budget, requireYouTubeId(searchParams));
+    if (!song) throw new TrackNotFound();
+    return song;
+  }],
+  ['music/search', youtubePage('search')],
+  ['music/playlist', youtubePage('playlist')],
+  ['music/artist-songs', youtubePage('artist-songs')],
+  ['album', ({ searchParams, budget }) => getAlbum(budget, requireParam(searchParams, 'id'), searchParams.get('trackContract') === 'gateway-v1')],
   ['artist', ({ searchParams, budget }) => getArtist(budget, requireParam(searchParams, 'id'))],
   ['channel', ({ searchParams, budget }) => getChannel(budget, requireParam(searchParams, 'id'))],
   ['gallery', ({ searchParams, budget }) => getGallery(budget, requireParam(searchParams, 'id').split(','))],
@@ -99,7 +117,7 @@ const CATALOG_ROUTES = new Map<string, CatalogRouteHandler>([
 ]);
 
 export function getCatalogCacheControl(path: string, archiveSearch: boolean, cacheable: boolean): string {
-  if (!cacheable || path === 'stream') return 'no-store';
+  if (!cacheable || path === 'stream' || path.startsWith('music/')) return 'no-store';
   if (
     path === 'search-discovery' ||
     path === 'open-recommendations' ||

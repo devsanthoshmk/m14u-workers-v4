@@ -160,6 +160,13 @@ export function normalizeAlbum(
   };
 }
 
+export function parseProviderCount(value) {
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    value = Number(value);
+  }
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 export function normalizePlaylist(playlist, { decode = false, trimLanguage = decode } = {}) {
   const more = playlist?.more_info && typeof playlist.more_info === 'object' ? playlist.more_info : {};
   return {
@@ -175,7 +182,7 @@ export function normalizePlaylist(playlist, { decode = false, trimLanguage = dec
     language: normalizeLanguageField(playlist?.language, trimLanguage),
     explicitContent: playlist?.explicit_content === '1',
     url: playlist?.perma_url ?? '',
-    songCount: playlist?.list_count ? Number(playlist.list_count) : null,
+    songCount: parseProviderCount(playlist?.list_count),
     artists: Array.isArray(more.artists) ? more.artists.map((a) => normalizeArtistMap(a, { decode })) : null,
     image: createImageLinks(playlist?.image),
     songs: Array.isArray(playlist?.list) ? playlist.list.map((s) => normalizeSong(s, { decode })) : null,

@@ -386,7 +386,7 @@ test('preserves Render compatibility catalog routes, bounds, and share-link vali
   const songSearch = await request('/api/search/songs?query=believer');
   assert.equal(songSearch.status, 200);
   const songSearchJson = await songSearch.json();
-  assert.equal(songSearchJson.meta, undefined);
+  assert.equal(songSearchJson.meta.entitiesDecoded, undefined);
   assert.equal(songSearchJson.data.total, '42');
   assert.equal(songSearchJson.data.start, '0');
   assert.equal(songSearchJson.data.results[0].name, 'A &amp;amp; B &#039;26&#039;');
@@ -396,7 +396,7 @@ test('preserves Render compatibility catalog routes, bounds, and share-link vali
   assert.equal(seenCalls.at(-1).params.n, '10');
 
   const normSongSearch = await (await request('/api/search/songs?query=believer&format=normalized')).json();
-  assert.deepEqual(normSongSearch.meta, { entitiesDecoded: true });
+  assert.equal(normSongSearch.meta.entitiesDecoded, true);
   assert.equal(normSongSearch.data.total, 42);
   assert.equal(normSongSearch.data.results[0].name, "A &amp; B '26'");
 
@@ -707,11 +707,12 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
   // Exact golden parity checks (legacy vs format=normalized)
   assert.deepEqual(await (await req('/api/search/songs?query=q')).json(), {
     success: true,
+    meta: { pagination: { page: 0, limit: 10, returnedCount: 1, total: 42, hasMore: true, nextPage: 2 } },
     data: { total: '42', start: '0', results: [expectedSong(false)] },
   });
   assert.deepEqual(await (await req('/api/search/songs?query=q&format=normalized')).json(), {
     success: true,
-    meta: { entitiesDecoded: true },
+    meta: { entitiesDecoded: true, pagination: { page: 0, limit: 10, returnedCount: 1, total: 42, hasMore: true, nextPage: 2 } },
     data: { total: 42, start: 0, results: [expectedSong(true)] },
   });
 
@@ -771,6 +772,7 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
 
   assert.deepEqual(await (await req('/api/search/albums?query=q')).json(), {
     success: true,
+    meta: { pagination: { page: 0, limit: 10, returnedCount: 1, total: 1, hasMore: false, nextPage: null } },
     data: {
       total: 1,
       start: 0,
@@ -793,7 +795,7 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
   });
   assert.deepEqual(await (await req('/api/search/albums?query=q&format=normalized')).json(), {
     success: true,
-    meta: { entitiesDecoded: true },
+    meta: { entitiesDecoded: true, pagination: { page: 0, limit: 10, returnedCount: 1, total: 1, hasMore: false, nextPage: null } },
     data: {
       total: 1,
       start: 0,
@@ -817,16 +819,18 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
 
   assert.deepEqual(await (await req('/api/search/artists?query=q')).json(), {
     success: true,
+    meta: { pagination: { page: 0, limit: 10, returnedCount: 1, total: 7, hasMore: false, nextPage: null } },
     data: { total: '7', start: '0', results: [expectedArtist(false)] },
   });
   assert.deepEqual(await (await req('/api/search/artists?query=q&format=normalized')).json(), {
     success: true,
-    meta: { entitiesDecoded: true },
+    meta: { entitiesDecoded: true, pagination: { page: 0, limit: 10, returnedCount: 1, total: 7, hasMore: false, nextPage: null } },
     data: { total: 7, start: 0, results: [expectedArtist(true)] },
   });
 
   assert.deepEqual(await (await req('/api/search/playlists?query=q')).json(), {
     success: true,
+    meta: { pagination: { page: 0, limit: 10, returnedCount: 1, total: 1, hasMore: false, nextPage: null } },
     data: {
       total: 1,
       start: 0,
@@ -846,7 +850,7 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
   });
   assert.deepEqual(await (await req('/api/search/playlists?query=q&format=normalized')).json(), {
     success: true,
-    meta: { entitiesDecoded: true },
+    meta: { entitiesDecoded: true, pagination: { page: 0, limit: 10, returnedCount: 1, total: 1, hasMore: false, nextPage: null } },
     data: {
       total: 1,
       start: 0,
@@ -924,6 +928,7 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
 
   assert.deepEqual(await (await req('/api/playlists?id=g-pl-1')).json(), {
     success: true,
+    meta: { pagination: { page: 0, limit: 10, returnedCount: 1, total: 1, hasMore: false, nextPage: null } },
     data: {
       id: 'g-pl-1',
       name: 'Hits &amp; Mix',
@@ -942,7 +947,7 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
   });
   assert.deepEqual(await (await req('/api/playlists?id=g-pl-1&format=normalized')).json(), {
     success: true,
-    meta: { entitiesDecoded: true },
+    meta: { entitiesDecoded: true, pagination: { page: 0, limit: 10, returnedCount: 1, total: 1, hasMore: false, nextPage: null } },
     data: {
       id: 'g-pl-1',
       name: 'Hits & Mix',
@@ -1050,15 +1055,17 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
 
   assert.deepEqual(await (await req('/api/artists/g-ar-1/songs')).json(), {
     success: true,
+    meta: { pagination: { page: 0, limit: null, returnedCount: 1, total: 1, hasMore: false, nextPage: null } },
     data: { total: 1, songs: [expectedSong(false)] },
   });
   assert.deepEqual(await (await req('/api/artists/g-ar-1/songs?format=normalized')).json(), {
     success: true,
-    meta: { entitiesDecoded: true },
+    meta: { entitiesDecoded: true, pagination: { page: 0, limit: null, returnedCount: 1, total: 1, hasMore: false, nextPage: null } },
     data: { total: 1, songs: [expectedSong(true)] },
   });
   assert.deepEqual(await (await req('/api/artists/g-ar-1/albums')).json(), {
     success: true,
+    meta: { pagination: { page: 0, limit: null, returnedCount: 1, total: 1, hasMore: false, nextPage: null } },
     data: {
       total: 1,
       albums: [
@@ -1082,7 +1089,7 @@ test('enforces exact legacy golden parity, format=normalized deltas, anonymous t
   });
   assert.deepEqual(await (await req('/api/artists/g-ar-1/albums?format=normalized')).json(), {
     success: true,
-    meta: { entitiesDecoded: true },
+    meta: { entitiesDecoded: true, pagination: { page: 0, limit: null, returnedCount: 1, total: 1, hasMore: false, nextPage: null } },
     data: {
       total: 1,
       albums: [

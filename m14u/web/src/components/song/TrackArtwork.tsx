@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { resolvePresentationArtworkUrl } from '@/utils/trackArtwork';
 
 const pendingArtwork = new WeakMap<Element, () => void>();
 let artworkObserver: IntersectionObserver | undefined;
@@ -37,25 +38,45 @@ function observeArtwork(placeholder: HTMLElement, load: () => void) {
     };
 }
 
-// Muted tints for the charcoal surfaces, with small shifts from the amber mark.
+// Muted tints matched to Mineral Paper/Obsidian surfaces, with hue shifts from the amber M14U mark.
 const artworkPalette = [
-    { tint: 'hsl(var(--primary))', shift: 0 }, // amber
+    { tint: 'var(--progress-accent)', shift: 0 }, // amber (Signal Amber hex token)
     { tint: '#ab6248', shift: -16 }, // copper
     { tint: '#756c9a', shift: 230 }, // slate violet
     { tint: '#518184', shift: 147 }, // muted teal
     { tint: '#9b596f', shift: -55 }, // dusty rose
     { tint: '#8a8552', shift: 24 }, // antique gold
-];
+] as const;
 
-export function TrackArtworkFallback({ seed, className = '' }: { seed: string; className?: string }) {
+export function TrackArtworkFallback({
+    seed,
+    className = '',
+    slotState,
+}: {
+    seed: string;
+    className?: string;
+    slotState?: 'empty' | 'unknown';
+}) {
+    const normalizedSeed = seed || 'm14u';
     let hash = 2166136261;
-    for (const char of seed) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
+    for (const char of normalizedSeed) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
     const { tint, shift } = artworkPalette[(hash >>> 0) % artworkPalette.length];
     return (
-        <div aria-hidden="true" className={`grid place-items-center ${className}`}
-            style={{ background: `linear-gradient(145deg, color-mix(in srgb, ${tint} 32%, hsl(var(--surface))), hsl(var(--background)))` }}>
-            <img src={`${import.meta.env.BASE_URL}branding/mark.svg`} alt="" className="size-[64%] object-contain"
-                style={{ filter: shift === 0 ? undefined : `hue-rotate(${shift}deg) saturate(.68)` }} />
+        <div
+            aria-hidden="true"
+            data-artwork-fallback="m14u-mark"
+            data-slot-state={slotState}
+            className={`grid place-items-center overflow-hidden ${className}`}
+            style={{
+                background: `radial-gradient(circle at 24% 22%, color-mix(in srgb, ${tint} var(--artwork-glow-alpha, 28%), transparent), transparent 68%), linear-gradient(145deg, color-mix(in srgb, ${tint} var(--artwork-surface-mix, 28%), hsl(var(--surface))), color-mix(in srgb, ${tint} var(--artwork-base-mix, 0%), hsl(var(--background))))`,
+            }}
+        >
+            <img
+                src={`${import.meta.env.BASE_URL}branding/mark.svg`}
+                alt=""
+                className="size-[62%] object-contain select-none"
+                style={{ filter: shift === 0 ? undefined : `hue-rotate(${shift}deg) saturate(.78)` }}
+            />
         </div>
     );
 }
@@ -63,10 +84,13 @@ export function TrackArtworkFallback({ seed, className = '' }: { seed: string; c
 export function TrackArtwork({ seed, sources, className, lazy }: {
     seed: string; sources: string[]; className: string; lazy?: boolean;
 }) {
+    const cleanSources = sources
+        .map(resolvePresentationArtworkUrl)
+        .filter((item): item is string => Boolean(item));
     const [failure, setFailure] = useState({ key: '', index: 0 });
-    const key = JSON.stringify([seed, sources]);
+    const key = JSON.stringify([seed, cleanSources]);
     const index = failure.key === key ? failure.index : 0;
-    const src = sources[index];
+    const src = cleanSources[index];
     const deferArtwork = Boolean(lazy) && typeof IntersectionObserver !== 'undefined';
     const [loadArtwork, setLoadArtwork] = useState(false);
     const placeholderRef = useRef<HTMLSpanElement>(null);
@@ -79,7 +103,7 @@ export function TrackArtwork({ seed, sources, className, lazy }: {
     }, [deferArtwork, loadArtwork, src]);
 
     if (src && deferArtwork && !loadArtwork) {
-        return <span ref={placeholderRef} aria-hidden="true" className={`block ${className ?? ''}`} />;
+        return <span ref={placeholderRef} aria-hidden="true" className={`block bg-surface ${className ?? ''}`} />;
     }
 
     return src ? <img key={src} src={src} alt="" className={className} loading={lazy && !deferArtwork ? 'lazy' : undefined} decoding={lazy ? 'async' : undefined}

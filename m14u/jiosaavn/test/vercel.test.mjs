@@ -142,8 +142,10 @@ test('serves /api/version and /api/search/songs with Vercel legacy defaults, for
   const legacySearch = await invoke(searchSongsHandler, { method: 'GET', query: { query: 'test' } });
   assert.equal(legacySearch.status, 200);
   assert.equal(seenN, '20');
+  const pagination = { page: 0, limit: 20, returnedCount: 1, total: 1, hasMore: false, nextPage: null };
   assert.deepEqual(legacySearch.json(), {
     success: true,
+    meta: { pagination },
     data: {
       results: [
         {
@@ -175,7 +177,7 @@ test('serves /api/version and /api/search/songs with Vercel legacy defaults, for
     url: '/api/search/songs?query=test&format=normalized',
   });
   assert.equal(normSearch.status, 200);
-  assert.deepEqual(normSearch.json().meta, { entitiesDecoded: true });
+  assert.deepEqual(normSearch.json().meta, { entitiesDecoded: true, pagination });
   assert.equal(normSearch.json().data.results[0].name, "A &amp; B '26'");
   assert.equal(normSearch.json().data.results[0].duration, 185);
 

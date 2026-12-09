@@ -12,34 +12,14 @@ export default async function(budget: ProviderBudget, id: string, all?: boolean)
   const author = info.author.name || 'Unknown';
   const img = getThumbnail(info.thumbnails || []);
 
-  const allItems: YTItem[] = [];
-
-  const mapItems = (items: Helpers.YTNode[]) => {
-    items.forEach((item) => {
-      if (item.is(YTNodes.PlaylistVideo)) {
-        const v = item.as(YTNodes.PlaylistVideo);
-        const subtext = v.video_info?.toString() || '';
-        allItems.push({
-          id: v.id,
-          title: v.title.toString(),
-          author: v.author.name,
-          authorId: v.author.id,
-          duration: formatDuration(v.duration.text),
-          subtext,
-          type: 'video' as const
-        });
-      }
-    });
-  };
-
-  mapItems(playlist.items);
+  const allItems = playlist.items.map(playlistVideoMapper).filter(item => item !== null);
 
   if (all) {
     // Return the accumulated prefix and let hasContinuation signal truncation.
     for (let page = 0; page < MAX_PLAYLIST_CONTINUATIONS && playlist.has_continuation; page++) {
       budget.checkDeadline();
       playlist = await playlist.getContinuation();
-      mapItems(playlist.items);
+      allItems.push(...playlist.items.map(playlistVideoMapper).filter(item => item !== null));
     }
   }
 
@@ -51,5 +31,20 @@ export default async function(budget: ProviderBudget, id: string, all?: boolean)
     type: 'playlist' as const,
     items: allItems,
     hasContinuation: playlist.has_continuation
+  };
+}
+
+export function playlistVideoMapper(item: Helpers.YTNode): YTItem | null {
+  if (!item.is(YTNodes.PlaylistVideo)) return null;
+
+  const video = item.as(YTNodes.PlaylistVideo);
+  return {
+    id: video.id,
+    title: video.title.toString(),
+    author: video.author.name,
+    authorId: video.author.id,
+    duration: formatDuration(video.duration.text),
+    subtext: video.video_info?.toString() || '',
+    type: 'video',
   };
 }

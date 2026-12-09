@@ -11,7 +11,7 @@ function runBrowseId(run?: { text: string } | { text: string; endpoint?: YTNodes
 
 import type { ProviderBudget } from '../providerBudget.js';
 
-export default async function(budget: ProviderBudget, id: string) {
+export default async function(budget: ProviderBudget, id: string, trackContract = false) {
   const yt = await getClient(budget);
   const album = await yt.music.getAlbum(id);
   const header = album.header;
@@ -68,20 +68,37 @@ export default async function(budget: ProviderBudget, id: string) {
       authorId: item.author?.channel_id || item.authors?.[0]?.channel_id || item.artists?.[0]?.channel_id || authorId,
       duration: formatDuration(item.duration?.text),
       albumId: id,
+      ...(trackContract && { img: getThumbnail(item.thumbnail?.contents ?? []) }),
       type: 'song' as const,
       subtext: name
     }];
   });
 
   let items: ReturnType<typeof mapTracks> = [];
+  let tracksComplete = false;
+  let tracksRowsOmitted = false;
   if (playlistId) {
     try {
       const playlist = await yt.music.getPlaylist(playlistId);
       items = mapTracks(playlist.contents ?? undefined);
+      if (trackContract) {
+        const trackNodes = playlist.items.filter(node => !node.is(YTNodes.ContinuationItem));
+        tracksRowsOmitted = items.length !== trackNodes.length;
+        tracksComplete = items.length > 0 && !playlist.has_continuation && !tracksRowsOmitted;
+      }
     } catch {
       budget.markDegraded();
       // The browse response still provides tracks if the playlist is unavailable.
       console.warn('Album playlist unavailable; using browse tracks');
+    }
+  }
+
+  if (!items.length) {
+    items = mapTracks(album.contents ?? undefined);
+    if (trackContract) {
+      const shelf = album.page.contents_memo?.getType(YTNodes.MusicShelf)[0];
+      tracksRowsOmitted = items.length !== album.contents.length;
+      tracksComplete = items.length > 0 && !shelf?.continuation && !shelf?.endpoint && !tracksRowsOmitted;
     }
   }
 
@@ -91,7 +108,8 @@ export default async function(budget: ProviderBudget, id: string) {
     author,
     year,
     img: getThumbnail(thumbnails),
-    items: items.length ? items : mapTracks(album.contents ?? undefined),
+    items,
+    ...(trackContract && { tracksComplete, tracksRowsOmitted }),
     type: 'album' as const
   };
 }

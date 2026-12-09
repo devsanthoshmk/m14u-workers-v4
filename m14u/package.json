@@ -17,10 +17,11 @@
     "test:live:smoke": "node --test --test-name-pattern='^Release smoke:' scripts/saavn-live.integration.mjs",
     "test:live": "node --test scripts/saavn-live.integration.mjs",
     "test:android": "cd android && ./gradlew test",
-    "test": "pnpm test:ui && pnpm test:catalog && pnpm test:resolver && pnpm test:resolver:smoke && pnpm test:deploy && pnpm test:backend && pnpm test:android",
+    "test": "pnpm test:ui && pnpm test:music && pnpm test:catalog && pnpm test:resolver && pnpm test:resolver:smoke && pnpm test:deploy && pnpm test:backend && pnpm test:android",
     "lint": "eslint .",
     "android:build": "npm run build && cap sync android && cd android && ./gradlew assembleDebug",
-    "android:update": "bash scripts/android-update.sh"
+    "android:update": "bash scripts/android-update.sh",
+    "test:music": "node --test scripts/music-gateway.test.mjs scripts/music-cache.test.mjs scripts/music-artists.test.mjs scripts/music-storage.test.mjs scripts/music-playlist.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.3.0",

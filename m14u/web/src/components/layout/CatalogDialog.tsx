@@ -2,10 +2,10 @@ import { useEffect, useRef } from 'react';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { useListeningPreferences } from '@/stores/listeningPreferences';
 import { LanguageMultiSelect } from '@/components/ui/LanguageMultiSelect';
-import { useUIStore } from '@/stores/uiStore';
+import { useUIStore, type ThemePreference } from '@/stores/uiStore';
 import { isNative } from '@/lib/utils/platform';
 import { getDiagnostics } from '@/services/homeDiscovery';
-import { Languages, Activity, Disc3, X, ChevronDown } from 'lucide-react';
+import { Languages, Activity, Disc3, X, ChevronDown, Palette } from 'lucide-react';
 import { MobileAppPromo } from '@/components/MobileAppPromo';
 
 const LANGUAGE_PICKER_ID = 'listening-languages-select';
@@ -35,6 +35,8 @@ export function CatalogDialog() {
     const setLanguages = useListeningPreferences(s => s.setLanguages);
     const completeSetup = useListeningPreferences(s => s.completeSetup);
     const setOnboardingDone = useUIStore(s => s.setOnboardingDone);
+    const themePreference = useUIStore(s => s.themePreference);
+    const setThemePreference = useUIStore(s => s.setThemePreference);
 
     const ref = useRef<HTMLDialogElement>(null);
     const ignoreBackdropClickRef = useRef(false);
@@ -209,6 +211,39 @@ export function CatalogDialog() {
                 )}
             </section>
 
+            {/* Theme Preference */}
+            <section className="mt-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
+                        <Palette className="size-3.5 sm:size-4 text-muted-foreground" />
+                        Appearance
+                    </div>
+                    <span className="text-[11px] text-muted-foreground">Light, dark, or system</span>
+                </div>
+                <div role="radiogroup" aria-label="Theme preference" className="grid grid-cols-3 gap-2">
+                    {(['system', 'light', 'dark'] as const satisfies readonly ThemePreference[]).map((option) => {
+                        const selected = themePreference === option;
+                        const label = option === 'system' ? 'System' : option === 'light' ? 'Light' : 'Dark';
+                        return (
+                            <button
+                                key={option}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                onClick={() => setThemePreference(option)}
+                                className={`h-9 rounded-xl border text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
+                                    selected
+                                        ? 'border-primary bg-[var(--brand-soft)] text-[var(--brand-ink)]'
+                                        : 'border-border/70 bg-surface/40 text-secondary-foreground hover:bg-surface-hover hover:text-foreground'
+                                }`}
+                            >
+                                {label}
+                            </button>
+                        );
+                    })}
+                </div>
+            </section>
+
             {/* Mobile App Promotion — secondary below the settings controls */}
             {!native && (
                 <div className="mt-3.5">
@@ -232,21 +267,21 @@ export function CatalogDialog() {
                         <ChevronDown className="size-3.5 text-muted-foreground transition-transform group-open:rotate-180" />
                     </summary>
 
-                    <div className="border-t border-border/50 px-3 py-2.5 space-y-2 text-[11px]">
-                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/4 pb-1.5">
+                    <div className="border-t border-border/70 px-3 py-2.5 space-y-2 text-[11px]">
+                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-border/60 pb-1.5">
                             <span className="text-muted-foreground sm:shrink-0">Platform</span>
                             <span className="min-w-0 font-mono text-foreground text-left sm:text-right wrap-break-word wrap-anywhere">{diagnostics.platform}</span>
                         </div>
-                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/4 pb-1.5">
+                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-border/60 pb-1.5">
                             <span className="text-muted-foreground sm:shrink-0">Catalog source</span>
                             <span className="min-w-0 font-mono text-foreground text-left sm:text-right break-all wrap-anywhere">{diagnostics.catalogSourceUrl}</span>
                         </div>
-                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/4 pb-1.5">
+                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-border/60 pb-1.5">
                             <span className="text-muted-foreground sm:shrink-0">Primary stream resolver</span>
                             <span className="min-w-0 font-mono text-foreground text-left sm:text-right wrap-break-word wrap-anywhere">{diagnostics.streamPrimary}</span>
                         </div>
                         {native && (
-                            <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-white/4 pb-1.5">
+                            <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-border/60 pb-1.5">
                                 <span className="text-muted-foreground sm:shrink-0">Live resolver</span>
                                 <span className="min-w-0 font-mono text-foreground text-left sm:text-right wrap-break-word wrap-anywhere">{diagnostics.liveResolverStatus}</span>
                             </div>

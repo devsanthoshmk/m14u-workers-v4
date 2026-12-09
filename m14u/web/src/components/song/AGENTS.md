@@ -1,6 +1,7 @@
 # Song rows and cards
 
-- Render track links and cover candidates from helpers rather than building provider URLs in cards or rows. Grid cards prefer compact catalog artwork and decode lazy images asynchronously. Subscribe to favorite state only while the action menu is open.
+- Render track links and cover candidates from helpers (`resolvePresentationArtworkUrl`, `trackArtworkUrls`, `compactTrackArtworkUrls` in `utils/trackArtwork.ts`) rather than building or filtering provider URLs in cards or rows. Grid cards prefer compact catalog artwork, allow 2-line title wrapping, and decode lazy images asynchronously. Subscribe to favorite state only while the action menu is open. `resolvePresentationArtworkUrl` returns `null` for blank inputs and evidenced HTTP-200 generic upstream placeholder URLs (`https://www.jiosaavn.com/_i/3.0/artist-default-music.png`, `https://www.jiosaavn.com/_i/3.0/artist-default-film.png`) so `TrackArtwork`, `CollectionArtwork`, and track helpers preserve genuine artwork while routing generic placeholders to `TrackArtworkFallback` without stripping artist covers wholesale or image sniffing.
+- `TrackArtworkFallback` in `TrackArtwork.tsx` renders deterministic FNV-1a seeded tonal gradients with `branding/mark.svg` (using Signal Amber `var(--progress-accent)` for the base amber slot and theme-aware `--artwork-glow-alpha` / `--artwork-surface-mix` / `--artwork-base-mix` tokens) whenever URLs are missing, match evidenced upstream placeholders, or fail to load.
 - Portal Home card menus to the Home scroll container so they hide with its Activity boundary.
 - Keep lazy artwork as a placeholder until it approaches the viewport (when `IntersectionObserver` is available). Stop observing it when its row unmounts or Activity hides it.
 

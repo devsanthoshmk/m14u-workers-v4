@@ -21,9 +21,10 @@ interface SongCardProps {
     index: number;
     onPlay?: () => void;
     onRemoveFromHistory?: () => void;
+    onAddToPlaylist?: () => void;
 }
 
-export function SongCard({ song, onPlay, onRemoveFromHistory }: SongCardProps) {
+export function SongCard({ song, onPlay, onRemoveFromHistory, onAddToPlaylist }: SongCardProps) {
     const track = useMemo(() => toTrackItem(song), [song]);
     const songId = track.id;
     const songTitle = track.name || track.title;
@@ -36,10 +37,10 @@ export function SongCard({ song, onPlay, onRemoveFromHistory }: SongCardProps) {
     const buttonRef = useRef<HTMLButtonElement>(null);
 
     const { isCurrentSong, isPlaying, isFavorite } = usePlayerStore(useShallow(s => {
-        const isCurrentSong = s.currentSong?.id === songId;
+        const current = s.currentSong?.id === songId;
         return {
-            isCurrentSong,
-            isPlaying: isCurrentSong && s.isPlaying,
+            isCurrentSong: current,
+            isPlaying: current && s.isPlaying,
             isFavorite: showMenu && Boolean(songId) && s.isFavorite(songId),
         };
     }));
@@ -122,22 +123,22 @@ export function SongCard({ song, onPlay, onRemoveFromHistory }: SongCardProps) {
     };
 
     return (
-        <div className="group relative flex flex-col p-2 rounded-xl transition-colors hover:bg-white/4">
+        <div className="group relative flex flex-col rounded-[14px] p-1.5 transition-colors can-hover:hover:bg-card active:bg-card/80">
             {/* Album art container */}
-            <div className="relative aspect-square rounded-lg overflow-hidden mb-2.5 bg-surface">
+            <div className="relative aspect-square rounded-[14px] overflow-hidden mb-2 bg-surface border border-border/80 shadow-[0_2px_8px_rgba(20,25,35,0.05)]">
                 <TrackArtwork seed={songId || songTitle} sources={artworkUrls} className="size-full object-cover" lazy />
 
                 {/* License or language badge */}
                 {track.licenseLabel ? (
                     <span
-                        className="absolute bottom-2 left-2 max-w-[calc(100%-2.5rem)] truncate rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300"
+                        className="absolute bottom-2 left-2 max-w-[calc(100%-2.5rem)] truncate rounded bg-[#141923]/80 px-1.5 py-0.5 text-[9px] font-medium text-emerald-200"
                         title={track.licenseLabel}
                     >
                         {track.licenseLabel}
                     </span>
                 ) : track.language ? (
                     <span
-                        className="absolute bottom-2 left-2 max-w-[calc(100%-2.5rem)] truncate rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-medium text-white/90 capitalize"
+                        className="absolute bottom-2 left-2 max-w-[calc(100%-2.5rem)] truncate rounded bg-[#141923]/80 px-1.5 py-0.5 text-[9px] font-medium text-white capitalize"
                     >
                         {track.language}
                     </span>
@@ -145,35 +146,42 @@ export function SongCard({ song, onPlay, onRemoveFromHistory }: SongCardProps) {
 
                 {/* Duration badge */}
                 {!!songDuration && (
-                    <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded text-[10px] font-medium bg-black/80 text-white/90">
+                    <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#141923]/80 text-white tabular-nums">
                         {songDuration}
                     </span>
                 )}
 
                 {/* Now playing indicator */}
                 {isCurrentSong && (
-                    <div className="absolute top-2 left-2 flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary/90 text-[10px] font-semibold text-primary-foreground">
+                    <div className="absolute top-2 left-2 flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--progress-accent)] text-[10px] font-semibold text-white">
                         <NowPlayingBars isPlaying={isPlaying} />
                     </div>
                 )}
 
-                {/* Hover overlay with centered play button */}
+                {/* Hover/focus overlay with play button */}
                 <button
                     type="button"
                     onClick={handlePlay}
                     aria-label={`${isCurrentSong && isPlaying ? 'Pause' : 'Play'} ${songTitle}`}
-                    className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-visible:opacity-100"
+                    className="absolute inset-0 flex items-center justify-center bg-[#141923]/30 opacity-0 transition-opacity duration-200 can-hover:group-hover:opacity-100 focus-visible:opacity-100"
                 >
-                    <span className="flex items-center justify-center h-12 w-12 rounded-full bg-primary text-primary-foreground shadow-xl shadow-primary/30">
+                    <span
+                        className={cn(
+                            'inline-flex items-center justify-center size-11 rounded-full shadow-lg transition-colors',
+                            isCurrentSong && isPlaying
+                                ? 'bg-[var(--progress-accent)] text-white'
+                                : 'bg-foreground text-background',
+                        )}
+                    >
                         {isCurrentSong && isPlaying ? (
-                            <Pause className="h-5 w-5" fill="currentColor" />
+                            <Pause className="size-[18px]" fill="currentColor" aria-hidden="true" />
                         ) : (
-                            <Play className="h-5 w-5 ml-0.5" fill="currentColor" />
+                            <Play className="size-[18px] translate-x-[1px]" fill="currentColor" aria-hidden="true" />
                         )}
                     </span>
                 </button>
 
-                {/* Context menu button */}
+                {/* Context menu button (always visible on touch devices, hover/focus revealed on desktop) */}
                 <button
                     ref={buttonRef}
                     type="button"
@@ -181,11 +189,11 @@ export function SongCard({ song, onPlay, onRemoveFromHistory }: SongCardProps) {
                     aria-expanded={showMenu}
                     onClick={toggleMenu}
                     className={cn(
-                        'absolute bottom-2 right-2 p-1.5 rounded-full bg-black/60 text-white/80 transition-opacity hover:bg-black/80',
-                        showMenu ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                        'absolute bottom-2 right-2 inline-flex size-8 items-center justify-center rounded-full bg-[#141923]/78 text-white transition-opacity before:absolute before:-inset-1.5 before:content-[""] hover:bg-[#141923]/95 focus-visible:outline-2 focus-visible:outline-white',
+                        showMenu ? 'opacity-100' : 'opacity-100 can-hover:opacity-0 can-hover:group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 touch-only:opacity-100'
                     )}
                 >
-                    <MoreHorizontal className="h-4 w-4" />
+                    <MoreHorizontal className="size-4" aria-hidden="true" />
                 </button>
             </div>
 
@@ -200,15 +208,42 @@ export function SongCard({ song, onPlay, onRemoveFromHistory }: SongCardProps) {
                         bottom: menuPos.bottom !== undefined ? `${menuPos.bottom}px` : undefined,
                     }}
                     className={cn(
-                        'fixed rounded-xl bg-popover border border-border shadow-2xl py-1 z-50 animate-fade-in',
-                        onRemoveFromHistory ? 'w-56' : 'w-44'
+                        'fixed rounded-xl bg-popover border border-[var(--border-strong)] shadow-[0_14px_34px_rgba(20,25,35,0.18)] py-1 z-50 animate-fade-in',
+                        onRemoveFromHistory ? 'w-64' : 'w-56'
                     )}
                 >
+                    <div className="border-b border-border/70 px-3 py-2">
+                        <p className="text-xs font-semibold leading-snug text-foreground break-words">
+                            {songTitle}
+                        </p>
+                        {songArtist && (
+                            <p className="mt-0.5 text-[11px] text-muted-foreground break-words">
+                                {songArtist}
+                            </p>
+                        )}
+                    </div>
                     <button
                         type="button"
                         role="menuitem"
-                        onClick={(e) => { e.stopPropagation(); usePlayerStore.getState().addNext(track); setShowMenu(false); }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-white/6 transition-colors text-left"
+                        onClick={(e) => { e.stopPropagation(); handlePlay(); setShowMenu(false); }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-surface-hover transition-colors text-left"
+                    >
+                        {isCurrentSong && isPlaying ? (
+                            <Pause className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                        ) : (
+                            <Play className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                        )}
+                        {isCurrentSong && isPlaying ? 'Pause' : 'Play'}
+                    </button>
+                    <button
+                        type="button"
+                        role="menuitem"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            usePlayerStore.getState().addNext(track);
+                            setShowMenu(false);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-surface-hover transition-colors text-left"
                     >
                         <ListPlus className="h-4 w-4 shrink-0 text-muted-foreground" />
                         Play next
@@ -216,8 +251,12 @@ export function SongCard({ song, onPlay, onRemoveFromHistory }: SongCardProps) {
                     <button
                         type="button"
                         role="menuitem"
-                        onClick={(e) => { e.stopPropagation(); usePlayerStore.getState().addToQueue(track); setShowMenu(false); }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-white/6 transition-colors text-left"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            usePlayerStore.getState().addToQueue(track);
+                            setShowMenu(false);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-surface-hover transition-colors text-left"
                     >
                         <ListEnd className="h-4 w-4 shrink-0 text-muted-foreground" />
                         Add to queue
@@ -225,12 +264,27 @@ export function SongCard({ song, onPlay, onRemoveFromHistory }: SongCardProps) {
                     <button
                         type="button"
                         role="menuitem"
-                        onClick={(e) => { e.stopPropagation(); usePlayerStore.getState().toggleFavorite(track); setShowMenu(false); }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-white/6 transition-colors text-left"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            usePlayerStore.getState().toggleFavorite(track);
+                            setShowMenu(false);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-surface-hover transition-colors text-left"
                     >
-                        <Heart className={cn('h-4 w-4 shrink-0', isFavorite ? 'fill-primary text-primary' : 'text-muted-foreground')} />
+                        <Heart className={cn('h-4 w-4 shrink-0', isFavorite ? 'fill-[var(--progress-accent)] text-[var(--progress-accent)]' : 'text-muted-foreground')} />
                         {isFavorite ? 'Unfavorite' : 'Favorite'}
                     </button>
+                    {onAddToPlaylist && (
+                        <button
+                            type="button"
+                            role="menuitem"
+                            onClick={(e) => { e.stopPropagation(); onAddToPlaylist(); setShowMenu(false); }}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-surface-hover transition-colors text-left"
+                        >
+                            <ListPlus className="h-4 w-4 shrink-0 text-primary" />
+                            Add to playlist
+                        </button>
+                    )}
                     {onRemoveFromHistory && (
                         <>
                             <div className="my-1 border-t border-border" />
@@ -238,7 +292,7 @@ export function SongCard({ song, onPlay, onRemoveFromHistory }: SongCardProps) {
                                 type="button"
                                 role="menuitem"
                                 onClick={(e) => { e.stopPropagation(); onRemoveFromHistory(); setShowMenu(false); }}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-destructive hover:bg-white/6 transition-colors text-left"
+                                className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-destructive hover:bg-surface-hover transition-colors text-left"
                             >
                                 <Trash2 className="h-4 w-4 shrink-0" />
                                 Remove from recently played
@@ -250,14 +304,14 @@ export function SongCard({ song, onPlay, onRemoveFromHistory }: SongCardProps) {
             )}
 
             {/* Text info */}
-            <p className="text-[13px] font-semibold text-foreground line-clamp-1 px-0.5">
+            <p className="text-[13.5px] font-semibold leading-snug text-foreground line-clamp-2 break-words px-0.5" title={songTitle}>
                 {songTitle}
             </p>
-            <p className="text-[11px] text-muted-foreground line-clamp-1 mt-0.5 px-0.5">
+            <p className="text-[12px] text-muted-foreground line-clamp-1 mt-0.5 px-0.5" title={songArtist}>
                 {songArtist}
             </p>
             {track.licenseLabel && (
-                <p className="text-[10px] text-emerald-400/90 font-medium line-clamp-1 mt-0.5 px-0.5" title={track.licenseLabel}>
+                <p className="text-[10.5px] text-emerald-700 dark:text-emerald-400 font-medium line-clamp-1 mt-0.5 px-0.5" title={track.licenseLabel}>
                     {track.licenseUrl ? (
                         <a
                             href={track.licenseUrl}

@@ -27,7 +27,17 @@ interface LyricsPanelProps {
 
 export function LyricsPanel(props: LyricsPanelProps) {
     const song = usePlayerStore(s => s.currentSong);
-    if (!song) return null;
+    if (!song) {
+        if (props.embedded) {
+            return (
+                <div className="flex flex-1 flex-col items-center justify-center p-6 text-center text-muted-foreground">
+                    <p className="font-heading text-sm font-semibold text-foreground">No track playing</p>
+                    <p className="mt-1 text-xs">Select a track to load synced or plain lyrics.</p>
+                </div>
+            );
+        }
+        return null;
+    }
     const title = song.name || song.title || '';
     const artist = song.artist?.name || song.author || '';
     const album = song.album?.name || undefined;
@@ -135,11 +145,11 @@ function TrackLyrics({ embedded = false, onClose, onUnavailable, trackId, title,
     return (
         <div className="flex flex-col h-full w-full">
             {(!embedded || onClose) && (
-                <div className="flex items-center justify-between px-4 py-4 shrink-0 border-b border-white/6">
-                    <h2 className="text-base font-bold font-heading">Lyrics</h2>
+                <div className="flex items-center justify-between px-4 py-4 shrink-0 border-b border-border">
+                    <h2 className="text-base font-bold font-heading text-foreground">Lyrics</h2>
                     <button
                         onClick={onClose ?? (() => setLyricsOpen(false))}
-                        className="p-2 rounded-full text-muted-foreground hover:text-foreground hover:bg-white/6 transition-all"
+                        className="p-2 rounded-full text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-all"
                         aria-label="Close lyrics"
                     >
                         <X className="h-4 w-4" />
@@ -153,12 +163,21 @@ function TrackLyrics({ embedded = false, onClose, onUnavailable, trackId, title,
                 onScroll={handleScroll}
                 className={cn(
                     'flex-1 overflow-y-auto overscroll-contain scrollbar-none px-3 pb-16 pt-4',
-                    embedded && 'mask-[linear-gradient(to_bottom,transparent_0%,black_12%,black_88%,transparent_100%)]'
+                    embedded && 'mask-[linear-gradient(to_bottom,transparent_0%,black_8%,black_92%,transparent_100%)]'
                 )}
             >
+                {embedded && (
+                    <div className="mb-3 border-b border-border pb-2.5 px-1">
+                        <div className="font-heading text-sm font-bold text-foreground truncate">{title}</div>
+                        <div className="text-xs text-muted-foreground truncate">
+                            {artist}{album ? `, ${album}` : ''}
+                        </div>
+                    </div>
+                )}
+
                 {isLoading && (
                     <div className="flex flex-col items-center justify-center h-full gap-3 py-12">
-                        <Loader2 className="h-8 w-8 animate-spin text-amber-400" />
+                        <Loader2 className="h-8 w-8 animate-spin text-primary" />
                         <p className="text-sm text-muted-foreground">Finding lyrics...</p>
                     </div>
                 )}
@@ -181,7 +200,7 @@ function TrackLyrics({ embedded = false, onClose, onUnavailable, trackId, title,
                         )}
 
                         {!lyrics.instrumental && lyrics.synced && lyrics.synced.length > 0 && (
-                            <div className="py-12 space-y-2">
+                            <div className="py-4 space-y-1.5">
                                 {lyrics.synced.map((line, i) => {
                                     const isActive = i === activeLine;
                                     const isPast = i < activeLine;
@@ -192,12 +211,18 @@ function TrackLyrics({ embedded = false, onClose, onUnavailable, trackId, title,
                                             ref={isActive ? activeLineRef : undefined}
                                             onClick={() => seek(line.time)}
                                             className={cn(
-                                                'block w-full text-left py-2.5 sm:py-3.5 px-3 rounded-2xl transition-all duration-300 cursor-pointer select-none',
-                                                isActive
-                                                    ? 'text-amber-300 text-xl sm:text-2xl md:text-3xl font-extrabold font-heading scale-102 origin-left drop-shadow-[0_2px_16px_rgba(245,158,11,0.35)]'
-                                                    : isPast
-                                                        ? 'text-white/30 text-base sm:text-lg font-medium hover:text-white/60'
-                                                        : 'text-white/55 text-base sm:text-lg font-medium hover:text-white/80'
+                                                'block w-full text-left py-2 px-3 rounded-lg border transition-all duration-200 cursor-pointer select-none',
+                                                embedded
+                                                    ? isActive
+                                                        ? 'bg-background border-[var(--border-strong)] text-foreground text-sm font-semibold'
+                                                        : isPast
+                                                            ? 'border-transparent text-muted-foreground/75 text-[13.5px] hover:bg-surface-hover hover:text-foreground'
+                                                            : 'border-transparent text-secondary-foreground text-[13.5px] hover:bg-surface-hover hover:text-foreground'
+                                                    : isActive
+                                                        ? 'border-transparent bg-[var(--brand-soft)] text-[var(--brand-ink)] text-xl sm:text-2xl md:text-3xl font-extrabold font-heading'
+                                                        : isPast
+                                                            ? 'border-transparent text-muted-foreground/60 text-base sm:text-lg font-medium hover:text-foreground'
+                                                            : 'border-transparent text-secondary-foreground text-base sm:text-lg font-medium hover:text-foreground'
                                             )}
                                         >
                                             {line.text || '♪'}
@@ -208,7 +233,7 @@ function TrackLyrics({ embedded = false, onClose, onUnavailable, trackId, title,
                         )}
 
                         {!lyrics.instrumental && !hasSyncedLyrics && hasPlainLyrics && (
-                            <div className="py-10 whitespace-pre-wrap text-base sm:text-lg leading-relaxed text-foreground/90 font-medium px-3">
+                            <div className="py-6 whitespace-pre-wrap text-sm sm:text-base leading-relaxed text-foreground/90 font-medium px-2">
                                 {lyrics.unsynced}
                             </div>
                         )}
@@ -223,8 +248,8 @@ function TrackLyrics({ embedded = false, onClose, onUnavailable, trackId, title,
                         {/* Attribution at the end of scroll flow */}
                         {lyricsAttribution && (
                             <div className="pt-8 pb-4 text-center">
-                                <p className="text-[11px] text-muted-foreground/50 font-mono">{lyricsAttribution}</p>
-                                {lyrics.copyright && <p className="text-[11px] text-muted-foreground/50">{lyrics.copyright}</p>}
+                                <p className="text-[11px] text-muted-foreground font-mono">{lyricsAttribution}</p>
+                                {lyrics.copyright && <p className="text-[11px] text-muted-foreground">{lyrics.copyright}</p>}
                             </div>
                         )}
                     </>
@@ -233,7 +258,7 @@ function TrackLyrics({ embedded = false, onClose, onUnavailable, trackId, title,
 
             {/* Desktop non-embedded attribution */}
             {!embedded && lyricsAttribution && (
-                <div className="px-4 py-2 border-t border-white/4 shrink-0">
+                <div className="px-4 py-2 border-t border-border shrink-0">
                     <p className="text-xs text-muted-foreground">
                         {lyricsAttribution}
                     </p>

@@ -1,15 +1,17 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 @import "tailwindcss";
 
 @plugin "tailwindcss-animate";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant can-hover (@media (hover: hover) and (pointer: fine));
+@custom-variant touch-only (@media not all and (hover: hover) and (pointer: fine));
 
 /* ─────────────────────────── DESIGN SYSTEM TOKENS ─────────────────────────── */
 @theme {
-  /* Typography: Plus Jakarta Sans for headings (geometric, modern), DM Sans for body (clean legibility) */
-  --font-heading: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  /* Typography: Space Grotesk for headings/display, Plus Jakarta Sans for body/UI */
+  --font-heading: "Space Grotesk", "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   --radius-lg: var(--radius);
@@ -41,6 +43,13 @@
   --color-chart-4: hsl(var(--chart-4));
   --color-chart-5: hsl(var(--chart-5));
 
+  /* Mineral Paper & Hi-Fi Studio Chrome extensions */
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-ink: var(--brand-ink);
+  --color-border-strong: var(--border-strong);
+  --color-progress: var(--progress-accent);
+  --color-progress-track: var(--progress-track);
+
   /* Player-specific color aliases */
   --color-player-bg: hsl(var(--player-bg));
   --color-player-progress: hsl(var(--player-progress));
@@ -60,61 +69,117 @@
   }
 }
 
-/* ─────────────────────── DARK-FIRST COLOR PALETTE ─────────────────────── */
+/* ─────────────────── COOL MINERAL PAPER & HI-FI STUDIO CHROME ─────────────────── */
 /*
-  Psychology: Dark theme as default because:
-  - 70%+ of music is consumed in the evening/night
-  - Dark UI makes album artwork the visual focus
-  - Reduces blue light exposure during wind-down hours
-  - Amber accent evokes warmth — analogue audio gear, vinyl, candlelight
-
-  The palette uses HSL for precise control:
-  - Background: near-black with slight warm undertone (not pure black — avoids OLED smearing)
-  - Surfaces: layered dark grays with 2-3% lightness increments (visual depth hierarchy)
-  - Accent: warm amber (38° hue) — distinct from Spotify green, YouTube red
+  Gemini 4 Hydrogen visual direction:
+  - Canvas: Cool Mineral Paper (#F3F5F8)
+  - Elevated surfaces: Crisp sleeve white (#FFFFFF) & recessed tray (#E8ECF2)
+  - Ink: Deep Slate (#141923), Secondary (#4A5568), Muted (#667387)
+  - Dual functional accents:
+    * Petrol Teal (#0F5C6E) for active navigation, filters, and primary selections
+    * Signal Amber (#E66A15) for live playback progress, brand dot, and active favorites
 */
 @layer base {
   :root {
-    /* Default is always dark for a music app */
-    --background: 240 6% 6%;
-    --foreground: 40 15% 95%;
-    --card: 240 5% 9%;
-    --card-foreground: 40 15% 95%;
-    --popover: 240 5% 11%;
-    --popover-foreground: 40 15% 95%;
-    --primary: 38 78% 56%;
-    --primary-foreground: 240 6% 6%;
-    --secondary: 240 4% 15%;
-    --secondary-foreground: 40 10% 85%;
-    --muted: 240 4% 15%;
-    --muted-foreground: 240 5% 55%;
-    --accent: 38 78% 56%;
-    --accent-foreground: 240 6% 6%;
-    --destructive: 0 62% 50%;
-    --destructive-foreground: 40 15% 95%;
-    --border: 240 4% 16%;
-    --input: 240 4% 16%;
-    --ring: 38 78% 56%;
-    --radius: 0.75rem;
+    --background: 216 26% 96%;
+    --foreground: 220 27% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 220 27% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 27% 11%;
+    --primary: 191 76% 25%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 216 27% 93%;
+    --secondary-foreground: 218 16% 35%;
+    --muted: 216 27% 93%;
+    --muted-foreground: 216 14% 47%;
+    --accent: 191 76% 25%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 219 25% 90%;
+    --input: 217 24% 82%;
+    --ring: 191 76% 25%;
+    --radius: 0.875rem;
+
+    /* Mineral Paper surface & accent extensions */
+    --brand-soft: #e3eff2;
+    --brand-ink: #0a414e;
+    --border-strong: #c5cedc;
+    --progress-accent: #e66a15;
+    --progress-track: #dde2eb;
+
+    /* Artwork fallback mix controls */
+    --artwork-glow-alpha: 24%;
+    --artwork-surface-mix: 28%;
+    --artwork-base-mix: 0%;
 
     /* Player-specific */
-    --player-bg: 240 6% 8%;
-    --player-progress: 38 78% 56%;
-    --player-hover: 240 4% 20%;
-    --surface: 240 5% 12%;
-    --surface-hover: 240 5% 16%;
+    --player-bg: 0 0% 100%;
+    --player-progress: 24 83% 49%;
+    --player-hover: 218 29% 95%;
+    --surface: 216 27% 93%;
+    --surface-hover: 218 29% 95%;
 
-    --chart-1: 38 78% 56%;
-    --chart-2: 200 60% 50%;
-    --chart-3: 150 50% 45%;
-    --chart-4: 280 60% 55%;
-    --chart-5: 350 65% 55%;
+    --chart-1: 191 76% 25%;
+    --chart-2: 24 83% 49%;
+    --chart-3: 158 58% 36%;
+    --chart-4: 220 27% 11%;
+    --chart-5: 216 14% 47%;
+  }
+
+  /* Authored Mineral Obsidian & Studio Chrome Dark Mode */
+  .dark {
+    --background: 218 22% 9.5%;
+    --foreground: 214 30% 96%;
+    --card: 218 20% 13.5%;
+    --card-foreground: 214 30% 96%;
+    --popover: 218 21% 16.5%;
+    --popover-foreground: 214 30% 96%;
+    --primary: 191 72% 33%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 218 18% 17.5%;
+    --secondary-foreground: 216 20% 84%;
+    --muted: 218 18% 17.5%;
+    --muted-foreground: 215 15% 67%;
+    --accent: 191 72% 33%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 58%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 218 16% 22%;
+    --input: 218 16% 30%;
+    --ring: 190 66% 48%;
+
+    /* Mineral Obsidian surface & accent extensions */
+    --brand-soft: rgba(43, 163, 189, 0.17);
+    --brand-ink: #94e0f0;
+    --border-strong: #394457;
+    --progress-accent: #f38938;
+    --progress-track: #2c3545;
+
+    /* Artwork fallback mix controls (keeps dark-mode fallbacks vibrant instead of muddy) */
+    --artwork-glow-alpha: 42%;
+    --artwork-surface-mix: 34%;
+    --artwork-base-mix: 14%;
+
+    /* Player-specific */
+    --player-bg: 218 20% 12%;
+    --player-progress: 26 89% 58%;
+    --player-hover: 218 17% 22%;
+    --surface: 218 18% 17.5%;
+    --surface-hover: 218 17% 22.5%;
+
+    --chart-1: 191 72% 38%;
+    --chart-2: 26 89% 58%;
+    --chart-3: 158 55% 48%;
+    --chart-4: 214 30% 96%;
+    --chart-5: 215 15% 67%;
   }
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring/60;
   }
 
   html {
@@ -125,6 +190,8 @@
   body {
     @apply bg-background text-foreground antialiased;
     font-family: var(--font-sans);
+    width: 100%;
+    max-width: 100%;
     overflow: hidden;
     /* Prevent body scroll — app manages its own scrolling */
   }
@@ -147,7 +214,7 @@
 @layer utilities {
   .scrollbar-thin {
     scrollbar-width: thin;
-    scrollbar-color: hsl(var(--muted)) transparent;
+    scrollbar-color: hsl(var(--input)) transparent;
   }
 
   .scrollbar-thin::-webkit-scrollbar {
@@ -160,7 +227,7 @@
   }
 
   .scrollbar-thin::-webkit-scrollbar-thumb {
-    background: hsl(var(--muted));
+    background: hsl(var(--input));
     border-radius: 3px;
   }
 
@@ -176,17 +243,17 @@
     display: none;
   }
 
-  /* Glass effect for overlays */
+  /* Frosted mineral-paper overlays */
   .glass {
-    backdrop-filter: blur(24px) saturate(180%);
-    -webkit-backdrop-filter: blur(24px) saturate(180%);
-    background: hsl(var(--background) / 0.75);
+    backdrop-filter: blur(20px) saturate(160%);
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    background: hsl(var(--card) / 0.92);
   }
 
   .glass-heavy {
-    backdrop-filter: blur(48px) saturate(200%);
-    -webkit-backdrop-filter: blur(48px) saturate(200%);
-    background: hsl(var(--background) / 0.85);
+    backdrop-filter: blur(32px) saturate(180%);
+    -webkit-backdrop-filter: blur(32px) saturate(180%);
+    background: hsl(var(--card) / 0.96);
   }
 
   /* Gradient overlays for album art backgrounds */
@@ -198,9 +265,9 @@
     background: linear-gradient(to bottom, hsl(var(--background)) 0%, transparent 100%);
   }
 
-  /* Glow effect for active/playing elements */
+  /* Subtle studio shadow for active/playing elements */
   .glow-accent {
-    box-shadow: 0 0 20px hsl(var(--primary) / 0.25), 0 0 60px hsl(var(--primary) / 0.1);
+    box-shadow: 0 8px 24px rgba(15, 92, 110, 0.18), 0 2px 6px rgba(20, 25, 35, 0.08);
   }
 
   /* Line clamp utilities */
@@ -355,16 +422,31 @@
 [data-radix-slider-thumb] {
   display: block;
   border-radius: 50%;
-  background: white;
+  background: hsl(var(--card));
+  border: 2px solid var(--progress-accent);
+  box-shadow: 0 1px 4px rgba(10, 14, 22, 0.35);
   cursor: pointer;
   transition: transform 0.15s ease;
 }
 
-[data-radix-slider-thumb]:hover {
-  transform: scale(1.25);
+@media (hover: hover) and (pointer: fine) {
+  [data-radix-slider-thumb]:hover {
+    transform: scale(1.25);
+  }
 }
 
 [data-radix-slider-thumb]:focus-visible {
   outline: 2px solid hsl(var(--ring));
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -6,10 +6,25 @@
     <link rel="apple-touch-icon" sizes="180x180" href="%BASE_URL%branding/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="M14U — Premium music streaming platform. Discover, stream, and feel the music." />
-    <meta name="theme-color" content="#0f0f11" />
+    <meta name="theme-color" content="#f3f5f8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>M14U — Music</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('m14u-theme');
+          var pref = saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system';
+          var isDark = pref === 'dark' || (pref === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          root.classList.toggle('dark', isDark);
+          root.dataset.theme = isDark ? 'dark' : 'light';
+          root.style.colorScheme = isDark ? 'dark' : 'light';
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', isDark ? '#12161d' : '#f3f5f8');
+        } catch (e) {}
+      })();
+    </script>
 
     <!-- Preconnect to the Google Fonts stylesheet and font asset origins. -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />

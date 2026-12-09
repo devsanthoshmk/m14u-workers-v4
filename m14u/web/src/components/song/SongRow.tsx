@@ -62,7 +62,7 @@ export function SongRow({ song, index = 0, showIndex = false, onPlay }: SongRowP
     return (
         <div
             className={cn(
-                'group flex items-center gap-2 rounded-lg px-2 py-2 transition-colors hover:bg-surface-hover sm:gap-3 sm:px-3',
+                'group flex items-center gap-2 rounded-lg px-2 py-2 transition-colors can-hover:hover:bg-surface-hover active:bg-surface-hover/80 sm:gap-3 sm:px-3',
                 isCurrentSong && 'bg-primary/5'
             )}
         >
@@ -70,7 +70,7 @@ export function SongRow({ song, index = 0, showIndex = false, onPlay }: SongRowP
             {/* Index / play icon */}
             {showIndex && (
                 <div className="w-6 text-center text-sm text-muted-foreground">
-                    <span className="group-hover:hidden">
+                    <span className="can-hover:group-hover:hidden">
                         {isCurrentSong && isPlaying ? (
                             <span className="flex justify-center gap-0.5">
                                 <span className="w-0.5 h-3 bg-primary rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
@@ -81,7 +81,7 @@ export function SongRow({ song, index = 0, showIndex = false, onPlay }: SongRowP
                             index + 1
                         )}
                     </span>
-                    <Play className="h-4 w-4 hidden group-hover:block mx-auto text-foreground" fill="currentColor" />
+                    <Play className="h-4 w-4 hidden can-hover:group-hover:block mx-auto text-foreground" fill="currentColor" />
                 </div>
             )}
 
@@ -140,16 +140,24 @@ export function SongRow({ song, index = 0, showIndex = false, onPlay }: SongRowP
                 </button>
 
                 {showMenu && (
-                    <div className="absolute right-0 top-full mt-1 w-48 rounded-xl bg-popover border border-border shadow-xl p-1 z-50 animate-fade-in">
+                    <div role="menu" className="absolute right-0 top-full mt-1 w-56 rounded-xl bg-popover border border-[var(--border-strong)] shadow-xl p-1 z-50 animate-fade-in">
+                        <div className="border-b border-border/70 px-2.5 py-2 mb-1">
+                            <p className="text-xs font-semibold leading-snug text-foreground break-words">{songTitle}</p>
+                            {songArtist && <p className="mt-0.5 text-[11px] text-muted-foreground break-words">{songArtist}</p>}
+                        </div>
                         <button
+                            type="button"
+                            role="menuitem"
                             onClick={(e) => { e.stopPropagation(); addNext(track); setShowMenu(false); }}
-                            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-surface-hover transition-colors"
+                            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-surface-hover transition-colors text-left"
                         >
                             <ListPlus className="h-4 w-4 text-muted-foreground" /> Play next
                         </button>
                         <button
+                            type="button"
+                            role="menuitem"
                             onClick={(e) => { e.stopPropagation(); addToQueue(track); setShowMenu(false); }}
-                            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-surface-hover transition-colors"
+                            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-surface-hover transition-colors text-left"
                         >
                             <Plus className="h-4 w-4 text-muted-foreground" /> Add to queue
                         </button>

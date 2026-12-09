@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { createServer } from 'vite';
-import { Innertube, YTNodes } from 'youtubei.js';
+import { Innertube, Parser, YT, YTMusic, YTNodes } from 'youtubei.js';
 
 const server = await createServer({
   configFile: false,
@@ -397,4 +397,243 @@ test('Openverse requests force format=json and recommendations check secondary t
   assert.equal(recsRes.status, 200);
   const recs = await recsRes.json();
   assert.deepEqual(recs.map(item => item.id).sort(), [`openverse:${matchId}`, `openverse:${qMatchId}`].sort());
+});
+
+const pageRequest = (operation, params) => request(`music/${operation}?${new URLSearchParams(params)}`);
+const anonymousSession = { context: { client: { visitorData: 'visitor%3D' } } };
+const nextToken = continuation => [{ nextContinuationData: { continuation } }];
+const sentinel = (type, token) => ({
+  continuationItemRenderer: { continuationEndpoint: { continuationCommand: {
+    request: `CONTINUATION_REQUEST_TYPE_${type}`, token,
+  } } },
+});
+const musicRow = (kind, id) => {
+  const title = { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: id }] } } };
+  const subtitle = { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'Singer' }] } } };
+  const data = { flexColumns: [title, subtitle] };
+  if (kind === 'song') {
+    data.playlistItemData = { videoId: id };
+    title.musicResponsiveListItemFlexColumnRenderer.text.runs[0].navigationEndpoint = {
+      watchEndpoint: { videoId: id, watchEndpointMusicSupportedConfigs: {
+        watchEndpointMusicConfig: { musicVideoType: 'MUSIC_VIDEO_TYPE_ATV' },
+      } },
+    };
+  } else data.navigationEndpoint = { browseEndpoint: { browseId: id, browseEndpointContextSupportedConfigs: {
+    browseEndpointContextMusicConfig: { pageType: `MUSIC_PAGE_TYPE_${kind.toUpperCase()}` },
+  } } };
+  return { musicResponsiveListItemRenderer: data };
+};
+
+for (const filter of ['song', 'artist', 'album']) {
+  test(`paged ${filter} search uses a fixed endpoint and rejects mismatched cursors before setup`, async t => {
+    const calls = [];
+    const setup = t.mock.method(Innertube, 'create', async options => ({
+      session: anonymousSession,
+      music: { async search(q, opts) {
+        calls.push(q);
+        assert.deepEqual(opts, { type: filter });
+        assert.equal(options.location, 'IN');
+        const shelf = Parser.parseItem({ musicShelfRenderer: {
+          title: { simpleText: 'Localized shelf' }, contents: [musicRow(filter, 'initial')],
+          continuations: nextToken('search-next%3D'),
+        } }, YTNodes.MusicShelf);
+        return { contents: [shelf], has_continuation: true };
+      } },
+      actions: { async execute(endpoint, args) {
+        calls.push(endpoint);
+        assert.equal(options.visitor_data, 'visitor%3D');
+        assert.deepEqual(args, { client: 'YTMUSIC', continuation: 'search-next%3D' });
+        return { success: true, data: { continuationContents: { musicShelfContinuation: {
+          contents: [musicRow(filter, 'next-item')],
+        } } } };
+      } },
+    }));
+    const params = { q: 'Search', f: filter, hl: 'hi', gl: 'IN' };
+    const response = await pageRequest('search', params);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    const first = await response.json();
+    assert.equal(first.items[0].id, 'initial');
+    assert.equal(first.completeness, 'partial');
+    assert.equal(first.total, null);
+    const cursor = first.nextCursor;
+    assert.ok(cursor);
+    const decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString());
+    const encodeCursor = data => Buffer.from(JSON.stringify(data)).toString('base64url');
+    for (const invalid of [
+      { ...decoded, expires: 1 },
+      { ...decoded, token: 'https://example.test/youtubei/v1/browse' },
+      { ...decoded, page: 100 },
+      { ...decoded, v: 2 },
+    ]) {
+      assert.equal((await pageRequest('search', { ...params, cursor: encodeCursor(invalid) })).status, 400);
+    }
+    for (const mismatch of [{ q: 'different' }, { f: 'playlist' }, { hl: 'en' }, { gl: 'US' }, { cursor: '' },
+      { cursor: 'x'.repeat(8193) }]) {
+      assert.equal((await pageRequest('search', { ...params, cursor, ...mismatch })).status, 400);
+    }
+    assert.equal((await pageRequest('playlist', { id: 'PLfoo', cursor })).status, 400);
+    assert.equal(setup.mock.callCount(), 1);
+    const next = await (await pageRequest('search', { ...params, cursor })).json();
+    assert.deepEqual(next.items.map(item => item.id), ['next-item']);
+    assert.equal(next.pageCount, 1);
+    assert.equal(next.nextCursor, null);
+    assert.equal(next.completeness, 'complete');
+    assert.deepEqual(calls, ['Search', '/search']);
+  });
+}
+
+test('paged playlist search unwraps YouTube Music browse IDs and stops an upstream cursor cycle', async t => {
+  const shelf = Parser.parseItem({ musicShelfRenderer: {
+    title: { simpleText: 'Playlists' }, contents: [musicRow('playlist', 'VLPLinitial'), musicRow('artist', 'UCartist')],
+    continuations: nextToken('first'),
+  } }, YTNodes.MusicShelf);
+  const commands = token => [{ appendContinuationItemsAction: {
+    continuationItems: [musicRow('playlist', 'VLPLnext'), sentinel('SEARCH', token)],
+  } }];
+  t.mock.method(Innertube, 'create', async () => ({
+    session: anonymousSession,
+    music: { async search(q, options) {
+      assert.equal(q, 'mix');
+      assert.deepEqual(options, { type: 'playlist' });
+      return { contents: [shelf], has_continuation: true };
+    } },
+    actions: { async execute(endpoint, { continuation, client }) {
+      assert.equal(endpoint, '/search');
+      assert.equal(client, 'YTMUSIC');
+      return { success: true, data: { onResponseReceivedCommands: commands(continuation === 'first' ? 'second' : 'first') } };
+    } },
+  }));
+  const params = { q: 'mix', f: 'playlist' };
+  const page = await (await pageRequest('search', params)).json();
+  assert.deepEqual(page.items.map(item => item.id), ['PLinitial']);
+  assert.equal(page.total, null);
+  const second = await (await pageRequest('search', { ...params, cursor: page.nextCursor })).json();
+  assert.deepEqual(second.items.map(item => item.id), ['PLnext']);
+  assert.equal(second.completeness, 'partial');
+  const third = await (await pageRequest('search', { ...params, cursor: second.nextCursor })).json();
+  assert.equal(third.nextCursor, null);
+  assert.equal(third.completeness, 'unknown');
+});
+
+test('playlist paging preserves duplicate occurrences and continues across an unavailable page', async t => {
+  const responseFor = contents => ({ contents: { sectionListRenderer: {
+    contents: [
+      { musicResponsiveHeaderRenderer: {
+        title: { runs: [{ text: 'தமிழ் playlist' }] },
+        secondSubtitle: { runs: [{ text: '12 tracks' }] },
+      } },
+      { musicPlaylistShelfRenderer: { contents } },
+    ],
+  } } });
+  const calls = [];
+  t.mock.method(Innertube, 'create', async () => ({
+    session: anonymousSession,
+    music: { async getPlaylist(id) {
+      calls.push(id);
+      return new YTMusic.Playlist({ data: responseFor([
+        musicRow('song', 'duplicate'), musicRow('song', 'duplicate'), sentinel('BROWSE', 'p1'),
+      ]) }, {});
+    } },
+    actions: { async execute(endpoint, { client, continuation }) {
+      assert.equal(endpoint, '/browse');
+      assert.equal(client, 'YTMUSIC');
+      calls.push(continuation);
+      return { success: true, data: { onResponseReceivedActions: [{ appendContinuationItemsAction: {
+        continuationItems: continuation === 'p1' ? [musicRow('unknown', 'private'), sentinel('BROWSE', 'p2')] : [musicRow('song', 'last')],
+      } }] } };
+    } },
+  }));
+  const params = { id: 'PLexample' };
+  const first = await (await pageRequest('playlist', params)).json();
+  assert.deepEqual(first.items.map(item => item.id), ['duplicate', 'duplicate']);
+  assert.deepEqual(first.total, { value: 12, accuracy: 'estimated', scope: 'provider' });
+  assert.equal(first.playlist.name, 'தமிழ் playlist');
+  assert.equal((await pageRequest('playlist', { id: 'PLdifferent', cursor: first.nextCursor })).status, 400);
+  const decoded = JSON.parse(Buffer.from(first.nextCursor, 'base64url').toString());
+  for (const playlist of [undefined, { ...decoded.playlist, img: 'javascript:alert(1)' }, { ...decoded.playlist, name: 'x'.repeat(251) }]) {
+    const cursor = Buffer.from(JSON.stringify({ ...decoded, playlist })).toString('base64url');
+    assert.equal((await pageRequest('playlist', { ...params, cursor })).status, 400);
+  }
+  const second = await (await pageRequest('playlist', { ...params, cursor: first.nextCursor })).json();
+  assert.equal(second.pageCount, 0);
+  assert.equal(second.completeness, 'partial');
+  assert.deepEqual(second.playlist, first.playlist);
+  const last = await (await pageRequest('playlist', { ...params, cursor: second.nextCursor })).json();
+  assert.deepEqual(last.items.map(item => item.id), ['last']);
+  assert.deepEqual(last.playlist, first.playlist);
+  assert.deepEqual(last.total, first.total);
+  assert.equal(last.completeness, 'complete');
+  assert.deepEqual(calls, ['PLexample', 'p1', 'p2']);
+});
+
+test('artist-song paging uses the all-songs browse and resumes without reloading the artist', async t => {
+  const calls = [];
+  const body = shelf => ({ contents: { sectionListRenderer: { contents: [shelf] } } });
+  const songs = new YTMusic.Artist({ data: body({ musicShelfRenderer: {
+    title: { simpleText: 'लोकप्रिय गाने' }, contents: [musicRow('song', 'featured')],
+    bottomEndpoint: { browseEndpoint: { browseId: 'VLartistSongs', params: 'provider-params' } },
+  } }) }, {});
+  t.mock.method(Innertube, 'create', async () => ({
+    session: anonymousSession,
+    music: { async getArtist(id) { calls.push(id); return songs; } },
+    actions: { async execute(endpoint, args) {
+      assert.equal(endpoint, '/browse');
+      assert.equal(args.client, 'YTMUSIC');
+      if (args.parse) {
+        calls.push(args.browseId);
+        assert.equal(args.params, 'provider-params');
+        return Parser.parseResponse(body({ musicPlaylistShelfRenderer: {
+          contents: [musicRow('song', 'initial')], continuations: nextToken('artist-next'),
+        } }));
+      }
+      calls.push(args.continuation);
+      return { success: true, data: { continuationContents: { musicPlaylistShelfContinuation: {
+        contents: [musicRow('song', 'last')],
+      } } } };
+    } },
+  }));
+  const params = { id: 'UCartist', hl: 'hi' };
+  const first = await (await pageRequest('artist-songs', params)).json();
+  assert.deepEqual(first.items.map(item => item.id), ['initial']);
+  assert.equal(first.total, null);
+  const next = await (await pageRequest('artist-songs', { ...params, cursor: first.nextCursor })).json();
+  assert.deepEqual(next.items.map(item => item.id), ['last']);
+  assert.equal(next.completeness, 'complete');
+  assert.deepEqual(calls, ['UCartist', 'VLartistSongs', 'artist-next']);
+});
+
+test('single YouTube song metadata retains identity without exposing formats or assuming performer credits', async t => {
+  assert.equal((await request('music/song?id=bad')).status, 400);
+  const id = 'abcdefghijk';
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    assert.equal(url.origin + url.pathname, 'https://www.youtube.com/oembed');
+    assert.equal(url.searchParams.get('url'), `https://www.youtube.com/watch?v=${id}`);
+    return Response.json({ title: 'Song', author_name: 'Uploader', thumbnail_url: 'https://img.test/cover.jpg', type: 'video' });
+  });
+  const response = await request(`music/song?id=${id}`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { id, title: 'Song', author: 'Uploader', authorId: '', authorRole: 'uploader',
+    durationSec: null, img: 'https://img.test/cover.jpg', sourceUrl: `https://www.youtube.com/watch?v=${id}`, type: 'song' });
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  assert.equal((await request(`music/song?id=${id}`)).status, 404);
+});
+
+test('opt-in song search preserves every linked artist without legacy synthetic suffixes', async t => {
+  const raw = musicRow('song', 'abcdefghijk');
+  const endpoint = id => ({ browseEndpoint: { browseId: id, browseEndpointContextSupportedConfigs: {
+    browseEndpointContextMusicConfig: { pageType: 'MUSIC_PAGE_TYPE_ARTIST' },
+  } } });
+  raw.musicResponsiveListItemRenderer.flexColumns[1].musicResponsiveListItemFlexColumnRenderer.text.runs = [
+    { text: 'Sachin-Jigar', navigationEndpoint: endpoint('UCfirst') }, { text: ' & ' },
+    { text: 'Arijit Singh', navigationEndpoint: endpoint('UCsecond') },
+  ];
+  const shelf = Parser.parseItem({ musicShelfRenderer: { title: { simpleText: 'Songs' }, contents: [raw] } }, YTNodes.MusicShelf);
+  t.mock.method(Innertube, 'create', async () => ({ session: anonymousSession, music: { search: async () => ({ contents: [shelf], has_continuation: false }) } }));
+  const response = await pageRequest('search', { q: 'test', f: 'song' });
+  assert.equal(response.status, 200);
+  const item = (await response.json()).items[0];
+  assert.equal(item.author, 'Sachin-Jigar');
+  assert.deepEqual(item.artists, [{ id: 'UCfirst', name: 'Sachin-Jigar', role: null }, { id: 'UCsecond', name: 'Arijit Singh', role: null }]);
 });

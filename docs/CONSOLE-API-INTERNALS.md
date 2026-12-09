@@ -2,15 +2,16 @@
 
 ## Architecture
 
-The console API (`window.m14u`) is a thin facade over Zustand stores. It never touches React components directly.
+The console API (`window.m14u`) wraps Zustand stores and app services. It never touches React components directly.
 
 ```
 window.m14u
   └── console-api.ts (facade)
         ├── usePlayerStore.getState()  — playback, queue, favorites, history
-        ├── useUIStore.getState()      — panels, sidebar
+        ├── useUIStore.getState()      — panels (queue/lyrics/history), sidebar, homeFilters
         ├── useSearchStore.getState()  — search results, suggestions
-        ├── useListStore.getState()            — album/artist/playlist loading
+        ├── useListStore.getState()            — legacy album/artist/playlist loading
+        ├── appCollections / homeCollections  — Home lanes, details, covers, playback, and playlists
         ├── useCatalogStore.getState()         — browser catalog selection and settings dialog
         ├── useListeningPreferences.getState() — listening languages and setup completion
         ├── useSaavnFallbackStore.getState()   — Android YouTube-to-JioSaavn fallback state and recovery probe
@@ -64,6 +65,11 @@ web/src/lib/testing/
 - **`play(string)` triggers a search.** It uses the same search lane as the search store action and picks the first song or video from its own request's results, only if they're still current. A newer search or Clear before track selection prevents playback and the command rejects with the usual `play: no song found` error.
 - **`search()` and `suggest()` own their lanes until cleared or superseded.** Editing or clearing the UI query and leaving `/search` call `clearUiSearch()`, which clears only UI-owned requests. A lazy Search mount preserves console results until a new Search UI action claims the search lane. If a request is canceled before completing, its command resolves to `[]`. Explicit `m14u.clearSearch()` and catalog switches clear both owners.
 - **Playback commands await the store action, not an observed UI state.** Store actions can report failures in state instead of rejecting. Use `wait.*` and `assert.*` to check changes you expect to observe.
+- **`music.*` loads the app composition on demand.** The facade returns typed results intact and `actAsync()` logs typed failures as errors. Collection reads and imports have their own caller-provided signals and leave legacy list and search state with their current owners. See the [music commands](CONSOLE-API.md#music-collections).
+- `music.saved()` and `music.setSaved(ref, saved)` use the sidebar library composition. Successful writes notify the same subscribers used for local playlist changes.
+- `music.openSavedDetail(target)` dispatches the same transient UI store action as a desktop sidebar row. The shell owns the sheet and its detail request.
+- **Home commands** share lane, detail, cover, and playback services with the Home hook. The mounted detail sheet owns its selection, focus, and page loading state. The console returns data for independent scripts.
+- **Theme commands** use the same store actions as the topbar and Settings and use the store's resolver for system mode.
 - **Queue commands use zero-based integer indices.** `queue.remove(index)` translates the index to a store `queueId`.
 - **`fallback.*` wraps `useSaavnFallbackStore.getState()`.** `fallback.status()` projects store fields synchronously (`recentFailureCount` from `recentFailures.length`); `fallback.setEnabled(enabled)` validates a strict boolean before updating persisted opt-out state via `act()`; `fallback.retryYouTube()` awaits the recovery probe inside `actAsync()` and returns `false` on non-native web builds or when fallback is disabled.
 - **Logging must be explicitly enabled** with `m14u.log.enable()`. While disabled, entries aren't buffered, but errors still update `lastError()` and notify `onError()` listeners. The function returned by `onError()` unsubscribes that registration. Use `log.clear()` to clear the buffer and `clearErrors()` to reset `lastError()`.

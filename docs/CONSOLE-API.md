@@ -18,6 +18,7 @@ Access via `window.m14u` in browser console.
 | `musicLanguages(languages?)` | Read or set multiple listening languages. Pass an empty array or string for no preference. | `m14u.musicLanguages(['tamil', 'telugu'])` |
 | `globalTopFilter(language?)` | Read or set the local language filter for the Global Top section on Home. | `m14u.globalTopFilter('tamil')` |
 | `globalTopLanguage(language?)` | Alias for `globalTopFilter(language?)`. | `m14u.globalTopLanguage('tamil')` |
+| `homeFilters(filters?)` | Read or set Home attribute filters (`'liked'`, `'alreadyPlayed'`, `'inQueue'`, `'trending'`). Pass `[]` to clear. | `m14u.homeFilters(['liked'])` |
 | `completeListeningSetup()` | Mark first-run listening setup complete locally. | `m14u.completeListeningSetup()` |
 
 `catalog(provider)` throws on Android. `favorites.list()` and `history()` read the saved library across catalogs, unlike the filtered website views.
@@ -89,11 +90,14 @@ Access via `window.m14u` in browser console.
 |---|---|---|
 | `panels.toggleQueue()` | Toggle queue panel | `m14u.panels.toggleQueue()` |
 | `panels.toggleLyrics()` | Toggle lyrics panel | `m14u.panels.toggleLyrics()` |
+| `panels.toggleHistory()` | Toggle history panel | `m14u.panels.toggleHistory()` |
 | `panels.toggleSidebar()` | Toggle sidebar | `m14u.panels.toggleSidebar()` |
 | `panels.openQueue()` | Open queue | `m14u.panels.openQueue()` |
 | `panels.closeQueue()` | Close queue | `m14u.panels.closeQueue()` |
 | `panels.openLyrics()` | Open lyrics | `m14u.panels.openLyrics()` |
 | `panels.closeLyrics()` | Close lyrics | `m14u.panels.closeLyrics()` |
+| `panels.openHistory()` | Open history | `m14u.panels.openHistory()` |
+| `panels.closeHistory()` | Close history | `m14u.panels.closeHistory()` |
 | `panels.setSidebarWidth(width?)` | Read or set desktop sidebar width in px (clamped) | `m14u.panels.setSidebarWidth(260)` |
 | `panels.setRightPanelWidth(width?)` | Read or set desktop right panel width in px (clamped) | `m14u.panels.setRightPanelWidth(380)` |
 | `panels.resetWidths()` | Reset sidebar and right panel widths to defaults | `m14u.panels.resetWidths()` |
@@ -164,6 +168,49 @@ Access via `window.m14u` in browser console.
 | `load.artist(id)` | Load artist | `await m14u.load.artist('abc')` |
 | `load.playlist(id, all?)` | Load playlist | `await m14u.load.playlist('abc')` |
 | `load.channel(id)` | Load channel | `await m14u.load.channel('abc')` |
+
+## Theme
+
+| Function | Contract |
+|---|---|
+| `m14u.theme(preference?)` | Read or set `system`, `light`, or `dark`. Returns stored `preference` and currently `resolved` theme. |
+| `m14u.toggleTheme()` | Switch to the opposite of the currently resolved theme and save that explicit preference. |
+
+## Music collections
+
+Access these commands through `m14u.music`. For async data commands, read `result.data` after checking `result.ok`. References have `{ provider, kind, id }`, with provider IDs as returned by search. The selected catalog controls metadata requests.
+
+| Function | Contract |
+|---|---|
+| `search(input, context?)` | Typed page and cover descriptors. Input accepts `query`, `kind`, and optional page parameters. |
+| `details(ref, page?, context?)` | Entity details and a first-page cover. Playlist details accept a first-page limit. |
+| `tracks(ref, page?, context?)` | Song rows for an artist, album, or provider playlist. Follow the opaque cursor with the same reference and parameters. Albums return one provider snapshot. |
+| `homeBrowse(languages?, signal?)` | Rollout-gated JioSaavn charts, featured playlists, moods, and genres for the website catalog. |
+| `homeSection(key, languages?, signal?)` | Load one Home lane. Keys are `songs`, `artists`, `albums`, `providerPlaylists`, `charts`, `moods`, `genres`, `mixes`, and `userPlaylists`. |
+| `homeSongRef(track)` | Resolve a legacy shelf track to an importable reference for the active catalog, or return null. |
+| `homeDetails(target, signal?)` | Load the same Home detail data as a card. Target is `{ kind: 'provider', ref }`, `{ kind: 'local', id }`, or `{ kind: 'mix', id }`. |
+| `homeCover(ref, signal?)` | Hydrate the four-slot album or playlist cover, with up to two track requests. |
+| `playTracks(tracks, index?)` | Send loaded song rows to the normal player, starting at the selected zero-based index. Pass `homeDetails(...).data.tracks` or rows from `tracks(...)`. |
+| `playlists()` | Read local playlists with occurrence IDs and covers. |
+| `saved()` | Read saved provider references and local playlists from one local snapshot. |
+| `setSaved(ref, saved)` | Save or remove a provider playlist, album, or artist. Pass `true` to save and `false` to remove. |
+| `openSavedDetail(target)` | Request the desktop sidebar's detail sheet. Pass `{ kind: 'provider', ref }` for a saved playlist, album, or artist, or `{ kind: 'local', id }` for a local playlist. Invalid targets throw before the shell loads data. |
+| `createPlaylist(name)` | Create an empty persistent user playlist. |
+| `importInto(id, source, context?)` | Import a song or expand a provider album or playlist into song entries. Skip existing provider-qualified songs and report added and skipped counts. |
+| `editPlaylist(id, edit)` | Rename with `{ kind: 'rename', name }`, remove with `{ kind: 'remove', occurrenceId }`, or move with `{ kind: 'move', occurrenceId, beforeOccurrenceId }`. Pass `null` to move to the end. |
+
+```js
+const found = await m14u.music.search({ kind: 'album', query: 'Aashiqui 2' });
+const created = await m14u.music.createPlaylist('Soundtracks');
+const source = found.ok && found.data.items[0]?.entity.ref;
+if (created.ok && source) {
+  const controller = new AbortController();
+  const result = await m14u.music.importInto(created.data.id, source, { signal: controller.signal });
+  console.log(result);
+}
+```
+
+Import failures return their typed errors and, for source traversal failures, cursor and loaded-row context. The playlist changes in a single transaction after successful source traversal. See the [client contracts](../m14u/web/src/services/music/README.md#home-and-user-playlists).
 
 ## Android Fallback
 | Function | Description | Example |

@@ -562,6 +562,34 @@ async function assertAudioRange(response, label) {
   assert.equal((await response.arrayBuffer()).byteLength, 1024);
 }
 
+test('explicit audio quality works through all three local adapters', async () => {
+  for (const [base, status] of [
+    [`${vercelUrl}/api`, 302],
+    [`${workerUrl}/api/jiosaavn`, 302],
+    [`${renderUrl}/api`, 206],
+  ]) {
+    await runLiveStep(`96 kbps audio at ${base}`, async () => {
+      const response = await fetch(`${base}/audio/aRZbUYD7?quality=96`, {
+        redirect: 'manual',
+        headers: { Range: 'bytes=0-1023' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      assert.equal(response.status, status);
+      assert.equal(response.headers.get('x-audio-quality'), '96kbps');
+      const media = status === 302
+        ? await fetch(response.headers.get('location'), {
+          redirect: 'error',
+          headers: { Range: 'bytes=0-1023' },
+          signal: AbortSignal.timeout(15_000),
+        })
+        : response;
+      assert.equal(media.status, 206);
+      assert.match(media.headers.get('content-range') || '', /^bytes 0-1023\/\d+$/);
+      assert.equal((await media.arrayBuffer()).byteLength, 1024);
+    });
+  }
+});
+
 test('Test 2: Search, Lookup & Legacy vs Normalized Entity Parity across both origins', async () => {
   const discoveredByQuery = new Map();
 
@@ -1211,6 +1239,38 @@ test('Test 5: Real Vite SSR Web Client (jiosaavn.ts, homeDiscovery.ts, saavnDisc
       true,
       'searchJioSaavn should call local Vercel /api/search/songs?format=normalized',
     );
+
+    const appMusic = await viteOn.ssrLoadModule('/web/src/services/music/appCollections.ts');
+    const typedBrowse = await runLiveStep('Vite SSR typed Home browse', () =>
+      appMusic.getHomeBrowseCollections('hindi'),
+    );
+    assert.equal(typedBrowse.ok, true, JSON.stringify(typedBrowse));
+    const [featured] = typedBrowse.data.featuredPlaylists;
+    assert.equal(featured.entity.kind, 'playlist');
+    assert.equal(featured.entity.ref.provider, 'jiosaavn');
+    assert.ok(featured.cover.slots.every(slot => slot.state === 'pending'));
+    const detail = await runLiveStep('Vite SSR typed Home playlist details', () =>
+      appMusic.getAppMusicCollections().details(featured.entity.ref),
+    );
+    assert.equal(detail.ok, true, JSON.stringify(detail));
+    assert.equal(detail.data.cover.slots[0].ref.id, detail.data.entity.tracks.items[0].ref.id);
+    const homeCollections = await viteOn.ssrLoadModule('/web/src/services/music/homeCollections.ts');
+    const lanes = await runLiveStep('Vite SSR shared Home categories', () =>
+      homeCollections.loadHomeBrowseSections(['hindi'], AbortSignal.timeout(12_000)),
+    );
+    for (const key of ['providerPlaylists', 'charts', 'moods', 'genres']) {
+      assert.equal(lanes[key].ok, true, JSON.stringify(lanes[key]));
+      assert.ok(lanes[key].data.length > 0, `Expected a populated Hindi ${key} lane`);
+    }
+    const hydrated = await runLiveStep('Vite SSR bounded Home playlist collage', () =>
+      homeCollections.hydrateHomeCover(featured.entity.ref),
+    );
+    assert.equal(hydrated.ok, true, JSON.stringify(hydrated));
+    assert.deepEqual(
+      hydrated.data.slots.filter(slot => slot.state === 'track').map(slot => slot.ref.id),
+      detail.data.entity.tracks.items.slice(0, 4).map(song => song.ref.id),
+    );
+
 
     telemetry.length = 0;
     const shelves = await runLiveStep('Vite SSR getJioSaavnShelves(["tamil"])', () =>

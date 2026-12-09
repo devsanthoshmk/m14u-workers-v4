@@ -31,7 +31,36 @@ Both `/api/<route>` and `/<route>` map to `CATALOG_ROUTES`:
   - `/api/jiosaavn/songs/:id/suggestions` prefers native JioSaavn radio and falls back to searching for the seed artist when radio is empty or unavailable. It reports `meta.suggestionSource` as `radio` or `artist-search`.
   - `/api/jiosaavn/songs/:id/lyrics` probes `lyrics.getLyrics` with `lyrics_id` or the song ID even when song metadata says `has_lyrics: 'false'`; only its specific upstream failure maps to `404`. `/api/jiosaavn/podcasts`, `/podcasts/show`, and `/podcasts/episode` reuse `content.getBrowseModules` `top_shows` and `webapi.get` `type=show`/`type=episode`.
 
+## Paged YouTube routes
+
+`GET /api/music/song?id=<11-character video ID>` returns ordinary song/video metadata for direct lookup, without audio formats or editorial enrichment. It uses YouTube oEmbed for title, uploader and artwork; duration and music-artist identity remain unknown. The author is marked as an uploader rather than a credited performer.
+
+| GET route | Required query parameters | Items |
+| --- | --- | --- |
+| `/api/music/search` | `q` (up to 160 characters), `f=song\|artist\|album\|playlist` | Filtered YouTube Music items. Playlist results use the playlist ID without its browse prefix. |
+| `/api/music/playlist` | `id` (YouTube playlist ID) | YouTube Music tracks in playlist order, including duplicate occurrences, and a `playlist` object with ID, name and artwork. |
+| `/api/music/artist-songs` | `id` (YouTube artist browse ID) | Songs from the artist's all-songs shelf when available. |
+
+These routes select YouTube regardless of `MUSIC_CATALOG`. Optional `hl` and `gl` set the YouTube language and country (defaults `en` and `US`). To advance, repeat the same query or ID, filter and locale and set `cursor` to the last response's `nextCursor`. The existing `/api/search`, `/api/playlist` and `/api/artist` routes keep their current contracts.
+
+Each response includes `items`, `pageCount` (the number of items returned), `nextCursor` (string or null), `total` (null or `{ value, accuracy, scope }`), and `completeness`:
+
+- `partial` means another source page is available, including when every row on the current page was filtered out.
+- `complete` means the selected source has exhausted its continuation.
+- `unknown` means exhaustion could not be established, for example when only the artist's featured songs were available or YouTube returned a repeated continuation.
+
+When YouTube Music supplies a usable English playlist track count, the response reports `accuracy: 'estimated'` and `scope: 'provider'` on each page. The count can include unavailable rows. Search totals and unrecognized track counts are null. The Worker can omit unavailable or unsupported playlist rows, so page counts describe the returned items.
+
+Cursors carry a public anonymous YouTube continuation and visitor context. They are unsigned and validated as untrusted input. They bind to the route and request parameters, expire after 30 minutes, and allow up to 100 pages. Invalid, expired, and mismatched cursors produce HTTP 400. A follow-up fetches one YouTube Music continuation from a fixed upstream path using a fresh Innertube client. Playlist cursors also carry bounded display metadata and the provider count so a continuation can return playlist details in the same response. Cursors issued by the previous YouTube WEB playlist routes require restarting from the first page. The routes use `Cache-Control: no-store`.
+
 ## Verify and docs
 
 - Run `pnpm test:catalog` to verify Worker routes and Open Audio filtering/recommendations with mocked upstreams.
 - Canonical docs: [Catalog metadata](../../../../docs/ARCHITECTURE.md#catalog-metadata), [Hosting and Android tooling](../../../../docs/SETUP.md#hosting-and-android-tooling), [System guide](../../../../docs/README.md).
+
+Opt-in music song rows preserve the complete linked `artists` array (`id`, `name`, `role`) alongside the first-credit compatibility fields. Provider names are retained without synthetic suffixes; legacy endpoints keep their existing mapper.
+
+
+## Album track snapshots
+
+`/api/album?id=…&trackContract=gateway-v1` adds `tracksComplete`, `tracksRowsOmitted`, and optional song artwork to the existing YouTube album response. The flag lets playlist import distinguish complete track snapshots from truncated or unmappable rows. The legacy response without the flag retains its prior shape. The paged `/api/music/playlist` route includes `rowsOmitted: true` when a non-continuation row could not be mapped to a song. Clients still receive the page cursor for browsing.

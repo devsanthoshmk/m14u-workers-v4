@@ -132,7 +132,7 @@ export function HomeScrollContainer({
 
     return (
         <HomeScrollContext.Provider value={contextValue}>
-            <div ref={scrollRef} data-home-scroll className="h-full w-full overflow-y-auto scrollbar-thin">
+            <div ref={scrollRef} data-home-scroll className="h-full w-full overflow-y-auto pb-[var(--mobile-bottom-clearance,0px)] md:pb-0 scrollbar-thin">
                 {children}
             </div>
         </HomeScrollContext.Provider>
@@ -265,7 +265,7 @@ export function RouteScrollContainer({ children }: { children: ReactNode }) {
 
     return (
         <RouteScrollContext.Provider value={contextValue}>
-            <div ref={outerRef} className="h-full w-full overflow-y-auto scrollbar-thin">
+            <div ref={outerRef} className="h-full w-full overflow-y-auto pb-[var(--mobile-bottom-clearance,0px)] md:pb-0 scrollbar-thin">
                 {children}
             </div>
         </RouteScrollContext.Provider>

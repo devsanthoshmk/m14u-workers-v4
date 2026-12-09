@@ -221,7 +221,7 @@ export function SearchPage() {
                                 }
                             }}
                             placeholder={discovery.openCatalog ? 'Search by title, artist, or genre' : 'Search for tracks'}
-                            className={`h-12 w-full rounded-xl border border-border bg-surface pl-11 pr-12 text-base text-foreground placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden ${focusRing}`}
+                            className={`h-12 w-full rounded-xl border border-[var(--border-strong)] bg-card pl-11 pr-12 text-base text-foreground placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden ${focusRing}`}
                         />
                         {query && (
                             <button
@@ -435,7 +435,7 @@ export function SearchPage() {
                             <div role="group" aria-label="Results layout" className="flex gap-1 rounded-lg bg-surface p-1">
                                 {(['list', 'grid'] as const).map(mode => (
                                     <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
-                                        className={`min-h-9 rounded-md px-3 text-sm font-medium ${focusRing} ${viewMode === mode ? 'bg-surface-hover text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+                                        className={`min-h-9 rounded-md px-3 text-sm font-medium ${focusRing} ${viewMode === mode ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}>
                                         {mode === 'list' ? 'List' : 'Grid'}
                                     </button>
                                 ))}

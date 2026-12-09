@@ -22,6 +22,7 @@ import {
   normalizeLegacyVercelSearchSongs,
   normalizePlaylist,
   normalizePlaylistSummary,
+  parseProviderCount,
   normalizeSearch,
   normalizeSearchAlbums,
   normalizeSearchArtists,
@@ -282,6 +283,28 @@ function isValidAutocompletePayload(data) {
 
 function decodedPayload(data, decode) {
   return decode ? { success: true, meta: { entitiesDecoded: true }, data } : { success: true, data };
+}
+
+function pagedPayload(data, decode, { page, limit = null, returnedCount, total: rawTotal, lastPage }) {
+  const total = parseProviderCount(rawTotal);
+  // Upstream search and playlist calls accept both 0 and 1 for the first page.
+  // Artist list calls omit a limit and use zero-based pages with a last_page flag.
+  const offset = limit === null ? (page === 0 ? 0 : null) : Math.max(0, page - 1) * limit;
+  let hasMore = null;
+  if (total === 0) {
+    hasMore = false;
+  } else if (typeof lastPage === 'boolean') {
+    hasMore = !lastPage;
+  } else if (total !== null && offset !== null) {
+    hasMore = offset + (limit ?? returnedCount) < total;
+  }
+  const followingPage = limit === null ? page + 1 : Math.max(1, page) + 1;
+  const nextPage = hasMore === false || followingPage > 1000 ? null : followingPage;
+  const payload = decodedPayload(data, decode);
+  return {
+    ...payload,
+    meta: { ...payload.meta, pagination: { page, limit, returnedCount, total, hasMore, nextPage } },
+  };
 }
 
 export function resolveSongFromLookup(payload, id) {
@@ -654,7 +677,7 @@ export function createRouter({
       const queryValues = searchParams.getAll('query');
       const query = queryValues.length === 1 ? queryValues[0].trim() : '';
       const defaultLimit = originProfile === 'vercel' ? 20 : 10;
-      const limit = parseOptionalBoundedInt(searchParams, 'limit', {
+      const requestedLimit = parseOptionalBoundedInt(searchParams, 'limit', {
         defaultValue: defaultLimit,
         min: originProfile === 'render' ? 0 : 1,
         max: 100,
@@ -665,7 +688,7 @@ export function createRouter({
         min: 0,
         max: 1000,
       });
-      if (!query || query.length > 300 || limit === null || page === null) {
+      if (!query || query.length > 300 || requestedLimit === null || page === null) {
         return jsonResponse(
           400,
           { success: false, message: 'Invalid search parameters' },
@@ -673,6 +696,8 @@ export function createRouter({
         );
       }
 
+      // Search upstream caps rows at 40; use that same window for offsets.
+      const limit = searchParams.get('pagination') === 'gateway-v1' ? Math.min(requestedLimit, 40) : requestedLimit;
       const normalizedFormat = searchParams.get('format') === 'normalized';
       try {
         const { data } = await client.call('search.getResults', { q: query, p: page, n: limit }, { signal });
@@ -683,20 +708,14 @@ export function createRouter({
             { method: upperMethod, originProfile },
           );
         }
-        if (normalizedFormat) {
-          const normalized = normalizeSearchSongs(data, limit, { decode: true, preserveTotals: false });
-          return jsonResponse(
-            200,
-            { success: true, meta: { entitiesDecoded: true }, data: normalized },
-            { method: upperMethod, originProfile },
-          );
-        }
-        if (originProfile === 'vercel') {
-          const legacyVercel = normalizeLegacyVercelSearchSongs(data, limit);
-          return jsonResponse(200, { success: true, data: legacyVercel }, { method: upperMethod, originProfile });
-        }
-        const legacyRender = normalizeSearchSongs(data, limit, { decode: false, preserveTotals: true });
-        return jsonResponse(200, { success: true, data: legacyRender }, { method: upperMethod, originProfile });
+        const results = !normalizedFormat && originProfile === 'vercel'
+          ? normalizeLegacyVercelSearchSongs(data, limit)
+          : normalizeSearchSongs(data, limit, { decode: normalizedFormat, preserveTotals: !normalizedFormat });
+        return jsonResponse(
+          200,
+          pagedPayload(results, normalizedFormat, { page, limit, total: data.total, returnedCount: results.results.length }),
+          { method: upperMethod, originProfile },
+        );
       } catch (error) {
         const mapped = mapStandardUpstreamError(error);
         return jsonResponse(
@@ -1506,16 +1525,17 @@ export function createRouter({
       const queryValues = searchParams.getAll('query');
       const query = queryValues.length === 1 ? queryValues[0].trim() : '';
       const page = parseOptionalBoundedInt(searchParams, 'page', { defaultValue: 0, min: 0, max: 1000 });
-      const limit = parseOptionalBoundedInt(searchParams, 'limit', {
+      const requestedLimit = parseOptionalBoundedInt(searchParams, 'limit', {
         defaultValue: 10,
         min: 0,
         max: 100,
         zeroToDefault: true,
       });
-      if (!query || query.length > 300 || page === null || limit === null) {
+      if (!query || query.length > 300 || page === null || requestedLimit === null) {
         return jsonResponse(400, { success: false, message: 'Invalid search parameters' }, { method: upperMethod, originProfile });
       }
 
+      const limit = searchParams.get('pagination') === 'gateway-v1' ? Math.min(requestedLimit, 40) : requestedLimit;
       const opMap = {
         '/api/search/albums': ['search.getAlbumResults', normalizeSearchAlbums],
         '/api/search/artists': ['search.getArtistResults', normalizeSearchArtists],
@@ -1527,9 +1547,10 @@ export function createRouter({
         if (!isPlainObject(data) || !isEntityList(data.results)) {
           throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected search results payload shape');
         }
+        const results = normalizer(data, limit, { decode });
         return jsonResponse(
           200,
-          decodedPayload(normalizer(data, limit, { decode }), decode),
+          pagedPayload(results, decode, { page, limit, total: data.total, returnedCount: results.results.length }),
           { method: upperMethod, originProfile },
         );
       } catch (error) {
@@ -1632,12 +1653,12 @@ export function createRouter({
           throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected playlist payload shape');
         }
         const playlist = normalizePlaylist(data, { decode });
-        const sliced = {
-          ...playlist,
-          songCount: playlist.songs?.length || null,
-          songs: playlist.songs?.slice(0, limit) || [],
-        };
-        return jsonResponse(200, decodedPayload(sliced, decode), { method: upperMethod, originProfile });
+        playlist.songs = playlist.songs?.slice(0, limit) || [];
+        return jsonResponse(
+          200,
+          pagedPayload(playlist, decode, { page, limit, total: playlist.songCount, returnedCount: playlist.songs.length }),
+          { method: upperMethod, originProfile },
+        );
       } catch (error) {
         const mapped = mapStandardUpstreamError(error);
         return jsonResponse(mapped.status, { success: false, message: mapped.message }, { method: upperMethod, originProfile });
@@ -1739,17 +1760,13 @@ export function createRouter({
           ) {
             throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected artist songs payload shape');
           }
+          const { total, last_page: lastPage, songs: rows = [] } = data.topSongs;
+          const songs = rows.map((item) => normalizeSong(item, { decode }));
           return jsonResponse(
             200,
-            decodedPayload(
-              {
-                total: Number(data.topSongs.total || 0),
-                songs: Array.isArray(data.topSongs.songs)
-                  ? data.topSongs.songs.map((s) => normalizeSong(s, { decode }))
-                  : [],
-              },
-              decode,
-            ),
+            pagedPayload({ total: Number(total || 0), songs }, decode, {
+              page, total, lastPage, returnedCount: songs.length,
+            }),
             { method: upperMethod, originProfile },
           );
         }
@@ -1769,17 +1786,13 @@ export function createRouter({
         ) {
           throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected artist albums payload shape');
         }
+        const { total, last_page: lastPage, albums: rows = [] } = data.topAlbums;
+        const albums = rows.map((item) => normalizeAlbum(item, { decode }));
         return jsonResponse(
           200,
-          decodedPayload(
-            {
-              total: Number(data.topAlbums.total || 0),
-              albums: Array.isArray(data.topAlbums.albums)
-                ? data.topAlbums.albums.map((a) => normalizeAlbum(a, { decode }))
-                : [],
-            },
-            decode,
-          ),
+          pagedPayload({ total: Number(total || 0), albums }, decode, {
+            page, total, lastPage, returnedCount: albums.length,
+          }),
           { method: upperMethod, originProfile },
         );
       } catch (error) {

@@ -4,6 +4,8 @@ Start here to find the code that owns a screen, an API request, or playback. Rea
 
 ## App and services
 
+- [Music gateway](MUSIC-GATEWAY.md): typed Home data, provider paging, app composition, and persistent user playlists.
+
 - [Shared app](../m14u/web/src/README.md): React pages, components, and state used by Pages and Android's Capacitor WebView.
 - [Catalog client](../m14u/web/src/services/catalog/README.md) and [catalog Worker](../m14u/web/src/backend/README.md): The client selects a catalog and calls the APIs. The Worker handles catalog requests and hosts signed Android resolver files. It does not run the Android resolver.
 - [JioSaavn](jiosaavn/README.md): The app uses Vercel (Mumbai `bom1`) as primary for metadata and audio, Cloudflare Worker `m14u-api` (`/api/jiosaavn/*`) for metadata failover and a second audio redirect, and Render for audio fallback (audio-only by default; `M14U_RENDER_AUDIO_ONLY=false` restores its metadata routes). This guide links the shared service, the legacy deployable folders, and the code that calls them.

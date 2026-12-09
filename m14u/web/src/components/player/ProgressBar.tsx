@@ -54,20 +54,20 @@ export function ProgressBar({ className }: { className?: string } = {}) {
                 onValueCommit={handleValueCommit}
                 onPointerCancel={() => setIsSeeking(false)}
             >
-                <Slider.Track className="relative h-1.5 group-hover:h-2 transition-all w-full rounded-full bg-white/10 overflow-hidden">
-                    <Slider.Range className="absolute h-full rounded-full bg-linear-to-r from-amber-500 via-amber-400 to-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.5)]" />
+                <Slider.Track className="relative h-1.5 group-hover:h-2 transition-all w-full rounded-full bg-[var(--progress-track)] overflow-hidden">
+                    <Slider.Range className="absolute h-full rounded-full bg-[var(--progress-accent)]" />
                 </Slider.Track>
                 <Slider.Thumb
                     aria-label="Playback position"
                     aria-valuetext={canSeek ? `${formatDuration(displayTime)} of ${formatDuration(duration)}` : 'Duration unavailable'}
-                    className="block size-3.5 rounded-full bg-amber-100 ring-2 ring-amber-500 shadow-[0_0_10px_rgba(245,158,11,0.8)] opacity-0 group-hover:opacity-100 motion-safe:transition-all focus:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    className="block size-3.5 rounded-full bg-card border-2 border-[var(--progress-accent)] shadow-sm opacity-0 group-hover:opacity-100 motion-safe:transition-all focus:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 />
             </Slider.Root>
 
             {/* Time tooltip on hover */}
             {canSeek && hoverTime !== null && (
                 <div
-                    className="absolute -top-7 transform -translate-x-1/2 px-2 py-0.5 rounded bg-neutral-900/90 backdrop-blur-md border border-white/10 text-amber-200 text-[11px] font-mono pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity shadow-lg z-20"
+                    className="absolute -top-7 transform -translate-x-1/2 px-2 py-0.5 rounded bg-foreground text-card text-[11px] font-mono pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity shadow-md z-20"
                     style={{ left: `${(hoverTime / (duration || 1)) * 100}%` }}
                 >
                     {formatDuration(hoverTime)}

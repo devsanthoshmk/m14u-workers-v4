@@ -35,3 +35,6 @@ dist-ssr
 dist-worker-assets/
 dist-worker-assets-*/
 .wrangler/
+
+# Temporary independent home-page design comparisons
+/.tmp-home-design/

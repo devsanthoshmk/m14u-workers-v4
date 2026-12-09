@@ -59,11 +59,11 @@ export function AndroidFallbackNotice({ variant = 'all', isNowPlaying = false }:
                     role="region"
                     aria-label="YouTube playback fallback status"
                     data-testid="android-fallback-banner"
-                    className="shrink-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/20 bg-surface/90 px-3 py-2 text-xs text-foreground backdrop-blur-md"
+                    className="shrink-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-amber-600/25 bg-card/95 px-3 py-2 text-xs text-foreground backdrop-blur-md"
                 >
                     <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <AlertCircle className="size-4 shrink-0 text-amber-400" aria-hidden="true" />
-                        <p className="min-w-0 leading-snug text-foreground/95">
+                        <AlertCircle className="size-4 shrink-0 text-[var(--progress-accent)]" aria-hidden="true" />
+                        <p className="min-w-0 leading-snug text-foreground">
                             YouTube playback is temporarily unavailable — using JioSaavn for now
                         </p>
                     </div>
@@ -73,7 +73,7 @@ export function AndroidFallbackNotice({ variant = 'all', isNowPlaying = false }:
                             onClick={() => void retryYouTube()}
                             disabled={probing}
                             aria-busy={probing}
-                            className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-amber-400/15 px-2.5 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-400/30 transition-colors hover:bg-amber-400/25 disabled:opacity-60"
+                            className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-amber-500/15 px-2.5 text-[11px] font-semibold text-amber-900 dark:text-amber-200 ring-1 ring-amber-600/30 transition-colors hover:bg-amber-500/25 disabled:opacity-60"
                         >
                             <RefreshCw className={cn('size-3 shrink-0', probing && 'animate-spin')} aria-hidden="true" />
                             <span>{probing ? 'Checking…' : 'Retry YouTube'}</span>
@@ -81,7 +81,7 @@ export function AndroidFallbackNotice({ variant = 'all', isNowPlaying = false }:
                         <button
                             type="button"
                             onClick={() => setEnabled(false)}
-                            className="inline-flex h-7 items-center rounded-lg border border-border bg-surface-hover/80 px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                            className="inline-flex h-7 items-center rounded-lg border border-border bg-surface px-2.5 text-[11px] font-medium text-secondary-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                         >
                             YouTube only
                         </button>
@@ -90,7 +90,7 @@ export function AndroidFallbackNotice({ variant = 'all', isNowPlaying = false }:
                             onClick={dismissSessionBanner}
                             aria-label="Dismiss YouTube outage banner"
                             title="Dismiss"
-                            className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
+                            className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                         >
                             <X className="size-3.5" aria-hidden="true" />
                         </button>
@@ -111,11 +111,11 @@ export function AndroidFallbackNotice({ variant = 'all', isNowPlaying = false }:
                             aria-live="polite"
                             data-testid="android-fallback-track-notice"
                             className={cn(
-                                'pointer-events-auto flex w-full max-w-md items-center gap-2 rounded-2xl border border-amber-400/25 bg-surface/95 px-3 py-2 text-xs text-foreground shadow-[0_8px_28px_rgba(0,0,0,0.65)] backdrop-blur-xl',
+                                'pointer-events-auto flex w-full max-w-md items-center gap-2 rounded-2xl border border-[var(--border-strong)] bg-card/98 px-3 py-2 text-xs text-foreground shadow-[0_14px_34px_rgba(20,25,35,0.14)] backdrop-blur-xl',
                                 isNowPlaying ? 'animate-slide-down' : 'animate-slide-up'
                             )}
                         >
-                            <Sparkles className="size-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+                            <Sparkles className="size-3.5 shrink-0 text-[var(--progress-accent)]" aria-hidden="true" />
                             <p className="min-w-0 flex-1 line-clamp-2 leading-snug">
                                 <span className="text-muted-foreground">YouTube unavailable — playing JioSaavn match: </span>
                                 <span className="font-medium text-foreground">{activeTrackNotice.matchedTitle}</span>
@@ -125,7 +125,7 @@ export function AndroidFallbackNotice({ variant = 'all', isNowPlaying = false }:
                                 onClick={dismissTrackNotice}
                                 aria-label="Dismiss fallback match notice"
                                 title="Dismiss"
-                                className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
+                                className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                             >
                                 <X className="size-3.5" aria-hidden="true" />
                             </button>
@@ -138,18 +138,18 @@ export function AndroidFallbackNotice({ variant = 'all', isNowPlaying = false }:
                             aria-live="polite"
                             data-testid="android-fallback-restored-notice"
                             className={cn(
-                                'pointer-events-auto flex w-auto max-w-md items-center gap-2 rounded-full border border-emerald-500/30 bg-surface/95 px-3.5 py-2 text-xs font-medium text-foreground shadow-[0_8px_28px_rgba(0,0,0,0.65)] backdrop-blur-xl',
+                                'pointer-events-auto flex w-auto max-w-md items-center gap-2 rounded-full border border-emerald-600/30 bg-card/98 px-3.5 py-2 text-xs font-medium text-foreground shadow-[0_14px_34px_rgba(20,25,35,0.14)] backdrop-blur-xl',
                                 isNowPlaying ? 'animate-slide-down' : 'animate-slide-up'
                             )}
                         >
-                            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                             <span>{sessionRestoredNotice}</span>
                             <button
                                 type="button"
                                 onClick={dismissRestoredNotice}
                                 aria-label="Dismiss restored notice"
                                 title="Dismiss"
-                                className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
+                                className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                             >
                                 <X className="size-3" aria-hidden="true" />
                             </button>

@@ -24,6 +24,23 @@ The repository now includes a single, dependency-free Node (`22.x || 24.x`, ESM)
 - **Catalog payload validation:** Invalid search parameters return `400` before contacting JioSaavn. Valid empty search results return `200` and recognized absent catalog entities return `404`. Malformed rows in upstream compatibility result lists, including nested album, playlist, or artist lists, return `502`. An upstream timeout during song search returns `504`. The app can try the Worker after a primary origin failure; a valid empty search completes the request.
 - **Audio wire contract:** Vercel serves `GET`/`HEAD /api/audio/:id` as a `302` to validated `https://aac.saavncdn.com/...` (`bom1`, `maxDuration: 15`). The Worker serves the same probed redirect at `/api/jiosaavn/audio/:id`. Render proxies `/api/audio/:id` with `200`/`206`/`416`, `Range`/`If-Range` forwarding, `HEAD`, and strong `ETag` preservation.
 
+## Catalog pagination
+
+Playlist details, typed search (`/api/search/{songs,albums,artists,playlists}`), and the artist song and album lists (`/api/artists/:id/{songs,albums}`) include `meta.pagination` in both response formats. Playlist details use the same contract for ID and share-link lookups. Existing search and artist `data.total` and search `data.start` retain their legacy values and types. Use the pagination total for new consumers.
+
+| Field | Meaning |
+| --- | --- |
+| `page` | Effective request page, defaulting to `0`. Accepted values are `0..1000`. |
+| `limit` | Effective request limit for playlists and typed search. Artist lists have an upstream-controlled page size and report `null`. |
+| `returnedCount` | Number of entries in this response after route normalization and slicing. |
+| `total` | Provider-reported nonnegative integer, including `0`, or `null` when unavailable. Playlist details expose the same total in `data.songCount`. |
+| `hasMore` | Boolean when the total and page window or the upstream artist `last_page` flag establish continuation. Otherwise `null`. |
+| `nextPage` | The next accepted request page if continuation is known or possible. `null` at the end or when the request page bound is reached. |
+
+Opt-in typed search (`pagination=gateway-v1`) accepts requested limits through 100 but clamps the effective upstream window to 40 rows to avoid skipped results at the provider cap. `meta.pagination.limit` reports the effective window; playlist limits are independent. Requests without this opt-in keep their legacy limit and offset semantics, including continuation after an upgrade.
+
+Keep the same query, limit, and sort when following `nextPage`. Typed search and playlist details treat pages `0` and `1` as the first page. Their first continuation is `2`. Artist song and album lists advance from `0` to `1`. A non-null `nextPage` with `hasMore: null` lets the client probe for another page.
+
 ## Staged rollout & atomic rollback (`JIOSAAVN_MIGRATION_MODE`)
 
 The [unified deploy workflow](../../.github/workflows/deploy.yml) gates JioSaavn production mutations through `JIOSAAVN_MIGRATION_MODE`:

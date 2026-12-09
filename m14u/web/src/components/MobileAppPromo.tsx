@@ -160,7 +160,7 @@ export function MobileAppPromo({
         return (
             <div
                 className={cn(
-                    'flex items-center justify-between gap-2 border-b border-border/60 bg-surface/70 px-3 py-1.5 text-xs text-muted-foreground',
+                    'flex items-center justify-between gap-2 bg-surface/65 px-3 py-1.5 text-xs text-muted-foreground',
                     className
                 )}
             >
