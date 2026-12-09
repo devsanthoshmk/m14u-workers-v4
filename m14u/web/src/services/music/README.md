@@ -33,7 +33,7 @@ if (first.ok && first.data.nextCursor) {
 }
 ```
 
-Use `androidMusicPolicy` for the Android default and pass native capabilities to `createAppPlaybackPort` at composition. A caller can supply an explicit policy to allow both providers and opt into the existing Android JioSaavn fallback. The playback port delegates to the existing resolver, which still checks Android fallback access and chooses the native reference when available. Device playback and queue ownership stay with the existing player and Android service. You can also use `createMusicGateway` with your own provider adapters, an async repository and an optional playback port.
+Use `androidMusicPolicy` for the Android default and pass native capabilities to `createAppPlaybackPort` at composition. A caller can supply an explicit policy to allow both providers and opt into the existing Android JioSaavn fallback. The playback port delegates to the existing resolver, which still checks Android fallback access and chooses the native reference when available. The Vite dev browser uses the JioSaavn client's [same-origin API and audio paths](../../../../../docs/SETUP.md#web-development) for gateway requests. Device playback and queue ownership stay with the existing player and Android service. You can also use `createMusicGateway` with your own provider adapters, an async repository and an optional playback port.
 
 ## Provider contracts
 

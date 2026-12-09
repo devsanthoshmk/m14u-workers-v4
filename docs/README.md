@@ -21,6 +21,10 @@ Start here to find the code that owns a screen, an API request, or playback. Rea
 - [Scripts](../m14u/scripts/README.md) and [workflows](../.github/workflows/): Local checks and release automation.
 - [Maintenance](MAINTENANCE.md) and [agent guide](../m14u/AGENTS.md): Cross-layer changes, credentials, and verification rules. [Agent tooling](../.agents/README.md) lives at the repository root.
 
+## Proposed changes
+
+- [Platform boundary migration](PLATFORM-BOUNDARY-PLAN.md) is a proposal for maintainer review.
+
 ## Historical notes
 
 [Research and past audits](research/README.md) record behavior at the time of investigation. Use the current source and guides above for how the app works today.

@@ -4,11 +4,11 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --config web/vite.config.ts",
+    "dev": "vite --config web/vite.dev.config.ts",
     "build": "vite build --config web/vite.config.ts",
     "preview": "vite preview --config web/vite.config.ts",
     "typecheck": "tsc -b web",
-    "test:ui": "node --test scripts/ui-regressions.test.mjs scripts/catalog-list.test.mjs scripts/resolver-core.test.mjs scripts/player-orchestration.test.mjs scripts/saavn-fallback.test.mjs",
+    "test:ui": "node --test scripts/ui-regressions.test.mjs scripts/catalog-list.test.mjs scripts/resolver-core.test.mjs scripts/player-orchestration.test.mjs scripts/saavn-fallback.test.mjs scripts/local-dev-routing.test.mjs",
     "test:catalog": "node --test scripts/catalog-worker.test.mjs",
     "test:resolver": "node --test scripts/resolver-signing.test.mjs",
     "test:resolver:smoke": "node --test scripts/resolver-smoke.test.mjs",

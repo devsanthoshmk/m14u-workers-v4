@@ -38,7 +38,7 @@ function buildCorsHeaders() {
   return {
     'access-control-allow-origin': '*',
     'access-control-expose-headers':
-      'Accept-Ranges, Content-Length, Content-Range, ETag, Last-Modified',
+      'Accept-Ranges, Content-Length, Content-Range, ETag, Last-Modified, X-Audio-Quality',
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
   };
@@ -307,6 +307,9 @@ export function createWebServer({
     if (relayLookup.kind === 'not_found') {
       return fail(res, 404, 'Song not found', { method, api: true });
     }
+    if (relayLookup.kind === 'quality_unavailable') {
+      return fail(res, 404, 'Audio quality unavailable', { method, api: true });
+    }
     if (relayLookup.kind === 'no_media') {
       return fail(res, 502, 'No playable audio URL', { method, api: true });
     }
@@ -424,6 +427,9 @@ export function createWebServer({
         }
       }
       res.statusCode = upstream.status;
+      if (upstream.status === 200 || upstream.status === 206) {
+        res.setHeader('x-audio-quality', candidate.quality);
+      }
 
       if (method === 'HEAD' || !upstream.body) {
         await cancelStreamNonBlocking(upstream.body);

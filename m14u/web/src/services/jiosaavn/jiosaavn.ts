@@ -4,12 +4,14 @@ import { formatDuration } from '@/utils/format';
 import { normalizeMusicLanguage } from '@/lib/utils/musicLanguage';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
 
-export const jioSaavnSearchOrigin = (import.meta.env.VITE_JIOSAAVN_API_URL?.trim() || 'https://m14u-jiosaavn.vercel.app').replace(/\/+$/, '');
-const renderOrigin = (import.meta.env.VITE_JIOSAAVN_FALLBACK_URL?.trim() || 'https://m14u-jiosaavn.onrender.com').replace(/\/+$/, '');
+const localServices = import.meta.env.M14U_LOCAL_SERVICES && !isNative()
+    ? import.meta.env.M14U_LOCAL_SERVICES : undefined;
+export const jioSaavnSearchOrigin = localServices?.primary ?? (import.meta.env.VITE_JIOSAAVN_API_URL?.trim() || 'https://m14u-jiosaavn.vercel.app').replace(/\/+$/, '');
+const renderOrigin = localServices?.relay ?? (import.meta.env.VITE_JIOSAAVN_FALLBACK_URL?.trim() || 'https://m14u-jiosaavn.onrender.com').replace(/\/+$/, '');
 export const jioSaavnFallbackOrigin = renderOrigin;
-const workerOrigin = (import.meta.env.VITE_JIOSAAVN_WORKER_URL?.trim() || 'https://m14u-api.sanpro.workers.dev').replace(/\/+$/, '');
+const workerOrigin = localServices?.worker ?? (import.meta.env.VITE_JIOSAAVN_WORKER_URL?.trim() || 'https://m14u-api.sanpro.workers.dev').replace(/\/+$/, '');
 const primaryMetadataBase = `${jioSaavnSearchOrigin}/api`;
-const workerApiBase = `${workerOrigin}/api/jiosaavn`;
+export const jioSaavnWorkerApiBase = `${workerOrigin}/api/jiosaavn`;
 const songPrefix = 'jiosaavn:';
 const SAFE_ID_RE = /^[\w-]{1,64}$/;
 const VERSION_CACHE_TTL_MS = 60_000;
@@ -124,7 +126,7 @@ function assertSaavnAccess(options?: JioSaavnAccessOptions) {
 }
 
 function candidateOrigins(): string[] {
-    return [primaryMetadataBase, workerApiBase];
+    return [primaryMetadataBase, jioSaavnWorkerApiBase];
 }
 
 function buildAudioUrl(apiBase: string, id: string, options?: JioSaavnAccessOptions) {
@@ -138,7 +140,7 @@ export function jioSaavnAudioUrl(id: string, options?: JioSaavnAccessOptions) {
 }
 
 export function jioSaavnWorkerAudioUrl(id: string) {
-    return buildAudioUrl(workerApiBase, id);
+    return buildAudioUrl(jioSaavnWorkerApiBase, id);
 }
 
 export function jioSaavnFallbackAudioUrl(id: string, options?: JioSaavnAccessOptions) {
@@ -328,6 +330,7 @@ function getActiveDiscoveryReleaseApproval(): JioSaavnDiscoveryReleaseApproval |
     if (discoveryReleaseApprovalOverride !== undefined) {
         return discoveryReleaseApprovalOverride;
     }
+    if (localServices) return { vercelCommit: localServices.vercelCommit };
     if (import.meta.env.VITE_JIOSAAVN_DISCOVERY !== 'true') return null;
     const vercelCommit = import.meta.env.VITE_JIOSAAVN_VERCEL_COMMIT?.trim();
     return vercelCommit ? { vercelCommit } : null;
@@ -362,7 +365,7 @@ function isVersionEligibleForDiscovery(
     if (!approval) return version.capabilities.includes(capability);
 
     if (version.contractVersion !== 1 || !version.capabilities.includes(capability)) return false;
-    if (origin === workerApiBase) return version.mode === 'redirect' || version.mode === 'metadata';
+    if (origin === jioSaavnWorkerApiBase) return version.mode === 'redirect' || version.mode === 'metadata';
     return version.mode === 'redirect' &&
         version.commit === approval.vercelCommit &&
         HOME_PRIMARY_DISCOVERY_CAPABILITIES.every(cap => version.capabilities.includes(cap));
@@ -405,7 +408,7 @@ export async function getJioSaavnVersion(
     signal?.throwIfAborted();
 
     const normalized = origin.replace(/\/+$/, '');
-    const normalizedOrigin = normalized === workerOrigin ? workerApiBase
+    const normalizedOrigin = normalized === workerOrigin ? jioSaavnWorkerApiBase
         : normalized.endsWith('/api') || normalized.endsWith('/api/jiosaavn') ? normalized : `${normalized}/api`;
     const cached = versionCache.get(normalizedOrigin);
     if (cached && Date.now() < cached.expiresAt) {
@@ -414,7 +417,7 @@ export async function getJioSaavnVersion(
 
     let pending = inFlightVersion.get(normalizedOrigin);
     if (!pending) {
-        const timeoutMs = normalizedOrigin === workerApiBase ? VERSION_FALLBACK_TIMEOUT_MS : VERSION_PRIMARY_TIMEOUT_MS;
+        const timeoutMs = normalizedOrigin === jioSaavnWorkerApiBase ? VERSION_FALLBACK_TIMEOUT_MS : VERSION_PRIMARY_TIMEOUT_MS;
         pending = (async () => {
             const timeoutControl = timeoutAbortSignal(timeoutMs);
             try {
@@ -468,7 +471,7 @@ async function fetchJsonWithSignal(
     shouldKeep404Cache?: (payload: Row | null) => boolean,
 ): Promise<{ status: number; payload: Row | null }> {
     const normalized = origin.replace(/\/+$/, '');
-    const normalizedOrigin = normalized === workerOrigin ? workerApiBase
+    const normalizedOrigin = normalized === workerOrigin ? jioSaavnWorkerApiBase
         : normalized.endsWith('/api') || normalized.endsWith('/api/jiosaavn') ? normalized : `${normalized}/api`;
     const res = await raceSignal(fetch(url, { signal }), signal);
     const previousVersion = res.status === 404 ? versionCache.get(normalizedOrigin) : undefined;

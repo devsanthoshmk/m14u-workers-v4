@@ -5,7 +5,7 @@ This folder implements the Cloudflare catalog Worker (`m14u-api` in [`wrangler.t
 ## Entry points and deployment coupling
 
 - [`worker.ts`](worker.ts): Production Cloudflare Worker entry point. Routes `/api/jiosaavn/*` to [`handleJioSaavnWorker`](../../../jiosaavn/core/cloudflare.mjs) (`mode: 'redirect'`, `originProfile: 'cloudflare'`, `WORKER_CAPABILITIES`), strips `/api/` or `/` from other request paths, enforces deadlines and cache headers through [`providerBudget.ts`](providerBudget.ts), and delegates Open Audio / YouTube routes to [`catalogRoutes.ts`](catalogRoutes.ts).
-- [`localAdapter.ts`](localAdapter.ts): Vite dev middleware mounted by `vite.config.ts` for `/api/*` requests, calling the same `worker.fetch` handler with `MUSIC_CATALOG` defaulting to `'open'`.
+- [`localAdapter.ts`](localAdapter.ts): Vite dev middleware calling `worker.fetch` for `/api/*` with `MUSIC_CATALOG` defaulting to `'open'`. [`localServices.mjs`](localServices.mjs) mounts the Vercel handler and Render audio-only HTTP handler at their [dev API paths](../../../../docs/SETUP.md#web-development). It hands the relay the original request and response so the relay owns byte ranges, backpressure, and disconnects.
 - **Resolver static assets:** [`wrangler.toml`](../../../wrangler.toml) runs `node scripts/stage-resolver-assets.mjs` to bundle `./dist-worker-assets` via Workers Static Assets (`/resolvers/v2/*`, temporarily mirroring the signed resolver for `v1.3.1` APKs while new APKs fetch from Pages). The Worker only serves those signed assets statically without invoking `worker.ts`; Android executes them natively.
 - **Provider groups:**
   - [`open/`](open/openCatalog.ts): Open Audio (`openCatalog.ts`, `archiveCatalog.ts`, `musicSearchFilter.ts`) for Audius, Openverse–Jamendo, Free To Use, Internet Archive, and Wikimedia Commons.
@@ -56,6 +56,7 @@ Cursors carry a public anonymous YouTube continuation and visitor context. They 
 ## Verify and docs
 
 - Run `pnpm test:catalog` to verify Worker routes and Open Audio filtering/recommendations with mocked upstreams.
+- Run `pnpm test:ui` for Vite adapter, browser origin, and failover coverage with offline fixtures.
 - Canonical docs: [Catalog metadata](../../../../docs/ARCHITECTURE.md#catalog-metadata), [Hosting and Android tooling](../../../../docs/SETUP.md#hosting-and-android-tooling), [System guide](../../../../docs/README.md).
 
 Opt-in music song rows preserve the complete linked `artists` array (`id`, `name`, `role`) alongside the first-credit compatibility fields. Provider names are retained without synthetic suffixes; legacy endpoints keep their existing mapper.

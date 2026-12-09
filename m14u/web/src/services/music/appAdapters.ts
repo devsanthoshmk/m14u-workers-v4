@@ -1,5 +1,11 @@
 import { catalogApi } from '@/services/catalog/apiClient';
-import { jioSaavnSearchOrigin } from '@/services/jiosaavn/jiosaavn';
+import {
+  jioSaavnAudioUrl,
+  jioSaavnFallbackAudioUrl,
+  jioSaavnSearchOrigin,
+  jioSaavnWorkerApiBase,
+  jioSaavnWorkerAudioUrl,
+} from '@/services/jiosaavn/jiosaavn';
 import type { resolveTrack } from '@/lib/modules/resolveTrack';
 
 const appResolver: typeof resolveTrack = async (...args) => {
@@ -13,11 +19,10 @@ import type { PlaybackPort } from './ports';
 
 /** Existing application endpoints, evaluated only when the composition root constructs the facade. */
 export function appMusicOrigins() {
-  const worker = import.meta.env.VITE_JIOSAAVN_WORKER_URL?.trim() || 'https://m14u-api.sanpro.workers.dev';
   return {
     youtube: catalogApi.buildUrl,
     jiosaavnPrimary: apiOrigin(`${jioSaavnSearchOrigin}/api`),
-    jiosaavnWorker: apiOrigin(`${worker.replace(/\/+$/, '')}/api/jiosaavn`),
+    jiosaavnWorker: apiOrigin(jioSaavnWorkerApiBase),
   };
 }
 
@@ -28,8 +33,14 @@ export function createAppPlaybackPort(capabilities?: NativeCapabilities, resolve
       const resolved = await resolver(id, { signal, capabilities });
       signal.throwIfAborted();
       if (resolved.kind === 'native') return ok({ kind: 'native', ref });
+      const localAudioUrls = import.meta.env.M14U_LOCAL_SERVICES && ref.provider === 'jiosaavn'
+        ? [jioSaavnAudioUrl(id), jioSaavnWorkerAudioUrl(id), jioSaavnFallbackAudioUrl(id)]
+        : [];
       const sources = resolved.data.adaptiveFormats.flatMap(source => {
         if (!source.type.startsWith('audio/')) return [];
+        if (source.url.startsWith('/') && localAudioUrls.includes(source.url)) {
+          return [{ url: source.url, mimeType: source.type, expiresAtMs: null }];
+        }
         let url: URL;
         try { url = new URL(source.url); } catch { return []; }
         if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) return [];

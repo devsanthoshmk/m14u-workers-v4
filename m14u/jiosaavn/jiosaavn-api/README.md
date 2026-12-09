@@ -24,4 +24,4 @@ Callers handle failover. The [app adapter](../../web/src/services/jiosaavn/jiosa
 ## Verify and docs
 
 - From this directory, run `node --test search.test.mjs audio.test.mjs` to test search validation/mapping and audio ID validation/decryption/redirect with mocked `fetch`.
-- See [Vercel JioSaavn service](../../../docs/SETUP.md#vercel-jiosaavn-search) for deployment secrets and manual workflow runs.
+- See [Vercel JioSaavn service](../../../docs/SETUP.md#vercel-jiosaavn-search--redirect) for deployment secrets and manual workflow runs.

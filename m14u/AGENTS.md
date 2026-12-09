@@ -1,6 +1,6 @@
 # M14U agent guide
 
-Read the relevant docs below and the nearest local `AGENTS.md` / `README.md` **before** editing code or configuration. Update every affected `README.md`, `docs/` guide, and `AGENTS.md` **after** updating code so documentation stays current. Use source and build configuration to resolve disagreements with historical notes in `docs/research/`.
+Follow the repository's [documentation lifecycle](../AGENTS.md#documentation-lifecycle-required-on-every-task). Use source and build configuration to resolve disagreements with historical notes in `docs/research/`.
 
 - **Navigation:** Use the [system guide](../docs/README.md) to locate a subsystem. Apply its local `AGENTS.md` when editing that folder.
 - **Architecture:** Read [the architecture guide](../docs/ARCHITECTURE.md) when changing routes, state ownership, the catalog API, or playback. Trace catalog metadata and stream resolution separately.
@@ -8,8 +8,18 @@ Read the relevant docs below and the nearest local `AGENTS.md` / `README.md` **b
 - **Android:** Read [the Android guide](../docs/CAPACITOR.md) for bridge contracts, APK builds, or media-session behavior. Keep TypeScript and Kotlin plugin contracts in sync. Check both browser and native paths when changing queue or transport behavior.
 - **Resolver:** Read [live resolver setup](../docs/LIVE-RESOLVER-SETUP.md) when changing bundle signing, delivery, or fallback.
 - **Setup:** Read [setup](../docs/SETUP.md) when changing build-time variables, local API routing, or deployments. Use the [JioSaavn guide](../docs/jiosaavn/README.md) to distinguish the metadata and audio services before changing either.
-- **JioSaavn:** Start at [the JioSaavn repair playbook](jiosaavn/AGENTS.md) (and [the unified JioSaavn README](jiosaavn/README.md)) when diagnosing, capturing, or repairing the unified JioSaavn service under `jiosaavn/`. During the `prepare` phase, legacy `jiosaavn/jiosaavn-api/` and `jiosaavn/render/` still serve live traffic while `jiosaavn/` stages for cutover.
+- **JioSaavn:** Follow the [repair runbook](jiosaavn/docs/REPAIR.md) for upstream/API, CDN, and origin-failover incidents. Read the [service instructions](jiosaavn/AGENTS.md) and [service README](jiosaavn/README.md) before editing service code.
 - **Maintenance:** Read [the maintenance guide](../docs/MAINTENANCE.md) when adding a feature across layers, changing a compatibility fallback, or handling credentials.
+
+## Shared code
+
+- Keep new and modified core logic platform-independent. Do not add platform checks such as `isNative()` or `isAndroid()`, Capacitor imports, or browser and DOM globals to shared core modules. Use typed interfaces for behavior that varies, with concrete browser and Android adapters selected at the application boundary.
+- Reuse existing adapters and keep each business rule in one place. Fix errors at their owning layer and preserve useful failure signals. Avoid inline adapter bypasses and masked errors. Document any temporary workaround with its scope, reason, and removal condition.
+- Keep existing platform dependencies, including those in `playerStore.ts`, from spreading. Use the [platform boundary migration proposal](../docs/PLATFORM-BOUNDARY-PLAN.md) when planning their removal and get maintainer approval before implementing the migration.
+
+- Keep shared code readable for manual maintenance. Use names that describe the behavior, keep ownership clear, and explain compatibility constraints near the code that enforces them.
+- Check which runtimes execute changed code. For shared playback, trace browser and Android paths, including older APK capabilities when changing the bridge or its payloads. For service changes, trace the affected Vercel, Worker, and Render profiles.
+- Preserve performance constraints at the affected boundary. For changes to startup, playback, or provider I/O, check the relevant bundle, device behavior, or request budget. Capture before and after measurements when claiming an optimization.
 
 ## Console testing
 
@@ -21,6 +31,6 @@ Run `pnpm lint` and `pnpm typecheck` for TypeScript changes, `pnpm test:ui` for 
 
 Keep `pnpm test:live` (`node --test scripts/saavn-live.integration.mjs`) separate from offline `pnpm test` and CI/Docker `--network none` suites (`node:24` read-only container gates in [the deployment workflow](../.github/workflows/deploy.yml)). Run `pnpm test:live` when verifying real JioSaavn upstream (`https://www.jiosaavn.com/api.php`) and CDN (`https://aac.saavncdn.com`) behavior via ephemeral loopback listeners and Vite SSR after changes to JioSaavn API routes, adapters, live verifiers ([`scripts/ci/verify-live.mjs`](scripts/ci/verify-live.mjs)), or discovery client modules ([`web/src/services/jiosaavn/`](web/src/services/jiosaavn/README.md), [`web/src/services/homeDiscovery.ts`](web/src/services/homeDiscovery.ts)).
 
-Run `pnpm test:live:smoke` for deployment-gate changes. It exercises real JioSaavn search and playable byte ranges for locally started Vercel and Worker adapters and the Render audio-only relay. Keep pull-request checks offline and block production deployment if the networked smoke fails.
+Run `pnpm test:live:smoke` for deployment-gate changes. It exercises real JioSaavn search and playable byte ranges for locally started Vercel and Worker adapters and the Render audio-only relay. Keep pull-request verification offline with respect to JioSaavn upstream and the CDN. Production deploys and manual dry runs require the live smoke gate.
 
-Confirm that affected `README.md`, `docs/`, and `AGENTS.md` files match your changes before finishing. Report checks you could not run.
+Report checks you could not run.

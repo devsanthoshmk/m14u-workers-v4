@@ -11,6 +11,8 @@ This folder holds the browser and guarded Android fallback modules for JioSaavn 
 
 ## Home discovery rollout
 
+In the Vite dev browser, the [local profiles](../../../../../docs/SETUP.md#web-development) supply the primary, Worker, and relay URLs. Discovery uses the local primary commit marker and checks the same version contract and capabilities as the release gate.
+
 Verify the discovery release on Vercel before building Pages with `VITE_JIOSAAVN_DISCOVERY=true`, `VITE_JIOSAAVN_VERCEL_COMMIT`, and `VITE_JIOSAAVN_WORKER_URL` (defaulting to `https://m14u-api.sanpro.workers.dev`). See [Setup](../../../../../docs/SETUP.md#unified-jiosaavn-service--rollout-gate-jiosaavn_migration_mode).
 
 Home uses search-based shelves and picks until the bundle carries `VITE_JIOSAAVN_DISCOVERY=true` and `VITE_JIOSAAVN_VERCEL_COMMIT`. After approval, Vercel's `/api/version` must match `VITE_JIOSAAVN_VERCEL_COMMIT`, `mode: 'redirect'`, `contractVersion: 1`, and `['trending', 'browse', 'suggestions']`; Worker failover (`/api/jiosaavn/version`) must report `contractVersion: 1`, `mode: 'redirect'` or legacy `mode: 'metadata'`, and the requested capability. Home tries eligible Vercel first, then eligible Worker within the same 4.5s slice. For suggestions, the Worker tries JioSaavn radio and can return same-artist search results when radio is unavailable. If both fail, shelves and For You use search-based picks, and Browse stays unavailable. Queue recommendations independently check the suggestions capability and retain their existing fallbacks.

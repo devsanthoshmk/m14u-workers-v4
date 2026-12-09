@@ -83,6 +83,7 @@ test('serves /healthz without upstream I/O, optional dist static files, CORS pre
     success: true,
     data: {
       contractVersion: 1,
+      audioQualities: [96, 160, 320],
       commit: 'test-sha',
       mode: 'relay',
       capabilities: ['search', 'audio', 'version', 'albums', 'playlists', 'artists'],
@@ -234,7 +235,17 @@ test('relays 206 range, If-Range ETag match/mismatch, 416, HEAD, truncated strea
   // Candidate fallback (_320 404 -> _96 206) before sending headers
   const fallbackRes = await request('/api/audio/track-01', { headers: { range: 'bytes=0-1' } });
   assert.equal(fallbackRes.status, 206);
+  assert.equal(fallbackRes.headers.get('x-audio-quality'), '96kbps');
   assert.deepEqual(new Uint8Array(await fallbackRes.arrayBuffer()), new Uint8Array([9, 8]));
+
+  const pinned = await request('/api/audio/track-01?quality=96', { headers: { range: 'bytes=0-1' } });
+  assert.equal(pinned.status, 206);
+  assert.equal(pinned.headers.get('x-audio-quality'), '96kbps');
+  assert.match(pinned.headers.get('access-control-expose-headers'), /X-Audio-Quality/);
+  assert.equal((await pinned.arrayBuffer()).byteLength, 2);
+  const missing = await request('/api/audio/track-01?quality=320', { headers: { range: 'bytes=0-1' } });
+  assert.equal(missing.status, 502);
+  assert.equal((await request('/api/audio/track-01?quality=bogus')).status, 400);
 
   // Matching If-Range strong ETag returns 206
   const rangeRes = await request('/api/audio/track-01', {

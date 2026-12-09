@@ -33,6 +33,7 @@ import {
 } from './normalize.mjs';
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const AUDIO_QUALITIES = ['96', '160', '320'];
 const ALLOWED_SHARE_HOSTS = new Set(['www.jiosaavn.com', 'jiosaavn.com', 'www.saavn.com', 'saavn.com']);
 const MAX_LINK_LENGTH = 512;
 const SORT_KEYS = new Set(['popularity', 'latest', 'alphabetical']);
@@ -552,7 +553,7 @@ export function createRouter({
     return null;
   }
 
-  async function resolveAudioLookup({ id, signal }) {
+  async function resolveAudioLookup({ id, signal, quality }) {
     const budget = client.createBudget(deadlineMs, signal);
     try {
       const { data } = await client.call('song.getDetails', { pids: id }, { budget });
@@ -563,9 +564,12 @@ export function createRouter({
       if (!song) {
         return { kind: 'not_found' };
       }
-      const candidates = selectAudioCandidates(song);
+      const available = selectAudioCandidates(song);
+      const candidates = quality
+        ? available.filter((candidate) => candidate.quality === `${quality}kbps`)
+        : available;
       if (candidates.length === 0) {
-        return { kind: 'no_media' };
+        return { kind: quality ? 'quality_unavailable' : 'no_media' };
       }
       return { kind: 'ok', song, candidates, budget };
     } catch (error) {
@@ -573,8 +577,11 @@ export function createRouter({
     }
   }
 
-  async function handleAudioRedirect({ id, method, signal }) {
-    const lookup = await resolveAudioLookup({ id, signal });
+  async function handleAudioRedirect({ id, method, signal, quality }) {
+    const lookup = await resolveAudioLookup({ id, signal, quality });
+    if (lookup.kind === 'quality_unavailable') {
+      return jsonResponse(404, { success: false, message: 'Audio quality unavailable' }, { method, originProfile });
+    }
     if (lookup.kind === 'not_found') {
       return jsonResponse(404, { success: false, message: 'Song not found' }, { method, originProfile });
     }
@@ -604,7 +611,7 @@ export function createRouter({
       }
       return emptyResponse(302, {
         originProfile,
-        extraHeaders: { location: chosen.url },
+        extraHeaders: { location: chosen.url, 'x-audio-quality': chosen.quality },
       });
     } catch (error) {
       if (error instanceof UpstreamError && error.code === 'TIMEOUT') {
@@ -663,6 +670,7 @@ export function createRouter({
             commit: commitSha,
             mode,
             capabilities: [...capabilitySet],
+            ...(capabilitySet.has('audio') && { audioQualities: AUDIO_QUALITIES.map(Number) }),
           },
         },
         { method: upperMethod, originProfile },
@@ -754,12 +762,18 @@ export function createRouter({
         return jsonResponse(400, { success: false, message: 'Invalid song ID' }, { method: upperMethod, originProfile });
       }
 
+      const qualities = searchParams.getAll('quality');
+      const [quality] = qualities;
+      if (qualities.length > 1 || (qualities.length === 1 && !AUDIO_QUALITIES.includes(quality))) {
+        return jsonResponse(400, { success: false, message: 'Invalid audio quality' }, { method: upperMethod, originProfile });
+      }
+
       if (mode === 'redirect') {
-        return handleAudioRedirect({ id: rawId, method: upperMethod, signal });
+        return handleAudioRedirect({ id: rawId, method: upperMethod, signal, quality });
       }
 
       // In relay mode, return resolved candidates descriptor so web.mjs can handle streaming relay
-      const lookup = await resolveAudioLookup({ id: rawId, signal });
+      const lookup = await resolveAudioLookup({ id: rawId, signal, quality });
       return { status: 200, relayLookup: lookup, songId: rawId };
     }
 

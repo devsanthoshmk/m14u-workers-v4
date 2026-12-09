@@ -73,6 +73,7 @@ test('serves /api/version and /api/search/songs with Vercel legacy defaults, for
     success: true,
     data: {
       contractVersion: 1,
+      audioQualities: [96, 160, 320],
       commit: 'dev',
       mode: 'redirect',
       capabilities: ['search', 'audio', 'version'],
@@ -88,6 +89,7 @@ test('serves /api/version and /api/search/songs with Vercel legacy defaults, for
     success: true,
     data: {
       contractVersion: 1,
+      audioQualities: [96, 160, 320],
       commit: 'abc1234',
       mode: 'redirect',
       capabilities: ['search', 'audio', 'version', 'suggestions', 'trending', 'browse'],
@@ -266,6 +268,18 @@ test('resolves /api/audio/:id with strict path/ID reconciliation, probe validati
   );
   assert.equal(redirectRes.bodyText, '');
   assert.equal(probeCancelCount, 1);
+  assert.equal(redirectRes.headers['x-audio-quality'], '96kbps');
+
+  const pinned = await invoke(audioHandler, { url: '/api/audio/A6Sj39O_?quality=96' });
+  assert.equal(pinned.status, 302);
+  assert.equal(pinned.headers['x-audio-quality'], '96kbps');
+  assert.equal((await invoke(audioHandler, { url: '/api/audio/A6Sj39O_?quality=320' })).status, 502);
+  assert.equal((await invoke(audioHandler, { url: '/api/audio/A6Sj39O_?quality=160' })).status, 404);
+  const callsBeforeInvalidQuality = fetchMock.mock.callCount();
+  for (const query of ['quality=', 'quality=128', 'quality=96&quality=320']) {
+    assert.equal((await invoke(audioHandler, { url: `/api/audio/A6Sj39O_?${query}` })).status, 400);
+  }
+  assert.equal(fetchMock.mock.callCount(), callsBeforeInvalidQuality);
 
   // ID-keyed map lookup succeeds when found.id matches and 404s when found.id mismatches
   assert.equal((await invoke(audioHandler, { url: '/api/audio/mapped_id' })).status, 302);
