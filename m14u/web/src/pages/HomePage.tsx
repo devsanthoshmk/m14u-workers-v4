@@ -54,6 +54,19 @@ import {
     type LanguageShelfData,
 } from '@/services/homeDiscovery';
 import type { TrackItem } from '@/types/music';
+import {
+    computeShelfScrollState,
+    getQuickPicksLayout,
+    type ShelfScrollState,
+} from './quickPicksLayout';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+const EMPTY_SHELF_SCROLL_STATE: ShelfScrollState = {
+    hasOverflow: false,
+    canPrev: false,
+    canNext: false,
+};
 
 const ALL_GLOBAL_TOP_OPTIONS = [
     { value: '', label: 'All languages', shortLabel: 'ALL' },
@@ -643,10 +656,20 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
     }, [native, provider, globalTopLanguageLabel, homeFilters]);
 
     const forYouScrollRef = useRef<HTMLDivElement>(null);
+    const quickPicksSectionRef = useRef<HTMLElement>(null);
     const quickPicksScrollRef = useRef<HTMLDivElement>(null);
+    const [quickPicksContainerWidth, setQuickPicksContainerWidth] = useState(0);
+    const [quickPicksScroll, setQuickPicksScroll] = useState<ShelfScrollState>(EMPTY_SHELF_SCROLL_STATE);
 
     const scrollShelf = useCallback((ref: React.RefObject<HTMLDivElement | null>, dir: -1 | 1) => {
         ref.current?.scrollBy({ left: dir * 360, behavior: 'smooth' });
+    }, []);
+
+    const scrollQuickPicks = useCallback((dir: -1 | 1) => {
+        const el = quickPicksScrollRef.current;
+        if (!el) return;
+        const step = Math.max(340, Math.round(el.clientWidth * 0.7));
+        el.scrollBy({ left: dir * step, behavior: 'smooth' });
     }, []);
 
     const handleResetAllFilters = useCallback(() => {
@@ -663,6 +686,74 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
             : null),
         [isActive, quickImportState, quickImportScope],
     );
+
+    const isQuickPicksLoading = (!native && provider === 'jiosaavn' && isGlobalTopLoading)
+        || ((native || provider === 'open-audio') && isGeneralLoading);
+    const isQuickPicksError = !isQuickPicksLoading && !native && provider === 'jiosaavn' && Boolean(globalTopError);
+    const quickPicksLayout = useMemo(
+        () => getQuickPicksLayout(filteredQuickPicks.length, quickPicksContainerWidth),
+        [filteredQuickPicks.length, quickPicksContainerWidth],
+    );
+
+    useIsomorphicLayoutEffect(() => {
+        if (!isActive) return;
+        const section = quickPicksSectionRef.current;
+        if (!section) return;
+        const measure = () => {
+            const nextWidth = Math.round(section.clientWidth);
+            if (nextWidth > 0) {
+                setQuickPicksContainerWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+            }
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(measure);
+        observer.observe(section);
+        return () => observer.disconnect();
+    }, [hasFilterEmptyState, isActive, revealToken]);
+
+    useIsomorphicLayoutEffect(() => {
+        if (!isActive) return;
+        const el = quickPicksScrollRef.current;
+        if (isQuickPicksLoading || isQuickPicksError || quickPicksLayout.mode !== 'shelf' || !el) {
+            setQuickPicksScroll((prev) => (prev.hasOverflow || prev.canPrev || prev.canNext ? EMPTY_SHELF_SCROLL_STATE : prev));
+            return;
+        }
+        const updateScroll = () => {
+            const next = computeShelfScrollState(el.scrollLeft, el.clientWidth, el.scrollWidth);
+            setQuickPicksScroll((prev) => (
+                prev.hasOverflow === next.hasOverflow
+                && prev.canPrev === next.canPrev
+                && prev.canNext === next.canNext
+                    ? prev
+                    : next
+            ));
+        };
+        updateScroll();
+        el.addEventListener('scroll', updateScroll, { passive: true });
+        if (typeof ResizeObserver === 'undefined') {
+            return () => el.removeEventListener('scroll', updateScroll);
+        }
+        const observer = new ResizeObserver(updateScroll);
+        observer.observe(el);
+        return () => {
+            el.removeEventListener('scroll', updateScroll);
+            observer.disconnect();
+        };
+    }, [isActive, revealToken, isQuickPicksLoading, isQuickPicksError, quickPicksLayout.mode, filteredQuickPicks, quickPicksContainerWidth]);
+
+    const showQuickPicksArrows = !isQuickPicksLoading
+        && !isQuickPicksError
+        && quickPicksLayout.mode === 'shelf'
+        && quickPicksScroll.hasOverflow;
+
+    const quickPicksResponsiveGridClass = quickPicksLayout.columns === 1
+        ? 'grid-cols-1'
+        : quickPicksLayout.columns === 2
+            ? 'grid-cols-1 sm:grid-cols-2'
+            : quickPicksLayout.columns === 3
+                ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4';
 
     return useMemo(() => (
         <div className="w-full min-h-full px-3 sm:px-5 lg:px-7 py-3.5 md:py-5 pb-6 space-y-6 md:space-y-8">
@@ -1079,9 +1170,9 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                 </section>
             )}
 
-            {/* ─── 2. Quick Picks (3-row multi-column compact shelf matching Gemini layout) ─── */}
+            {/* ─── 2. Quick Picks (adaptive compact grid for sparse results; 3-row horizontal shelf when overflowing/mobile) ─── */}
             {!hasFilterEmptyState && (
-                <section aria-labelledby="heading-quick-picks" className="space-y-3">
+                <section ref={quickPicksSectionRef} aria-labelledby="heading-quick-picks" className="space-y-3">
                     <div className="flex items-start justify-between gap-2 sm:gap-3">
                         <div className="min-w-0">
                             <h2 id="heading-quick-picks" className="font-heading text-lg md:text-xl font-bold tracking-[-0.02em] leading-tight text-foreground flex items-center gap-2">
@@ -1112,28 +1203,32 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0 pt-0.5">
-                            <div className="hidden md:flex items-center gap-1.5">
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="icon"
-                                    onClick={() => scrollShelf(quickPicksScrollRef, -1)}
-                                    aria-label="Scroll Quick picks left"
-                                    className="size-[30px] rounded-full text-secondary-foreground shadow-none"
-                                >
-                                    <ChevronLeft className="size-4" aria-hidden="true" />
-                                </Button>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="icon"
-                                    onClick={() => scrollShelf(quickPicksScrollRef, 1)}
-                                    aria-label="Scroll Quick picks right"
-                                    className="size-[30px] rounded-full text-secondary-foreground shadow-none"
-                                >
-                                    <ChevronRight className="size-4" aria-hidden="true" />
-                                </Button>
-                            </div>
+                            {showQuickPicksArrows && (
+                                <div className="hidden md:flex items-center gap-1.5">
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="icon"
+                                        disabled={!quickPicksScroll.canPrev}
+                                        onClick={() => scrollQuickPicks(-1)}
+                                        aria-label="Scroll Quick picks left"
+                                        className="size-[30px] rounded-full text-secondary-foreground shadow-none disabled:opacity-35"
+                                    >
+                                        <ChevronLeft className="size-4" aria-hidden="true" />
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="icon"
+                                        disabled={!quickPicksScroll.canNext}
+                                        onClick={() => scrollQuickPicks(1)}
+                                        aria-label="Scroll Quick picks right"
+                                        className="size-[30px] rounded-full text-secondary-foreground shadow-none disabled:opacity-35"
+                                    >
+                                        <ChevronRight className="size-4" aria-hidden="true" />
+                                    </Button>
+                                </div>
+                            )}
 
                             {filteredQuickPicks.length > 0 && (
                                 <Button
@@ -1159,7 +1254,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                         </div>
                     )}
 
-                    {(!native && provider === 'jiosaavn' && isGlobalTopLoading) || ((native || provider === 'open-audio') && isGeneralLoading) ? (
+                    {isQuickPicksLoading ? (
                         <div className="space-y-2.5">
                             {!native && provider === 'jiosaavn' && (
                                 <p className="text-xs text-muted-foreground animate-pulse">
@@ -1168,7 +1263,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                             )}
                             <QuickPicksSkeleton />
                         </div>
-                    ) : !native && provider === 'jiosaavn' && globalTopError ? (
+                    ) : isQuickPicksError ? (
                         <div className="rounded-2xl border border-border bg-card p-6 text-center space-y-3">
                             <AlertCircle className="size-6 text-[var(--progress-accent)] mx-auto" aria-hidden="true" />
                             <h3 className="text-sm font-semibold text-foreground">
@@ -1202,10 +1297,22 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                         </div>
                     ) : filteredQuickPicks.length > 0 ? (
                         <div
-                            ref={quickPicksScrollRef}
+                            ref={quickPicksLayout.mode === 'shelf' ? quickPicksScrollRef : undefined}
                             role="region"
                             aria-labelledby="heading-quick-picks"
-                            className="-mx-3 px-3 sm:-mx-5 sm:px-5 lg:-mx-7 lg:px-7 scroll-px-3 sm:scroll-px-5 lg:scroll-px-7 grid grid-flow-col grid-rows-3 auto-cols-[276px] min-[375px]:auto-cols-[332px] sm:auto-cols-[348px] md:auto-cols-[356px] lg:auto-cols-[340px] xl:auto-cols-[380px] gap-x-3.5 sm:gap-x-4 gap-y-2 overflow-x-auto overscroll-x-contain pb-1.5 scrollbar-none snap-x"
+                            data-quick-picks-mode={quickPicksLayout.mode}
+                            data-quick-picks-columns={quickPicksLayout.columns}
+                            style={quickPicksLayout.mode === 'grid' && quickPicksContainerWidth > 0 ? {
+                                gridTemplateColumns: `repeat(${quickPicksLayout.columns}, minmax(0, 1fr))`,
+                                maxWidth: quickPicksLayout.maxGridWidth ? `${quickPicksLayout.maxGridWidth}px` : undefined,
+                            } : quickPicksLayout.mode === 'grid' && quickPicksLayout.maxGridWidth ? {
+                                maxWidth: `${quickPicksLayout.maxGridWidth}px`,
+                            } : undefined}
+                            className={cn(
+                                quickPicksLayout.mode === 'shelf'
+                                    ? '-mx-3 px-3 sm:-mx-5 sm:px-5 lg:-mx-7 lg:px-7 scroll-px-3 sm:scroll-px-5 lg:scroll-px-7 grid grid-flow-col grid-rows-3 auto-cols-[276px] min-[375px]:auto-cols-[332px] sm:auto-cols-[348px] md:auto-cols-[356px] lg:auto-cols-[340px] xl:auto-cols-[380px] gap-x-3.5 sm:gap-x-4 gap-y-2 overflow-x-auto overscroll-x-contain pb-1.5 scrollbar-none snap-x'
+                                    : cn('grid grid-flow-row gap-x-3.5 sm:gap-x-4 gap-y-2 w-full', quickPicksContainerWidth === 0 && quickPicksResponsiveGridClass),
+                            )}
                         >
                             {filteredQuickPicks.map((track, index) => {
                                 const title = track.name || track.title || 'Untitled track';
@@ -1219,7 +1326,8 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                                     <div
                                         key={`${track.id}-${index}`}
                                         className={cn(
-                                            'group/qp flex min-w-0 items-center gap-2 rounded-xl border px-2 py-1.5 transition-colors snap-start',
+                                            'group/qp flex min-w-0 w-full items-center gap-2 rounded-xl border px-2 py-1.5 transition-colors',
+                                            quickPicksLayout.mode === 'shelf' && 'snap-start',
                                             isPlayingThis
                                                 ? 'border-primary bg-card shadow-xs'
                                                 : 'border-transparent can-hover:hover:border-border can-hover:hover:bg-card active:bg-card/85',
@@ -1309,7 +1417,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                                                 <Heart className={cn('size-3.5', isLiked && 'fill-current')} aria-hidden="true" />
                                             </Button>
                                             {track.duration && (
-                                                <span className="hidden sm:inline pl-1 text-xs tabular-nums text-muted-foreground">
+                                                <span className="hidden sm:inline shrink-0 pl-1 text-xs tabular-nums text-muted-foreground">
                                                     {track.duration}
                                                 </span>
                                             )}
@@ -1566,7 +1674,6 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
         filteredQuickPicks,
         filteredRecent,
         forYouMixedItems,
-        globalTopError,
         globalTopLanguage,
         globalTopLanguageLabel,
         handlePlayAll,
@@ -1577,8 +1684,9 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
         homeFilters,
         isForYouLoading,
         isGeneralLoading,
-        isGlobalTopLoading,
         isPlaying,
+        isQuickPicksError,
+        isQuickPicksLoading,
         isShelvesLoading,
         jioSaavnForYou.seed,
         languages,
@@ -1589,15 +1697,22 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
         provider,
         quickImportScope,
         quickImportTarget,
+        quickPicksContainerWidth,
+        quickPicksLayout,
+        quickPicksResponsiveGridClass,
+        quickPicksScroll.canNext,
+        quickPicksScroll.canPrev,
         recent.length,
         recentColumns,
         recentRows,
         removeFromHistory,
         retryDiscovery,
+        scrollQuickPicks,
         scrollShelf,
         setGlobalTopLanguage,
         setOpenPopover,
         setQuickImportState,
+        showQuickPicksArrows,
         toggleFavorite,
         toggleHomeFilter,
         togglePlay,
@@ -1768,7 +1883,7 @@ function ShelfRowSkeleton({ count = 6 }: { count?: number }) {
 function QuickPicksSkeleton() {
     return (
         <div className="grid grid-flow-col grid-rows-3 auto-cols-[276px] min-[375px]:auto-cols-[332px] sm:auto-cols-[348px] md:auto-cols-[356px] lg:auto-cols-[340px] xl:auto-cols-[380px] gap-x-3.5 sm:gap-x-4 gap-y-2 overflow-hidden">
-            {Array.from({ length: 9 }).map((_, i) => (
+            {Array.from({ length: 12 }).map((_, i) => (
                 <div key={i} className="flex items-center gap-2.5 p-2 animate-pulse">
                     <div className="size-12 shrink-0 rounded-lg bg-surface" />
                     <div className="flex-1 space-y-1.5">

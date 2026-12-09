@@ -13,9 +13,27 @@ const appResolver: typeof resolveTrack = async (...args) => {
   return resolveTrack(...args);
 };
 import type { NativeCapabilities } from '@/plugins/NativePlayback';
+import type { TrackItem } from '@/types/music';
+import { formatDuration } from '@/utils/format';
 import { apiOrigin } from './composition';
-import { fail, ok } from './domain';
+import { fail, ok, type Song } from './domain';
 import type { PlaybackPort } from './ports';
+
+export function toPlayerTrack(song: Song): TrackItem {
+  return {
+    id: song.ref.provider === 'jiosaavn' ? `jiosaavn:${song.ref.id}` : song.ref.id,
+    title: song.name,
+    author: song.artists.map(credit => credit.name).join(', '),
+    authorId: song.artists[0]?.ref?.id ?? '',
+    duration: formatDuration(song.durationSeconds),
+    durationSec: song.durationSeconds,
+    type: 'song',
+    albumId: song.album?.ref?.id,
+    img: song.artwork ?? undefined,
+    sourceUrl: song.sourceUrl ?? undefined,
+    language: song.language ?? undefined,
+  };
+}
 
 /** Existing application endpoints, evaluated only when the composition root constructs the facade. */
 export function appMusicOrigins() {

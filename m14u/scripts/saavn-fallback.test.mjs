@@ -80,6 +80,71 @@ function canonicalMetadataPath(url) {
     return url.pathname.replace(/^\/api\/jiosaavn\//, '/api/');
 }
 
+test('anonymous Quick picks preserve trending and add bounded, unique chart tracks', async (t) => {
+    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'quick-picks-test' });
+    const song = (id) => ({ id, name: id, duration: 180, language: 'tamil' });
+    const editorial = Array.from({ length: 5 }, (_, index) => song(`editorial-${index}`));
+    const hits = [];
+    let unavailable = true;
+    let cancelBrowse = false;
+    const request = new AbortController();
+    t.mock.method(globalThis, 'fetch', async (input) => {
+        const url = new URL(input);
+        const path = canonicalMetadataPath(url);
+        hits.push({ path, params: url.searchParams });
+        const envelope = (data) => Response.json({ success: true, meta: { entitiesDecoded: true }, data });
+        if (path === '/api/version') return envelope({
+            contractVersion: 1, commit: 'quick-picks-test', mode: 'redirect',
+            capabilities: ['trending', 'browse', 'suggestions'],
+        });
+        if (path === '/api/trending') return envelope({ songs: editorial, albums: [], playlists: [] });
+        if (path === '/api/browse') {
+            if (cancelBrowse) request.abort();
+            return envelope({
+                charts: ['101', '101', '102', '103'].map(id => ({ id, name: `Chart ${id}` })),
+                moods: [], genres: [], featuredPlaylists: [],
+            });
+        }
+        if (path === '/api/playlists') {
+            const id = url.searchParams.get('id');
+            if (unavailable) return new Response(null, { status: 503 });
+            return envelope({
+                id, name: `Chart ${id}`, songs: [
+                    editorial[0],
+                    ...Array.from({ length: 23 }, (_, index) => song(`chart-${id}-${index}`)),
+                ],
+            });
+        }
+        throw new Error(`Unexpected URL: ${url.href}`);
+    });
+
+    const expected = editorial.map(row => `jiosaavn:${row.id}`);
+    assert.deepEqual((await getJioSaavnGlobalTop()).map(track => track.id), expected);
+    unavailable = false;
+    hits.length = 0;
+    const tracks = await getJioSaavnGlobalTop(undefined, request.signal);
+    const ids = tracks.map(track => track.id);
+    assert.deepEqual(ids.slice(0, 7), [...expected, 'jiosaavn:chart-101-0', 'jiosaavn:chart-102-0']);
+    assert.equal(ids.length, 24);
+    assert.equal(new Set(ids).size, 24);
+    assert.equal(hits.find(hit => hit.path === '/api/browse').params.toString(), 'type=charts');
+    assert.deepEqual(hits.filter(hit => hit.path === '/api/playlists').map(hit => [
+        hit.params.get('id'), hit.params.get('page'), hit.params.get('limit'),
+    ]), [['101', '0', '24'], ['102', '0', '24']]);
+    assert.ok(hits.every(hit => hit.path !== '/api/search/songs'));
+
+    hits.length = 0;
+    const tamil = await getJioSaavnGlobalTop('tamil');
+    assert.deepEqual(tamil.map(track => track.id), expected);
+    assert.deepEqual(hits.map(hit => hit.path), ['/api/trending']);
+    assert.equal(hits[0].params.get('languages'), 'tamil');
+
+    hits.length = 0;
+    cancelBrowse = true;
+    await assert.rejects(getJioSaavnGlobalTop(undefined, request.signal), { name: 'AbortError' });
+    assert.deepEqual(hits.map(hit => hit.path), ['/api/trending', '/api/browse']);
+});
+
 test('jiosaavn.ts preserves default isNative() guard and unlocks with { allowNative: true }', async (t) => {
     let nativeFlag = true;
     t.mock.method(Capacitor, 'isNativePlatform', () => nativeFlag);

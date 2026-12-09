@@ -22,6 +22,7 @@ import { canonicalSongTitle, songIdentityKeys } from '@/lib/utils/songIdentity';
 import { useListeningPreferences, MUSIC_LANGUAGES } from '@/stores/listeningPreferences';
 import type { WebCatalog } from '@/stores/catalogStore';
 import { toTrackItem } from '@/utils/trackMetadata';
+import { toPlayerTrack } from '@/services/music/appAdapters';
 import { LOCALE_OPTIONS } from '@/utils/constants';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
 import { catalogApi } from '@/services/catalog/apiClient';
@@ -165,6 +166,7 @@ export interface LanguageShelfData {
 }
 
 const HOME_SAAVN_TRACK_LIMIT = 24;
+const HOME_SAAVN_CHART_LIMIT = 2;
 
 function dedupeTracksById(tracks: TrackItem[]): TrackItem[] {
     const seen = new Set<string>();
@@ -256,16 +258,61 @@ export async function getJioSaavnGlobalTop(
             requireRolloutGate: true,
         });
         requestSignal.throwIfAborted();
-        if (trending && trending.songs.length > 0) {
-            const tracks = dedupeTracksById(trending.songs).slice(0, HOME_SAAVN_TRACK_LIMIT);
-            return lang ? rankSongsByLanguage(tracks, lang) : tracks;
+        const tracks = dedupeTracksById(trending?.songs ?? []).slice(0, HOME_SAAVN_TRACK_LIMIT);
+        if (lang && tracks.length > 0) return rankSongsByLanguage(tracks, lang);
+        if (!language && tracks.length < HOME_SAAVN_TRACK_LIMIT) {
+            const chartTracks = await getQuickPicksChartTracks(requestSignal);
+            requestSignal.throwIfAborted();
+            tracks.push(...chartTracks);
         }
+        if (tracks.length > 0) return dedupeTracksById(tracks).slice(0, HOME_SAAVN_TRACK_LIMIT);
+
         const query = lang ? `${lang} top songs` : 'trending songs';
         const results = dedupeTracksById(await searchJioSaavn(query, requestSignal, HOME_SAAVN_TRACK_LIMIT));
         return lang ? rankSongsByLanguage(results, lang, query) : results;
     } finally {
         combined.cleanup();
         outerTimeout.cleanup();
+    }
+}
+
+async function getQuickPicksChartTracks(signal: AbortSignal): Promise<TrackItem[]> {
+    const timeout = timeoutAbortSignal(7_000);
+    const combined = anyAbortSignal([signal, timeout.signal]);
+    try {
+        const browse = await getJioSaavnBrowse({
+            type: 'charts',
+            signal: combined.signal,
+            requireRolloutGate: true,
+        });
+        const ids = [...new Set(browse?.charts.map(chart => chart.id))].slice(0, HOME_SAAVN_CHART_LIMIT);
+        if (ids.length === 0 || combined.signal.aborted) return [];
+
+        const { getAppMusicCollections } = await import('@/services/music/appCollections');
+        const collections = getAppMusicCollections();
+        const pages = await Promise.all(ids.map(async id => {
+            const result = await collections.tracks(
+                { provider: 'jiosaavn', kind: 'playlist', id },
+                { limit: HOME_SAAVN_TRACK_LIMIT },
+                { signal: combined.signal },
+            );
+            return result.ok ? result.data.items : [];
+        }));
+        const tracks: TrackItem[] = [];
+        const longest = Math.max(...pages.map(page => page.length));
+        for (let index = 0; index < longest; index++) {
+            for (const page of pages) {
+                const song = page[index];
+                if (song) tracks.push(toPlayerTrack(song));
+            }
+        }
+        return tracks;
+    } catch (error) {
+        if (timeout.signal.aborted) return [];
+        throw error;
+    } finally {
+        combined.cleanup();
+        timeout.cleanup();
     }
 }
 

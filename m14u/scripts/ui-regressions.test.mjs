@@ -2195,3 +2195,141 @@ test('desktop sidebar has six ordered direct navigation actions without More or 
     assert.doesNotMatch(html, /Recent listens|More navigation|Shortcuts &amp; Guide/);
     assert.match(html, /Liked songs/);
 });
+
+test('getQuickPicksLayout and computeShelfScrollState adapt across sparse, medium, and dense counts at 320-1920 widths', async () => {
+    const {
+        getQuickPicksLayout,
+        computeShelfScrollState,
+        QUICK_PICKS_GAP,
+        QUICK_PICKS_MIN_DESKTOP_COL_WIDTH,
+        QUICK_PICKS_MAX_DESKTOP_COLS,
+        QUICK_PICKS_MAX_SINGLE_COL_WIDTH,
+        QUICK_PICKS_MAX_COL_WIDTH,
+    } = await server.ssrLoadModule('/web/src/pages/quickPicksLayout.ts');
+
+    // Initial unmeasured (width=0) stays uncramped across all viewports
+    assert.equal(getQuickPicksLayout(0, 0).mode, 'empty');
+    assert.deepEqual(getQuickPicksLayout(1, 0), { mode: 'grid', columns: 1, maxGridWidth: QUICK_PICKS_MAX_SINGLE_COL_WIDTH });
+    assert.deepEqual(getQuickPicksLayout(3, 0), { mode: 'grid', columns: 1, maxGridWidth: QUICK_PICKS_MAX_SINGLE_COL_WIDTH });
+    assert.equal(getQuickPicksLayout(5, 0).mode, 'shelf');
+    assert.equal(getQuickPicksLayout(24, 0).mode, 'shelf');
+
+    // Invariant: for every measured width >= 656 and every count 1..30, grid columns <= maxFitCols and >= 320px/col
+    for (const width of [656, 748, 960, 992, 1024, 1304, 1644, 1920]) {
+        const maxFitCols = Math.min(
+            QUICK_PICKS_MAX_DESKTOP_COLS,
+            Math.floor((width + QUICK_PICKS_GAP) / (QUICK_PICKS_MIN_DESKTOP_COL_WIDTH + QUICK_PICKS_GAP)),
+        );
+        for (let count = 1; count <= 30; count++) {
+            const layout = getQuickPicksLayout(count, width);
+            if (layout.mode === 'grid') {
+                assert.ok(layout.columns <= maxFitCols, `count=${count} width=${width} cols=${layout.columns} > maxFitCols=${maxFitCols}`);
+                const effectiveWidth = layout.maxGridWidth ? Math.min(width, layout.maxGridWidth) : width;
+                const colWidth = (effectiveWidth - (layout.columns - 1) * QUICK_PICKS_GAP) / layout.columns;
+                assert.ok(colWidth >= QUICK_PICKS_MIN_DESKTOP_COL_WIDTH - 1, `count=${count} width=${width} colWidth=${colWidth}`);
+            }
+        }
+    }
+
+    // 0 tracks -> empty, no scroll overflow
+    assert.equal(getQuickPicksLayout(0, 1644).mode, 'empty');
+    assert.equal(getQuickPicksLayout(0, 296).mode, 'empty');
+
+    // 1 track -> compact single column capped against silly stretching on wide screens
+    for (const width of [296, 408, 613, 748, 1304, 1644]) {
+        const layout = getQuickPicksLayout(1, width);
+        assert.equal(layout.mode, 'grid', `1 track at ${width}px should be grid`);
+        assert.equal(layout.columns, 1);
+        if (width >= 580) {
+            assert.equal(layout.maxGridWidth, QUICK_PICKS_MAX_SINGLE_COL_WIDTH);
+        }
+    }
+
+    // 2 tracks -> 1 col on narrow (320 / 1024-panel-open), 2 cols on >= 580px
+    assert.deepEqual(getQuickPicksLayout(2, 296), { mode: 'grid', columns: 1, maxGridWidth: undefined });
+    assert.deepEqual(getQuickPicksLayout(2, 408), { mode: 'grid', columns: 1, maxGridWidth: undefined });
+    assert.deepEqual(getQuickPicksLayout(2, 613), { mode: 'grid', columns: 2, maxGridWidth: undefined });
+    assert.equal(getQuickPicksLayout(2, 748).columns, 2);
+    assert.equal(getQuickPicksLayout(2, 1644).columns, 2);
+    assert.equal(getQuickPicksLayout(2, 1644).maxGridWidth, 2 * QUICK_PICKS_MAX_SINGLE_COL_WIDTH + 16);
+
+    // 5 tracks -> mobile/narrow shelf scroll; 2 cols at 1024 closed; 3 cols x 2 rows at 1920 (no 6th-corner gap)
+    assert.equal(getQuickPicksLayout(5, 296).mode, 'shelf');
+    assert.equal(getQuickPicksLayout(5, 408).mode, 'shelf');
+    assert.equal(getQuickPicksLayout(5, 613).mode, 'shelf');
+    assert.deepEqual(getQuickPicksLayout(5, 748), { mode: 'grid', columns: 2, maxGridWidth: 2 * QUICK_PICKS_MAX_SINGLE_COL_WIDTH + 16 });
+    assert.deepEqual(getQuickPicksLayout(5, 1304), {
+        mode: 'grid',
+        columns: 3,
+        maxGridWidth: 3 * QUICK_PICKS_MAX_COL_WIDTH + 32,
+    });
+    assert.deepEqual(getQuickPicksLayout(5, 1644), {
+        mode: 'grid',
+        columns: 3,
+        maxGridWidth: 3 * QUICK_PICKS_MAX_COL_WIDTH + 32,
+    });
+
+    // 6 tracks -> mobile/narrow shelf; 2x3 at 1024 closed; 3x2 at 1920
+    assert.equal(getQuickPicksLayout(6, 296).mode, 'shelf');
+    assert.equal(getQuickPicksLayout(6, 613).mode, 'shelf');
+    assert.equal(getQuickPicksLayout(6, 408).mode, 'shelf');
+    assert.equal(getQuickPicksLayout(6, 748).mode, 'grid');
+    assert.equal(getQuickPicksLayout(6, 748).columns, 2);
+    assert.equal(getQuickPicksLayout(6, 1304).columns, 3);
+    assert.equal(getQuickPicksLayout(6, 1644).columns, 3);
+
+    // 7/8/9 tracks -> shelf at 1024 closed (748px, cap=6); 3 cols at 1920 open (1304px); 4/4/3 cols at 1920 closed (1644px)
+    for (const count of [7, 8, 9]) {
+        assert.equal(getQuickPicksLayout(count, 296).mode, 'shelf');
+        assert.equal(getQuickPicksLayout(count, 408).mode, 'shelf');
+        assert.equal(getQuickPicksLayout(count, 613).mode, 'shelf');
+        assert.equal(getQuickPicksLayout(count, 748).mode, 'shelf');
+        assert.deepEqual(getQuickPicksLayout(count, 1304), {
+            mode: 'grid',
+            columns: 3,
+            maxGridWidth: 3 * QUICK_PICKS_MAX_COL_WIDTH + 32,
+        });
+    }
+    assert.deepEqual(getQuickPicksLayout(7, 1644), { mode: 'grid', columns: 4, maxGridWidth: undefined });
+    assert.deepEqual(getQuickPicksLayout(8, 1644), { mode: 'grid', columns: 4, maxGridWidth: undefined });
+    assert.deepEqual(getQuickPicksLayout(9, 1644), {
+        mode: 'grid',
+        columns: 3,
+        maxGridWidth: 3 * QUICK_PICKS_MAX_COL_WIDTH + 32,
+    });
+
+    // 24 tracks -> 3-row horizontal shelf across all viewports
+    for (const width of [296, 408, 613, 748, 1304, 1644]) {
+        assert.equal(getQuickPicksLayout(24, width).mode, 'shelf', `24 tracks at ${width}px should be shelf`);
+    }
+
+    // Scroll arrow state hides when no overflow and disables at boundaries
+    assert.deepEqual(computeShelfScrollState(0, 748, 748), { hasOverflow: false, canPrev: false, canNext: false });
+    assert.deepEqual(computeShelfScrollState(0, 1644, 3100), { hasOverflow: true, canPrev: false, canNext: true });
+    assert.deepEqual(computeShelfScrollState(400, 1644, 3100), { hasOverflow: true, canPrev: true, canNext: true });
+    assert.deepEqual(computeShelfScrollState(1456, 1644, 3100), { hasOverflow: true, canPrev: true, canNext: false });
+});
+
+test('HomePage SSR renders Quick picks section without no-op scroll arrows while loading', async () => {
+    const { MemoryRouter } = await import('react-router-dom');
+    const { HomePage } = await server.ssrLoadModule('/web/src/pages/HomePage.tsx');
+    const origSyncExternalStore = React.useSyncExternalStore;
+    const origWindow = globalThis.window;
+    globalThis.window = {
+        matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+        location: { search: '' },
+    };
+    const origUseSync = React.useSyncExternalStore;
+    React.useSyncExternalStore = (sub, getSnap) => origSyncExternalStore(sub, getSnap, getSnap);
+    try {
+        const html = renderToStaticMarkup(
+            createElement(MemoryRouter, { initialEntries: ['/'] }, createElement(HomePage, { isActive: true })),
+        );
+        assert.match(html, /id="heading-quick-picks"[^>]*>.*Quick picks/);
+        assert.doesNotMatch(html, /aria-label="Scroll Quick picks left"/);
+        assert.doesNotMatch(html, /aria-label="Scroll Quick picks right"/);
+    } finally {
+        React.useSyncExternalStore = origUseSync;
+        globalThis.window = origWindow;
+    }
+});

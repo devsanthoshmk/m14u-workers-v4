@@ -2,6 +2,7 @@ import { resolveCatalogSearchRoute } from '@/services/catalog/policy';
 import { getAndroidRecommendations, getJioSaavnGlobalTop } from '@/services/homeDiscovery';
 import type { TrackItem } from '@/types/music';
 import { appUserPlaylists, getAppMusicCollections, getHomeBrowseCollections, type HomeBrowseCollections } from './appCollections';
+import { toPlayerTrack } from './appAdapters';
 import { collectionArtwork, entityArtwork, type ArtworkDescriptor } from './artwork';
 import type { EntityRef, PresentedEntity, TrackCollectionRef, UserPlaylist } from './collections';
 import { fail, ok, refKey, validId, type MusicError, type Ref, type Result, type Song } from './domain';
@@ -151,23 +152,6 @@ export async function hydrateHomeCover(ref: RefForCover, signal?: AbortSignal) {
 
 type RefForCover = Exclude<TrackCollectionRef, { kind: 'artist' }>;
 
-function playerTrack(song: Song): TrackItem {
-  const artist = song.artists[0];
-  return {
-    id: song.ref.provider === 'jiosaavn' ? `jiosaavn:${song.ref.id}` : song.ref.id,
-    title: song.name,
-    author: song.artists.map(credit => credit.name).join(', '),
-    authorId: artist?.ref?.id ?? '',
-    duration: '',
-    durationSec: song.durationSeconds,
-    type: 'song',
-    albumId: song.album?.ref?.id,
-    img: song.artwork ?? undefined,
-    sourceUrl: song.sourceUrl ?? undefined,
-    language: song.language ?? undefined,
-  };
-}
-
 /** Queue the selected loaded rows in their existing order using the normal player. */
 export async function playHomeTracks(songs: readonly Song[], index = 0): Promise<Result<void>> {
   if (!Array.isArray(songs) || !Number.isInteger(index) || !songs[index]) return fail('invalid-input', 'Select a loaded track to play');
@@ -181,7 +165,7 @@ export async function playHomeTracks(songs: readonly Song[], index = 0): Promise
   try {
     const { usePlayerStore } = await import('@/stores/playerStore');
     if (resolveCatalogSearchRoute().kind !== route) return fail('cancelled', 'Playback catalog changed');
-    const request = usePlayerStore.getState().setQueue(songs.map(playerTrack), index);
+    const request = usePlayerStore.getState().setQueue(songs.map(toPlayerTrack), index);
     const started = usePlayerStore.getState();
     const row = started.queue[started.queueIndex]?.queueId;
     await request;

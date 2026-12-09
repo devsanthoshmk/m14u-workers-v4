@@ -1271,6 +1271,29 @@ test('Test 5: Real Vite SSR Web Client (jiosaavn.ts, homeDiscovery.ts, saavnDisc
       detail.data.entity.tracks.items.slice(0, 4).map(song => song.ref.id),
     );
 
+    telemetry.length = 0;
+    const quickPicks = await runLiveStep('Vite SSR anonymous Quick picks', () =>
+      home.getJioSaavnGlobalTop(),
+    );
+    const anonymousTrending = telemetry.find(req => req.pathname === '/api/trending' &&
+      req.responseStatus === 200 && req.searchParams.toString() === 'type=songs');
+    assert.ok(anonymousTrending, 'Anonymous Quick picks should request typed trending without a language');
+    const editorialIds = [...new Set(JSON.parse(anonymousTrending.responseBody).data.songs
+      .map(song => `jiosaavn:${song.id}`))].slice(0, 24);
+    const quickPickIds = quickPicks.map(track => track.id);
+    assert.deepEqual(quickPickIds.slice(0, editorialIds.length), editorialIds);
+    assert.ok(quickPickIds.length <= 24);
+    assert.equal(new Set(quickPickIds).size, quickPickIds.length);
+    if (editorialIds.length < 24) {
+      const chartPages = telemetry.filter(req => req.pathname === '/api/playlists' && req.responseStatus === 200);
+      const chartIds = new Set(chartPages.flatMap(req => JSON.parse(req.responseBody).data.songs
+        .map(song => `jiosaavn:${song.id}`)));
+      assert.ok(chartPages.length > 0 && chartPages.length <= 2);
+      assert.equal(quickPickIds.length, Math.min(24, new Set([...editorialIds, ...chartIds]).size));
+      assert.ok(quickPickIds.slice(editorialIds.length).every(id => chartIds.has(id)));
+      assert.ok(telemetry.every(req => req.pathname !== '/api/search/songs'));
+    }
+    console.log(`[Test 5b] Anonymous Quick picks returned ${quickPickIds.length} unique songs from ${editorialIds.length} trending songs plus chart playlist tracks.`);
 
     telemetry.length = 0;
     const shelves = await runLiveStep('Vite SSR getJioSaavnShelves(["tamil"])', () =>
