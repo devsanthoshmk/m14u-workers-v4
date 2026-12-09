@@ -43,7 +43,7 @@ node jiosaavn/scripts/diagnose-saavn.mjs --local
 node jiosaavn/scripts/diagnose-saavn.mjs
 ```
 
-Offline suites prove route contracts with fixtures only. `pnpm test:live` exercises search, trending, browse, suggestions, catalog, and audio, but not `/api/songs/:id/lyrics` or `/api/podcasts*`. CI covers live Worker lyrics with one fixed song ID and Vercel's `podcasts` capability plus a `/api/podcasts/show` episode list; independent production checks also exercised podcast routes and positive and negative lyrics cases. See [`jiosaavn-internals.md`](../../m14u/jiosaavn/docs/jiosaavn-internals.md).
+Run `pnpm test:backend` for offline route contracts. The deployment workflow requires `pnpm test:live:smoke` for live normalized search and playback through the local Vercel, Worker, and Render audio-only adapters. The full `pnpm test:live` suite also exercises trending, browse, suggestions, catalog, and the discovery client. Deployed-origin checks cover live Worker lyrics and Vercel's `podcasts` capability plus a `/api/podcasts/show` episode list. Independent production checks exercised additional podcast routes and positive and negative lyrics cases. See [`jiosaavn-internals.md`](../../m14u/jiosaavn/docs/jiosaavn-internals.md).
 
 ## App and Worker callers
 

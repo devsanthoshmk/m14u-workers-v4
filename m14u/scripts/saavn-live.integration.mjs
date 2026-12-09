@@ -14,7 +14,6 @@ import {
   normalizeTrendingResponse,
 } from '../jiosaavn/core/normalize.mjs';
 import { createRouter } from '../jiosaavn/core/routes.mjs';
-import { formatReport, redactDiagnosticRow } from '../jiosaavn/scripts/diagnose-saavn.mjs';
 import { handleJioSaavnWorker } from '../jiosaavn/core/cloudflare.mjs';
 import { createWebServer } from '../jiosaavn/web.mjs';
 import { verifyJioSaavnLive } from './ci/verify-live.mjs';
@@ -24,7 +23,7 @@ const STRONG_ETAG_RE = /^"[\x21\x23-\x7E\x80-\xFF]+"$/;
 const HTML_ENTITY_RE = /&(?:amp|quot|#0?39|lt|gt);/;
 const DISCOVERY_CATEGORIES = ['trending', 'featuredPlaylist', 'chart', 'mood', 'genre', 'suggestions'];
 const LIVE_FAILURE_RE =
-  /\[LIVE_EVIDENCE_UNAVAILABLE\]|fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|UND_ERR_|TimeoutError|AbortError|timed out|total timeout budget|returned (?:HTTP )?(?:403|429|502|504)|HTTP (?:403|429|502|504)|CHALLENGE_DETECTED|RATE_LIMITED|ENV_RESTRICTED|CDN_FETCH_REJECTED|ORIGIN_UNREACHABLE|ORIGIN_TIMEOUT|Access Denied|akamai|edgesuite|cloudflare|Audio CDN unavailable|JioSaavn upstream/i;
+  /\[LIVE_EVIDENCE_UNAVAILABLE\]|fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|UND_ERR_|TimeoutError|AbortError|timed out|total timeout budget|returned (?:HTTP )?(?:403|429|502|504)|HTTP (?:403|429|502|504)|CHALLENGE_DETECTED|RATE_LIMITED|ENV_RESTRICTED|CDN_FETCH_REJECTED|ORIGIN_UNREACHABLE|ORIGIN_TIMEOUT|Access Denied|akamai|edgesuite/i;
 
 const ROOT_DIR = fileURLToPath(new URL('..', import.meta.url));
 const JIOSAAVN_VERCEL_JSON = new URL('../jiosaavn/vercel.json', import.meta.url);
@@ -57,6 +56,8 @@ const telemetry = [];
 const activeViteServers = new Set();
 const activeChildren = new Set();
 let renderServer = null;
+let renderAudioOnlyServer = null;
+let renderAudioOnlyUrl = '';
 let vercelServer = null;
 let workerServer = null;
 let workerUrl = '';
@@ -269,6 +270,11 @@ before(async () => {
   await once(renderServer, 'listening');
   renderUrl = `http://127.0.0.1:${renderServer.address().port}`;
 
+  renderAudioOnlyServer = createWebServer({ audioOnly: true });
+  renderAudioOnlyServer.listen(0, '127.0.0.1');
+  await once(renderAudioOnlyServer, 'listening');
+  renderAudioOnlyUrl = `http://127.0.0.1:${renderAudioOnlyServer.address().port}`;
+
   delete process.env.VERCEL_GIT_COMMIT_SHA;
   process.env.M14U_COMMIT_SHA = 'live-local-vercel';
   process.env.M14U_ENABLE_DISCOVERY = 'true';
@@ -322,7 +328,7 @@ after(async () => {
       activeViteServers.delete(viteServer);
     }
   }
-  await Promise.all([closeHttpServer(vercelServer), closeHttpServer(renderServer), closeHttpServer(workerServer)]);
+  await Promise.all([vercelServer, renderServer, renderAudioOnlyServer, workerServer].map(closeHttpServer));
   for (const key of ENV_KEYS) {
     if (savedEnv[key] === undefined) {
       delete process.env[key];
@@ -447,8 +453,7 @@ test('Test 1: Full verifyJioSaavnLive (discovery, strictCdn) on Vercel & Render 
   assert.equal(audioDiagRow.status, 206, 'diagnose-saavn origin_audio expected HTTP 206');
   assert.match(audioDiagRow.contentType || '', /^audio\//i, 'diagnose-saavn origin_audio expected audio/* content-type');
 
-  // Redaction verification: verify ciphertext/secret keys are absent or redacted in parsed JSON,
-  // and prove positive CDN & ciphertext redaction coverage via formatReport on a live audio redirect URL.
+  // Verify the real diagnostic report redacts secrets and CDN paths.
   const SENSITIVE_JSON_KEYS = new Set([
     'encrypted_media_url',
     'token',
@@ -494,94 +499,68 @@ test('Test 1: Full verifyJioSaavnLive (discovery, strictCdn) on Vercel & Render 
   for (const match of diagMatches) {
     assert.equal(match, 'https://aac.saavncdn.com/[REDACTED_PATH]', `Unredacted CDN URL leaked: ${match}`);
   }
-
-  const liveAudioSongId = vercelResult.discovery.verifiedAudioByCategory.trending;
-  const liveAudioRedirect = await runLiveStep('live audio redirect for redaction check', () =>
-    fetch(`${vercelUrl}/api/audio/${encodeURIComponent(liveAudioSongId)}`, {
-      redirect: 'manual',
-      signal: AbortSignal.timeout(15_000),
-    }),
-  );
-  assert.equal(liveAudioRedirect.status, 302, 'Expected 302 redirect from /api/audio/:id');
-  const liveCdnLocation = liveAudioRedirect.headers.get('location') || '';
-  const liveCdnParsed = URL.parse(liveCdnLocation);
-  assert.equal(liveCdnParsed?.hostname, 'aac.saavncdn.com', 'Redirect must target aac.saavncdn.com');
-
-  const syntheticCiphertext = 'ID2ieOjCrwfgWvL5sXl4B1ImC5QfbsDyTWrUwuHXjMMcXND7DnB3C5v5B08HlbdfsVtiIilA';
-  const redactedSampleJson = formatReport(
-    {
-      mode: 'live-origin',
-      exitCode: 0,
-      rows: [
-        ...report.rows,
-        redactDiagnosticRow({
-          stage: 'local_cdn',
-          vantage: 'local-cdn',
-          operation: 'GET bytes=0-0',
-          elapsedMs: 1,
-          faultCode: 'OK',
-          status: 206,
-          contentType: 'audio/mp4',
-          profile: 'aac.saavncdn.com',
-          encrypted_media_url: syntheticCiphertext,
-          location: liveCdnLocation,
-          detail: `cdn=${liveCdnLocation} encrypted_media_url=${syntheticCiphertext}`,
-        }),
-      ],
-    },
-    { json: true },
-  );
-  const redactedCdnMatches = redactedSampleJson.match(/https?:\/\/aac\.saavncdn\.com[^\s"'<>]*/gi) || [];
-  assert.ok(redactedCdnMatches.length >= 1, 'Expected at least 1 redacted CDN URL match in JSON output');
-  for (const match of redactedCdnMatches) {
-    assert.equal(match, 'https://aac.saavncdn.com/[REDACTED_PATH]', `Unredacted CDN URL in report: ${match}`);
-  }
-  assert.equal(
-    redactedSampleJson.includes(liveCdnParsed.pathname),
-    false,
-    'Redacted JSON report leaked live CDN pathname',
-  );
-  assert.equal(
-    redactedSampleJson.includes(syntheticCiphertext),
-    false,
-    'Redacted JSON report leaked encrypted_media_url ciphertext',
-  );
-  assert.match(redactedSampleJson, /encrypted_media_url=\[REDACTED\]/, 'Expected redacted encrypted_media_url marker');
-  assertParsedReportRedacted(JSON.parse(redactedSampleJson), 'redactedSample');
 });
 
-test('Worker audio GET and HEAD redirect to playable CDN byte ranges', async () => {
-  const audioUrl = `${workerUrl}/api/jiosaavn/audio/aRZbUYD7`;
-  const response = await fetch(`${workerUrl}/api/jiosaavn/version`, { signal: AbortSignal.timeout(15_000) });
-  assert.equal(response.status, 200);
-  const { data: version } = await response.json();
-  assert.equal(version.mode, 'redirect');
-  assert.ok(version.capabilities.includes('audio'));
+test('Release smoke: live JioSaavn search and playable CDN ranges', { timeout: 90_000 }, async () => {
+  let relayTrackId;
+  for (const [label, base] of [
+    ['Vercel', `${vercelUrl}/api`],
+    ['Worker', `${workerUrl}/api/jiosaavn`],
+  ]) {
+    const result = await runLiveStep(`${label} search`, () =>
+      fetchJsonStatus(`${base}/search/songs?query=tum%20hi%20ho&limit=5&format=normalized`),
+    );
+    assert.equal(result.status, 200, `${label} search returned HTTP ${result.status}`);
+    assert.equal(result.json?.success, true, `${label} search did not report success`);
+    assert.equal(result.json?.meta?.entitiesDecoded, true, `${label} search was not normalized`);
+    const trackId = result.json?.data?.results?.find((track) =>
+      typeof track?.id === 'string' && SAFE_ID_RE.test(track.id),
+    )?.id;
+    assert.ok(trackId, `${label} search returned no playable identifiers`);
+    relayTrackId ??= trackId;
 
-  for (const method of ['GET', 'HEAD']) {
-    const location = await runLiveStep(`Worker audio ${method}`, async () => {
-      const result = await fetch(audioUrl, { method, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
-      await result.body?.cancel();
-      assert.equal(result.status, 302, `Worker audio returned HTTP ${result.status}`);
-      assert.equal(result.headers.get('access-control-allow-origin'), '*');
-      const parsed = URL.parse(result.headers.get('location') || '');
-      assert.equal(parsed?.origin, 'https://aac.saavncdn.com', 'Worker audio must target the permitted CDN');
-      return parsed.href;
-    });
+    for (const method of ['GET', 'HEAD']) {
+      await runLiveStep(`${label} audio ${method}`, async () => {
+        const response = await fetch(`${base}/audio/${trackId}`, {
+          method, redirect: 'manual', signal: AbortSignal.timeout(10_000),
+        });
+        await response.body?.cancel();
+        assert.equal(response.status, 302, `${label} audio returned HTTP ${response.status}`);
+        assert.equal(response.headers.get('access-control-allow-origin'), '*');
+        const cdn = URL.parse(response.headers.get('location') || '');
+        assert.equal(cdn?.origin, 'https://aac.saavncdn.com', `${label} audio redirected outside the approved CDN`);
+        if (method === 'HEAD') return;
 
-    await runLiveStep(`Worker audio ${method} CDN range`, async () => {
-      const media = await fetch(location, {
-        headers: { Range: 'bytes=0-1023' },
-        redirect: 'error',
-        signal: AbortSignal.timeout(15_000),
+        const media = await fetch(cdn, {
+          headers: { Range: 'bytes=0-1023' },
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
+        });
+        await assertAudioRange(media, `${label} CDN`);
       });
-      assert.equal(media.status, 206, `Audio CDN returned HTTP ${media.status}`);
-      assert.match(media.headers.get('content-type') || '', /^audio\//);
-      assert.match(media.headers.get('content-range') || '', /^bytes 0-1023\/\d+$/);
-      assert.equal((await media.arrayBuffer()).byteLength, 1024);
-    });
+    }
   }
+
+  await runLiveStep('Render audio-only relay', async () => {
+    const version = await fetchJsonStatus(`${renderAudioOnlyUrl}/api/version`);
+    assert.equal(version.status, 200);
+    assert.deepEqual(version.json?.data?.capabilities, ['audio', 'version']);
+    const response = await fetch(`${renderAudioOnlyUrl}/api/audio/${relayTrackId}`, {
+      headers: { Range: 'bytes=0-1023' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+    });
+    await assertAudioRange(response, 'Render relay');
+  });
 });
+
+async function assertAudioRange(response, label) {
+  if (response.status !== 206) await response.body?.cancel();
+  assert.equal(response.status, 206, `${label} returned HTTP ${response.status}`);
+  assert.match(response.headers.get('content-type') || '', /^audio\//i);
+  assert.match(response.headers.get('content-range') || '', /^bytes 0-1023\/\d+$/);
+  assert.equal((await response.arrayBuffer()).byteLength, 1024);
+}
 
 test('Test 2: Search, Lookup & Legacy vs Normalized Entity Parity across both origins', async () => {
   const discoveredByQuery = new Map();

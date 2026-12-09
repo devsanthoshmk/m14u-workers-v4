@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { assertMainFreshness, fetchLiveMainShaFromApi } from './detect-targets.mjs';
 import { verifyCloudflareLive } from './verify-live.mjs';
 
 const CF_API = 'https://api.cloudflare.com/client/v4';
@@ -45,12 +47,6 @@ export function createCloudflareClient({ accountId, apiToken, fetchImpl = fetch 
       }
       return versions[0].version_id;
     },
-    async getLatestWorkerVersionId(workerName) {
-      const data = await request(`/workers/scripts/${workerName}/versions?limit=1`);
-      const id = data?.items?.[0]?.id;
-      if (!id) throw new Error(`Unable to find uploaded Worker version for ${workerName}`);
-      return id;
-    },
     async deployWorkerVersion(workerName, versionId, message) {
       return request(`/workers/scripts/${workerName}/deployments`, {
         method: 'POST',
@@ -65,20 +61,33 @@ export function createCloudflareClient({ accountId, apiToken, fetchImpl = fetch 
 }
 
 export function createWranglerRunner({ cwd, env = process.env }) {
-  const run = (args) => execFileSync('npx', ['--yes', 'wrangler@4.54.0', ...args], {
+  const run = (args, commandEnv = env) => execFileSync('npx', ['--yes', 'wrangler@4.54.0', ...args], {
     cwd,
-    env,
+    env: commandEnv,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   return {
-    uploadWorkerVersion({ tag, message, commitHash }) {
-      const out = run([
-        'versions', 'upload', '--env=', `--tag=${tag}`, `--message=${message}`,
-        '--define', `process.env.M14U_WORKER_COMMIT_SHA:${JSON.stringify(commitHash)}`,
-      ]);
-      const match = out.match(/Worker Version ID:\s*([0-9a-f-]{36})/i);
-      return match ? match[1] : null;
+    uploadWorkerVersion({ workerName, tag, message, commitHash }) {
+      const outputDir = mkdtempSync(join(tmpdir(), 'm14u-wrangler-'));
+      const outputPath = join(outputDir, 'upload.ndjson');
+      try {
+        run([
+          'versions', 'upload', '--env=', `--name=${workerName}`, `--tag=${tag}`, `--message=${message}`,
+          '--define', `process.env.M14U_WORKER_COMMIT_SHA:${JSON.stringify(commitHash)}`,
+        ], { ...env, WRANGLER_OUTPUT_FILE_PATH: outputPath });
+        const uploads = readFileSync(outputPath, 'utf8').trim().split('\n')
+          .map((line) => JSON.parse(line))
+          .filter((record) => record.type === 'version-upload');
+        const [upload] = uploads;
+        if (uploads.length !== 1 || upload.worker_name !== workerName ||
+            !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(upload.version_id)) {
+          throw new Error(`Wrangler did not identify the uploaded version for ${workerName}`);
+        }
+        return upload.version_id;
+      } finally {
+        rmSync(outputDir, { recursive: true, force: true });
+      }
     },
     deployPages({ distDir, projectName, commitHash, commitMessage }) {
       return run([
@@ -102,6 +111,7 @@ export async function runCloudflareAtomicDeploy({
   cfApi,
   wrangler,
   verifyLive,
+  checkFreshness,
   pagesProject = 'm14u',
   workerName = 'm14u-api',
   distDir = 'dist',
@@ -115,15 +125,17 @@ export async function runCloudflareAtomicDeploy({
   log(`[cf-tx] SNAPSHOT: prevPages=${prevPagesDeploymentId}, prevWorker=${prevWorkerVersionId}`);
 
   log('[cf-tx] PREPARE: uploading candidate Worker version (0% traffic)');
-  let candidateVersionId = await wrangler.uploadWorkerVersion({
+  const candidateVersionId = await wrangler.uploadWorkerVersion({
+    workerName,
     tag: `sha-${shortSha}`,
     message: `CI prepare ${commitHash}`,
     commitHash,
   });
   if (!candidateVersionId) {
-    candidateVersionId = await cfApi.getLatestWorkerVersionId(workerName);
+    throw new Error('Worker upload did not return a version ID');
   }
   log(`[cf-tx] PREPARED: candidateWorker=${candidateVersionId}`);
+  await checkFreshness?.();
 
   let pagesMutated = false;
   let workerMutated = false;
@@ -221,10 +233,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const expectedPagesBundlePath = pagesHtml.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
   if (!expectedPagesBundlePath) throw new Error('Built Pages HTML missing main bundle path');
   const commitHash = process.env.GITHUB_SHA || 'manual';
+  const checkFreshness = process.env.GITHUB_ACTIONS === 'true'
+    ? async () => assertMainFreshness({
+      eventSha: commitHash,
+      liveMainSha: await fetchLiveMainShaFromApi(),
+      target: 'cloudflare',
+    })
+    : undefined;
+  await checkFreshness?.();
   const result = await runCloudflareAtomicDeploy({
     cfApi,
     wrangler,
     commitHash,
+    checkFreshness,
     verifyLive: () => verifyCloudflareLive({
       expectedManifestVersion: manifest.version,
       expectedPagesBundlePath,

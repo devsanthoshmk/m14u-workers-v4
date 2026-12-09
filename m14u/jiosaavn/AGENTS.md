@@ -25,6 +25,8 @@ Add `--json` to `diagnose-saavn.mjs` for redacted JSON output instead of TSV.
    - **Expected evidence:** Worker audio `GET` and `HEAD` return `302` to the allowed CDN and a follow-up range returns playable audio bytes. All 6 discovery categories (`trending`, `featuredPlaylist`, `chart`, `mood`, `genre`, `suggestions`) with playlist click-through and audio coverage; CDN `HEAD` `200` / `GET` `Range` `206` with matching strong `ETag` (plus Render byte-range relay); regional & `urdu` language controls (clean anonymous, `hindi`, `tamil`, multilingual, regional differentiation, and `urdu` Hindi-fallback filtering); `channel.getDetails` enrichment for `browse_discover` mood/genre modules; and catalog routes (`/api/songs`, `/api/songs/:id`, `/api/albums`, `/api/playlists`, `/api/artists`, `/api/artists/:id`, `/api/artists/:id/songs`, `/api/artists/:id/albums`, and `/api/search/*`).
    - **Blocked-vantage triage:** `[LIVE_EVIDENCE_UNAVAILABLE]` marks an environment/network block (such as Akamai Edge `403` / `errors.edgesuite.net`, HTTP `429` rate limits, or upstream challenge/network unavailability from the runner IP) rather than a contract failure. Schema drift, DES decryption failures, missing `entitiesDecoded`, invalid headers/status codes, or failing Vite SSR client behavior fail the suite directly and require contract fixes + offline regression tests.
 
+For a release-gate change, run `pnpm test:backend` and `pnpm test:live:smoke` from `m14u/`. The latter is required for scheduled deploys and manual dry runs and fails if search or playback evidence is missing.
+
 ### Exit codes (precedence order: `1 > 4 > 3 > 2 > 5 > 6 > 0`)
 
 | Code | Meaning | Typical `faultCode` values |

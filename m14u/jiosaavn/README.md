@@ -39,6 +39,8 @@ node --conditions=production jiosaavn/start.mjs
 
 From `m14u/jiosaavn/`, drop the leading `jiosaavn/` prefix (e.g., `node --test test/*.test.mjs`, `node --conditions=production start.mjs`; run `pnpm test:live` from `m14u/`).
 
+`pnpm test:backend` runs the offline unified and legacy adapters together. `pnpm test:live:smoke` is the pre-deploy gate for live Vercel and Worker search/redirects, CDN byte ranges, and the Render audio-only relay.
+
 ### Zero-mock live integration (`pnpm test:live`)
 
 Alongside `node jiosaavn/scripts/diagnose-saavn.mjs --live`, `pnpm test:live` (`node --test scripts/saavn-live.integration.mjs` via [`../scripts/saavn-live.integration.mjs`](../scripts/saavn-live.integration.mjs)) tests the unified Vercel router, Cloudflare Worker failover handler, Render server, and Vite SSR web discovery clients (including Vercel → Worker metadata failover) against live `https://www.jiosaavn.com/api.php` and `https://aac.saavncdn.com` without mocks, UI dev servers, or deploy tokens:

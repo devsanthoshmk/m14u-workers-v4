@@ -122,6 +122,8 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      pages_artifact_id: ${{ steps.pages.outputs.artifact-id }}
     defaults:
       run:
         working-directory: m14u
@@ -148,7 +150,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Lint, typecheck, and test all suites
+      - name: Lint, typecheck, and run offline suites
         run: |
           pnpm lint
           pnpm typecheck
@@ -157,8 +159,12 @@ jobs:
           pnpm test:resolver
           pnpm test:resolver:smoke
           pnpm test:deploy
-          node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/search.test.mjs jiosaavn/jiosaavn-api/audio.test.mjs
-          node --test jiosaavn/test/*.test.mjs
+          pnpm test:backend
+
+      - name: Verify live JioSaavn search and playback before deployment
+        if: needs.plan.outputs.should_deploy == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)
+        timeout-minutes: 3
+        run: pnpm test:live:smoke
 
       - name: Build web bundle and dry-run Worker bundle
         env:
@@ -172,9 +178,10 @@ jobs:
 
       - name: Upload built Pages artifact
         if: needs.plan.outputs.deploy_cloudflare == 'true'
+        id: pages
         uses: actions/upload-artifact@v4
         with:
-          name: pages-dist
+          name: pages-dist-${{ github.sha }}-${{ github.run_attempt }}
           path: m14u/dist
           if-no-files-found: error
 
@@ -333,14 +340,20 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Download built Pages artifact
+      - name: Require validated Pages artifact ID
+        env:
+          PAGES_ARTIFACT_ID: ${{ needs.validate.outputs.pages_artifact_id }}
+        run: test -n "$PAGES_ARTIFACT_ID"
+
+      - name: Download validated Pages artifact by ID
         uses: actions/download-artifact@v4
         with:
-          name: pages-dist
+          artifact-ids: ${{ needs.validate.outputs.pages_artifact_id }}
           path: m14u/dist
 
       - name: Atomic Pages + Worker deploy and live verification
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/ci/cloudflare-atomic.mjs
@@ -416,3 +429,11 @@ jobs:
               exit 1
             fi
           done
+
+          if [[ "${{ needs.plan.result }}" != "success" || "${{ needs.validate.result }}" != "success" ]] ||
+             [[ "${{ needs.plan.outputs.deploy_vercel }}" == "true" && "${{ needs.deploy-vercel.result }}" != "success" ]] ||
+             [[ "${{ needs.plan.outputs.deploy_cloudflare }}" == "true" && "${{ needs.deploy-cloudflare.result }}" != "success" ]] ||
+             [[ "${{ needs.plan.outputs.deploy_render }}" == "true" && "${{ needs.deploy-render.result }}" != "success" ]]; then
+            echo "A required deployment stage did not complete successfully."
+            exit 1
+          fi

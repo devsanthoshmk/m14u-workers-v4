@@ -62,11 +62,13 @@ function classifyPaths(changedFiles) {
     const file = String(rawFile || '').trim().replace(/^\.\//, '');
     if (!file) continue;
 
-    // Documentation, Markdown under code/script trees, and JioSaavn diagnostic scripts never trigger deploys.
+    // Test and diagnostic edits still run validation on GitHub.
     if (
       /\.md$/i.test(file) ||
       file.startsWith('docs/') ||
       /(?:^|\/)AGENTS\.md$/i.test(file) ||
+      /\.(?:test|integration)\.mjs$/.test(file) ||
+      file.startsWith('m14u/jiosaavn/test/') ||
       file.startsWith('m14u/jiosaavn/scripts/')
     ) {
       continue;
@@ -98,7 +100,6 @@ function classifyPaths(changedFiles) {
     if (
       file.startsWith('m14u/jiosaavn/core/') ||
       file.startsWith('m14u/jiosaavn/api/') ||
-      file.startsWith('m14u/jiosaavn/test/') ||
       file === 'm14u/jiosaavn/vercel.json' ||
       file === 'm14u/jiosaavn/.vercelignore' ||
       file === 'm14u/jiosaavn/package.json' ||
@@ -112,7 +113,6 @@ function classifyPaths(changedFiles) {
 
     if (
       file.startsWith('m14u/jiosaavn/core/') ||
-      file.startsWith('m14u/jiosaavn/test/') ||
       file === 'm14u/jiosaavn/web.mjs' ||
       file === 'm14u/jiosaavn/start.mjs' ||
       file === 'm14u/jiosaavn/package.json' ||

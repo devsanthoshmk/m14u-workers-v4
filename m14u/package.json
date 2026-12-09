@@ -13,9 +13,11 @@
     "test:resolver": "node --test scripts/resolver-signing.test.mjs",
     "test:resolver:smoke": "node --test scripts/resolver-smoke.test.mjs",
     "test:deploy": "node --test scripts/deploy-atomic.test.mjs",
+    "test:backend": "node --test jiosaavn/test/*.test.mjs jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/search.test.mjs jiosaavn/jiosaavn-api/audio.test.mjs",
+    "test:live:smoke": "node --test --test-name-pattern='^Release smoke:' scripts/saavn-live.integration.mjs",
     "test:live": "node --test scripts/saavn-live.integration.mjs",
     "test:android": "cd android && ./gradlew test",
-    "test": "pnpm test:ui && pnpm test:catalog && pnpm test:resolver && pnpm test:resolver:smoke && pnpm test:deploy && pnpm test:android",
+    "test": "pnpm test:ui && pnpm test:catalog && pnpm test:resolver && pnpm test:resolver:smoke && pnpm test:deploy && pnpm test:backend && pnpm test:android",
     "lint": "eslint .",
     "android:build": "npm run build && cap sync android && cd android && ./gradlew assembleDebug",
     "android:update": "bash scripts/android-update.sh"

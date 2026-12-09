@@ -35,6 +35,8 @@ Vite serves the UI and mounts the Worker catalog API under `/api`. JioSaavn uses
 
 ## Build and test
 
+The deployment workflow runs offline checks, live JioSaavn search and playback checks, and host-specific production verification. See [deployment setup](docs/SETUP.md#unified-jiosaavn-service--rollout-gate-jiosaavn_migration_mode).
+
 Run these from `m14u/`:
 
 ```bash
@@ -45,14 +47,14 @@ pnpm test:catalog
 pnpm test:resolver
 pnpm test:resolver:smoke
 pnpm test:deploy
-node --test jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/{search,audio}.test.mjs
-node --test jiosaavn/test/*.test.mjs
+pnpm test:backend
 node jiosaavn/scripts/diagnose-saavn.mjs --local
-pnpm test:live            # Networked live JioSaavn suite (separate from offline pnpm test)
+pnpm test:live:smoke      # Live JioSaavn pre-deploy gate
+pnpm test:live            # Full live JioSaavn integration suite
 pnpm lint
 pnpm android:build        # Requires the Android SDK and JDK 21
 ```
 
-`pnpm test` runs the offline suites (`test:ui`, `test:catalog`, `test:resolver`, `test:resolver:smoke`, `test:deploy`, and `test:android`). `pnpm test:live` stays separate: it runs `node --test scripts/saavn-live.integration.mjs` against real `https://www.jiosaavn.com/api.php` and `https://aac.saavncdn.com` via ephemeral local loopback servers (requires network access; no UI dev server or deploy tokens needed).
+`pnpm test` runs the offline suites (`test:ui`, `test:catalog`, `test:resolver`, `test:resolver:smoke`, `test:deploy`, `test:backend`, and `test:android`). `pnpm test:live` stays separate: it runs `node --test scripts/saavn-live.integration.mjs` against real `https://www.jiosaavn.com/api.php` and `https://aac.saavncdn.com` via ephemeral local loopback servers (requires network access; no UI dev server or deploy tokens needed).
 
 See the [setup guide](docs/SETUP.md) for environment variables and hosting, the [Android build guide](docs/CAPACITOR.md) for APKs and device checks, and the [project's AGENTS.md](m14u/AGENTS.md) for editing and verification rules.

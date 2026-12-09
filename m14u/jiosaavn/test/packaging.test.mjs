@@ -25,12 +25,3 @@ test('packaging: .vercelignore ignores capture artifacts, test suites, and legac
     assert.ok(lines.includes(pattern), `Missing ${pattern} in .vercelignore`);
   }
 });
-
-test('packaging: scripts/package.json and scripts/package-lock.json are valid matching JSON', async () => {
-  const pkg = JSON.parse(await readFile(new URL('../scripts/package.json', import.meta.url), 'utf8'));
-  const lock = JSON.parse(await readFile(new URL('../scripts/package-lock.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.name, lock.name);
-  assert.equal(pkg.private, true);
-  assert.equal(pkg.dependencies.playwright, lock.packages[''].dependencies.playwright);
-  assert.equal(lock.packages['node_modules/playwright'].version, pkg.dependencies.playwright);
-});

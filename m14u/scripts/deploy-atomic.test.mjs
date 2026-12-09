@@ -24,31 +24,38 @@ import {
 import { createVercelClient, runVercelAtomicDeploy, runVercelCli } from './ci/vercel-atomic.mjs';
 import { redactSecrets, verifyCloudflareLive, verifyJioSaavnLive } from './ci/verify-live.mjs';
 
-test('Cloudflare ACID deploy aborts before touching Pages or Worker when versions upload fails', async () => {
+test('Cloudflare leaves production untouched when the candidate upload or freshness check fails', async () => {
   const calls = [];
-  await assert.rejects(
-    runCloudflareAtomicDeploy({
-      cfApi: {
-        getLivePagesDeploymentId: async () => 'pages-prev',
-        getLiveWorkerVersionId: async () => 'worker-prev',
-        rollbackPages: async () => calls.push('rollbackPages'),
+  const deploy = ({ uploadWorkerVersion, checkFreshness }) => runCloudflareAtomicDeploy({
+    cfApi: {
+      getLivePagesDeploymentId: async () => 'pages-prev',
+      getLiveWorkerVersionId: async () => 'worker-prev',
+      rollbackPages: async () => calls.push('rollbackPages'),
+    },
+    wrangler: {
+      uploadWorkerVersion: async () => {
+        calls.push('uploadWorker');
+        return uploadWorkerVersion();
       },
-      wrangler: {
-        uploadWorkerVersion: async () => {
-          calls.push('uploadWorker');
-          throw new Error('bundle failed');
-        },
-        deployPages: async () => calls.push('deployPages'),
-        deployWorkerVersion: async () => calls.push('deployWorker'),
-        rollbackWorker: async () => calls.push('rollbackWorker'),
-      },
-      verifyLive: async () => calls.push('verifyLive'),
-      commitHash: '1234567890',
-      log: () => {},
-    }),
-    /bundle failed/,
-  );
-  assert.deepEqual(calls, ['uploadWorker']);
+      deployPages: async () => calls.push('deployPages'),
+      deployWorkerVersion: async () => calls.push('deployWorker'),
+      rollbackWorker: async () => calls.push('rollbackWorker'),
+    },
+    verifyLive: async () => calls.push('verifyLive'),
+    checkFreshness,
+    commitHash: '1234567890',
+    log: () => {},
+  });
+
+  await assert.rejects(deploy({ uploadWorkerVersion: () => { throw new Error('bundle failed'); } }), /bundle failed/);
+  await assert.rejects(deploy({ uploadWorkerVersion: () => null }), /did not return a version ID/);
+  await assert.rejects(deploy({
+    uploadWorkerVersion: () => 'worker-candidate',
+    checkFreshness: () => {
+      throw new Error('main advanced during upload');
+    },
+  }), /main advanced during upload/);
+  assert.deepEqual(calls, ['uploadWorker', 'uploadWorker', 'uploadWorker']);
 });
 
 test('Cloudflare ACID deploy never promotes Worker if Pages deploy fails', async () => {
@@ -437,6 +444,16 @@ test('detectTargets enforces prepare/cutover/unified gates, renames, bad base, s
 
   assert.equal(detectTargets({ eventName: 'pull_request', changedFiles: ['m14u/web/App.tsx'] }).shouldDeploy, false);
   assert.equal(detectTargets({ eventName: 'workflow_dispatch', dryRun: true, dispatchTarget: 'all' }).shouldDeploy, false);
+  assert.equal(detectTargets({
+    beforeSha: 'a'.repeat(40),
+    migrationMode: 'unified',
+    changedFiles: [
+      'm14u/jiosaavn/test/fixtures/live-scrubbed.mjs',
+      'm14u/jiosaavn/render/web.test.mjs',
+      'm14u/scripts/deploy-atomic.test.mjs',
+      'm14u/scripts/saavn-live.integration.mjs',
+    ],
+  }).shouldDeploy, false);
 });
 
 test('createVercelClient resolves serving alias via /v4/aliases + /v13/deployments and rejects project mismatches', async () => {
