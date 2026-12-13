@@ -75,7 +75,9 @@ Follow the [project verification guide](../m14u/AGENTS.md#verification) for comm
 - The full JioSaavn live suite passed 8 of 8 on rerun, including the release smoke and typed Home browse. The initial run reported Home browse unavailable. The focused retry and full rerun both passed within the existing discovery budget.
 - Chromium at 390 and 1440 CSS pixels showed no document-width overflow. A local playlist created on Home survived reload and opened from the desktop sidebar.
 - The Android 13 Waydroid debug build used a 392 × 872 CSS-pixel WebView and the local development origin. From Home, opening the Global daily YouTube chart loaded 100 rows. Play all preserved the first three tracks in source order. The Android media session paused, resumed, and advanced to the second track from the background. Import added 100 rows to the selected local playlist and View playlist opened that destination. A track played from the imported playlist and resumed after a seek to 30 seconds.
-- The Waydroid build exercised ABI 2 media playback with the compatibility YouTube resolver. The physical-device, headless-resolver, screen-off, and live fallback/recovery cases still need their own evidence.
+- The Moto G45 on Android 15 used the local debug origin and ABI 2 with the compatibility YouTube resolver. The Home chart played in queue order and auto-advanced from Dilruba Dilnasheen to Dai Dai with the screen off.
+- On the Moto G45, injecting failure events into the session circuit opened fallback on the third distinct YouTube ID. A duplicate did not count. Live search returned JioSaavn results during fallback. Manual retry passed the live YouTube probe and restored YouTube search without changing the active native queue ID.
+- The headless YouTube resolver and per-track failover playback with an actual resolver error still need device evidence.
 
 ## Adding a retrieval route or Explore action
 

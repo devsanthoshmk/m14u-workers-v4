@@ -38,7 +38,7 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 ### 3. UI regression checks do not enforce the browser behavior claimed
 
-**Status:** Confirmed coverage limitation. **Priority:** High.
+**Status:** Started. Deployment validation runs a Chromium scenario for playlist persistence, sidebar navigation and keyboard resizing, both themes, long multilingual playlist names, and phone/desktop width. Populated provider fixtures, placeholder artwork, and browser import assertions remain open.
 
 **Problem:** Many UI checks use server-rendered markup, simulated services, and CSS-class assertions. These are useful but do not prove readable titles, actual element geometry, event behavior, persistent browser storage, or responsive overflow. Reported browser checks were performed during the session; that does not make them a persistent automated gate. The reported 144 responsive cases should not be assumed to mean 144 committed browser tests.
 
@@ -48,7 +48,7 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 ### 4. Android playback through the adopted collection flows is unverified
 
-**Status:** Android 13 Waydroid smoke passed for opening a Home chart, playback, queue order, background media pause/resume/next, and playlist import. Physical-device validation, screen-off auto-advance, and fallback transitions remain open. See [the adoption verification record](MUSIC-GATEWAY-PLAN.md#local-adoption-verification).
+**Status:** Waydroid and a physical Moto G45 passed collection playback. The phone advanced with the screen off and passed session fallback and recovery with injected failure events and live provider requests. Per-track failover playback and the headless YouTube resolver still need their own evidence. See [the adoption verification record](MUSIC-GATEWAY-PLAN.md#local-adoption-verification).
 
 **Problem:** The session repeatedly disclosed that Android device playback was unverified. Browser tests and TypeScript checks cannot validate the native bridge, background service, or device catalog transitions.
 
