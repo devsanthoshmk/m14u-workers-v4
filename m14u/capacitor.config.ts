@@ -24,6 +24,9 @@ const config: CapacitorConfig = {
     url: debugUrl || PRODUCTION_SERVER_URL,
     cleartext: loopbackHttp
   },
+  plugins: {
+    SystemBars: { insetsHandling: 'disable', style: 'DARK' }
+  },
   android: {
     allowMixedContent: false,
     backgroundColor: '#0f0f11'

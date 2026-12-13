@@ -36,6 +36,8 @@ On a device, check search from the WebView, `NativePlayback.getCapabilities()`, 
 
 For Home, check the active catalog badge, Global charts and absent mood and genre shelves on successful YouTube browse, then check the JioSaavn browse shelves with F3 fallback active and discovery approved. Record unavailable lanes separately from empty ones. See [Home capabilities](../m14u/web/src/services/music/README.md#home-capabilities).
 
+With the system bars visible, open a Home collection sheet and confirm its header and last reachable row fit between the status and navigation bars. Pull open and dismiss the notification shade, then open and dismiss the keyboard and check that the viewport resizes. Check three-button or gesture navigation and verify Back and Home still work. This layout fix ships in the APK.
+
 ### Local debug lane
 
 Run Vite on the host loopback, then build and install the debug APK from another terminal (replace the serial with yours):

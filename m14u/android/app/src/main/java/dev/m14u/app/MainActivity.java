@@ -3,6 +3,8 @@ package dev.m14u.app;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.View;
+import android.view.WindowManager;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -10,7 +12,10 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.Nullable;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
@@ -57,10 +62,29 @@ public class MainActivity extends BridgeActivity {
             }
         });
 
-        // Draw behind the status bar (edge-to-edge)
+        if (activeBridge != null) {
+            fitWebViewToSystemBars((View) activeBridge.getWebView().getParent());
+        }
+    }
+
+    private void fitWebViewToSystemBars(View container) {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
-        getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
-        getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        container.setBackgroundColor(0xff0f0f11);
+
+        // Use native padding so fixed web controls and dialogs share the usable viewport.
+        // This replaces Capacitor's parent listener, which can pass the insets through to CSS.
+        int viewportInsets = WindowInsetsCompat.Type.systemBars()
+                | WindowInsetsCompat.Type.displayCutout()
+                | WindowInsetsCompat.Type.ime();
+        ViewCompat.setOnApplyWindowInsetsListener(container, (view, insets) -> {
+            Insets padding = insets.getInsets(viewportInsets);
+            view.setPadding(padding.left, padding.top, padding.right, padding.bottom);
+            return new WindowInsetsCompat.Builder(insets)
+                    .setInsets(viewportInsets, Insets.NONE)
+                    .build();
+        });
+        ViewCompat.requestApplyInsets(container);
     }
 
     /**

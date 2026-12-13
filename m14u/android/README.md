@@ -17,6 +17,8 @@ There is no iOS app in this repository; see [iOS readiness](../../docs/IOS-READI
 - **Transitional extractor and APK updater:** [`StreamExtractorPlugin.kt`](app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt) (`StreamExtractor`) and [`DownloaderImpl.kt`](app/src/main/java/dev/m14u/app/DownloaderImpl.kt) wrap NewPipeExtractor (HTTP client only, not offline song downloading); [`AppUpdater.kt`](app/src/main/java/dev/m14u/app/AppUpdater.kt) handles GitHub Release APK updates separately from JS resolver bundles.
 - **Tests:** JVM unit tests in [`app/src/test/java/dev/m14u/app/`](app/src/test/java/dev/m14u/app/) (`(cd android && ./gradlew :app:test)`) and instrumented device tests in [`app/src/androidTest/java/dev/m14u/app/ResolverEngineDeviceTest.kt`](app/src/androidTest/java/dev/m14u/app/ResolverEngineDeviceTest.kt).
 
+The activity fits the WebView container within visible system bars, cutouts, and the keyboard. Capacitor CSS inset injection is disabled so the same insets do not get applied twice.
+
 ## Native v2 vs. legacy paths
 
 - **Native v2 (`abiVersion: 2`, `m14u-resolve://track/<queueId>`):** `PlaybackService` checks `PlaybackSourceRegistry` for a primed `source`; when missing or expired, `jiosaavn` items resolve directly via `resolveJioSaavnAndOpen` against `BuildConfig.JIOSAAVN_AUDIO_ORIGIN` with `BuildConfig.JIOSAAVN_AUDIO_FALLBACK_ORIGIN` fallback on `IOException`, and YouTube items resolve via `ResolverEngine` + `ResolverBundleRepository` (foreground and background).
