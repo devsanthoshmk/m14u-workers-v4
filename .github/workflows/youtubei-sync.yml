@@ -120,6 +120,7 @@ jobs:
           pnpm lint
           pnpm typecheck
           pnpm test:ui
+          pnpm test:music
           pnpm test:catalog
           pnpm test:resolver
           pnpm test:resolver:smoke
@@ -165,6 +166,7 @@ jobs:
             - `pnpm lint`
             - `pnpm typecheck`
             - `pnpm test:ui`
+            - `pnpm test:music`
             - `pnpm test:catalog`
             - `pnpm test:resolver`
             - `pnpm test:resolver:smoke`
