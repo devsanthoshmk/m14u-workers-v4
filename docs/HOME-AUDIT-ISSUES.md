@@ -48,7 +48,7 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 ### 4. Android playback through the adopted collection flows is unverified
 
-**Status:** Waydroid and a physical Moto G45 passed collection playback. The phone advanced with the screen off and passed session fallback and recovery with injected failure events and live provider requests. Per-track failover playback and the headless YouTube resolver still need their own evidence. See [the adoption verification record](MUSIC-GATEWAY-PLAN.md#local-adoption-verification).
+**Status:** Waydroid and a physical Moto G45 passed collection playback. The phone passed screen-off advance, per-track failover playback, and session fallback and recovery. That debug APK used the compatibility resolver. See [the adoption verification record](MUSIC-GATEWAY-PLAN.md#local-adoption-verification).
 
 **Problem:** The session repeatedly disclosed that Android device playback was unverified. Browser tests and TypeScript checks cannot validate the native bridge, background service, or device catalog transitions.
 
