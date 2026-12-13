@@ -23,7 +23,9 @@ Start here to find the code that owns a screen, an API request, or playback. Rea
 
 ## Proposed changes
 
+- [Unified Music Gateway adoption](MUSIC-GATEWAY-PLAN.md) covers capability routing, callers, Android recovery, recording links, and verification.
 - [Platform boundary migration](PLATFORM-BOUNDARY-PLAN.md) is a proposal for maintainer review.
+- [Home and music gateway audit issues](HOME-AUDIT-ISSUES.md): numbered findings, evidence, locations, and completion criteria from the 2026-12-10 session audit. Recheck status before fixing an item.
 
 ## Historical notes
 

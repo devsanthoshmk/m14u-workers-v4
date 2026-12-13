@@ -16,6 +16,7 @@ This folder implements the Cloudflare catalog Worker (`m14u-api` in [`wrangler.t
 
 Both `/api/<route>` and `/<route>` map to `CATALOG_ROUTES`:
 
+- **YouTube Music charts:** `music/charts` accepts an uppercase two-letter `region` and defaults to `ZZ` (Global). The response is `{ region, playlists }` with playlist `id`, `name`, `img`, and `type: "playlist"`. The chart handler browses `FEmusic_charts` with the requested region, returns the official video and language playlist entries in shelf order, and strips the `VL` browse prefix for playlist traversal. The response uses `Cache-Control: no-store`. It contains playlists, while ranked tracks, where available, are read through playlist traversal.
 - **Search, discovery, and stream resolution:**
   - `search` (`?q=...`, optional `f`, `catalog=youtube`) -> [`openCatalog.ts`](open/openCatalog.ts) (`MUSIC_CATALOG=open`) or [`archiveCatalog.ts`](open/archiveCatalog.ts) (`MUSIC_CATALOG=archive`) for unfiltered/song queries; [`getSearch.ts`](youtube/getSearch.ts) (YouTube/Innertube) for `catalog=youtube` or non-song filters.
   - `search-suggestions` (`?q=...`, `music=true`, `catalog=youtube`) -> Open/Archive suggestions or [`getSearchSuggestions.ts`](youtube/getSearchSuggestions.ts).
@@ -51,7 +52,7 @@ Each response includes `items`, `pageCount` (the number of items returned), `nex
 
 When YouTube Music supplies a usable English playlist track count, the response reports `accuracy: 'estimated'` and `scope: 'provider'` on each page. The count can include unavailable rows. Search totals and unrecognized track counts are null. The Worker can omit unavailable or unsupported playlist rows, so page counts describe the returned items.
 
-Cursors carry a public anonymous YouTube continuation and visitor context. They are unsigned and validated as untrusted input. They bind to the route and request parameters, expire after 30 minutes, and allow up to 100 pages. Invalid, expired, and mismatched cursors produce HTTP 400. A follow-up fetches one YouTube Music continuation from a fixed upstream path using a fresh Innertube client. Playlist cursors also carry bounded display metadata and the provider count so a continuation can return playlist details in the same response. Cursors issued by the previous YouTube WEB playlist routes require restarting from the first page. The routes use `Cache-Control: no-store`.
+Cursors carry a public anonymous YouTube continuation and visitor context. They are unsigned and validated as untrusted input. They bind to the route and request parameters, expire after 30 minutes, and allow up to 100 pages. Invalid, expired, and mismatched cursors produce HTTP 400. A follow-up fetches one YouTube Music continuation from a fixed upstream path using a fresh Innertube client. Playlist cursors also carry bounded display metadata, optional author, and the provider count so a continuation can return playlist details in the same response. Cursors issued by the previous YouTube WEB playlist routes require restarting from the first page. The routes use `Cache-Control: no-store`.
 
 ## Verify and docs
 

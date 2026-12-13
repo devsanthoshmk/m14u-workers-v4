@@ -1,5 +1,7 @@
 # Catalog API
 
+- Follow the [gateway extension workflow](../../../../docs/MUSIC-GATEWAY-PLAN.md#adding-a-retrieval-route-or-explore-action) when adding catalog endpoints or source strategies.
+
 - Keep JioSaavn core and router code in `jiosaavn/`; `worker.ts` mounts `/api/jiosaavn/*` metadata and audio redirect failover via `jiosaavn/core/cloudflare.mjs` (`mode: 'redirect'`) while `catalogRoutes.ts` serves Open Audio and YouTube.
 
 - **Routing:** `worker.ts` serves `/api/jiosaavn/*` and catalog routes. For Vite development, reuse the Worker, Vercel, and Render handlers at the [dev API paths](README.md#entry-points-and-deployment-coupling). Preserve same-origin browser URLs and the audio-only relay profile. Run `pnpm test:ui` for dev routing and `pnpm test:catalog` for Worker changes. Preserve `catalog=youtube` for Android search and suggestions. `/api/stream` resolves open-track URLs without relaying audio bytes.

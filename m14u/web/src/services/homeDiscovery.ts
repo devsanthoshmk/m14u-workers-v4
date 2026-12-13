@@ -13,6 +13,7 @@ import {
     normalizeJioSaavnLanguage,
     normalizeJioSaavnLanguageList,
     searchJioSaavn,
+    type JioSaavnAccessOptions,
     type JioSaavnAlbumSummary,
     type JioSaavnCategoryModule,
     type JioSaavnPlaylistSummary,
@@ -22,7 +23,7 @@ import { canonicalSongTitle, songIdentityKeys } from '@/lib/utils/songIdentity';
 import { useListeningPreferences, MUSIC_LANGUAGES } from '@/stores/listeningPreferences';
 import type { WebCatalog } from '@/stores/catalogStore';
 import { toTrackItem } from '@/utils/trackMetadata';
-import { toPlayerTrack } from '@/services/music/appAdapters';
+import { appSongRef, toPlayerTrack } from '@/services/music/appAdapters';
 import { LOCALE_OPTIONS } from '@/utils/constants';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
 import { catalogApi } from '@/services/catalog/apiClient';
@@ -79,63 +80,19 @@ export async function getAndroidRecommendations(
         return { seed, tracks: [], ok: false };
     }
 
-    // 1. If we have a recent track with a valid YouTube video ID, try /api/up-next
-    if (seed && /^[\w-]{11}$/.test(seed.id)) {
-        const timeout = timeoutAbortSignal(6000);
-        const combined = signal ? anyAbortSignal([signal, timeout.signal]) : undefined;
-        try {
-            const data = await catalogApi.upNext(seed.id, combined ? combined.signal : timeout.signal);
-            if (data.length > 0) {
-                const tracks: TrackItem[] = data
-                    .filter(item => item && typeof item.id === 'string' && item.id !== seed.id)
-                    .map(item => ({
-                        id: item.id,
-                        title: item.title || 'Unknown Track',
-                        author: item.author || 'Unknown Artist',
-                        authorId: '',
-                        duration: item.duration || '',
-                        type: 'song' as const,
-                    }));
-                if (tracks.length > 0) {
-                    return { seed, tracks: rankSongsByLanguage(tracks, langs), ok: true };
-                }
-            }
-        } catch {
-            // Fall through to query-based fallback unless the caller aborted
-        } finally {
-            combined?.cleanup();
-            timeout.cleanup();
-        }
-    }
-
-    if (signal?.aborted) {
-        return { seed, tracks: [], ok: false };
-    }
-
-    // 2. Fallback search by seed author/title or language-based trending search
-    const query = seed
-        ? (seed.author ? `${seed.author}` : seed.title)
-        : (langs.length > 0 ? `${langs.slice(0, 2).join(' ')} top hits` : 'top music');
-
-    const searchTimeout = timeoutAbortSignal(8000);
-    const searchCombined = signal ? anyAbortSignal([signal, searchTimeout.signal]) : undefined;
-    try {
-        const data = await catalogApi.search(
-            { query, catalog: 'youtube', filter: 'song' },
-            searchCombined ? searchCombined.signal : searchTimeout.signal,
-        );
-        if (data.length > 0) {
-            const tracks = (data as TrackItem[]).filter(t => t && t.id && (!seed || t.id !== seed.id));
-            return { seed, tracks: rankSongsByLanguage(tracks, langs, query), ok: tracks.length > 0 };
-        }
-    } catch {
-        // Fall through
-    } finally {
-        searchCombined?.cleanup();
-        searchTimeout.cleanup();
-    }
-
-    return { seed, tracks: [], ok: false };
+    const { getAppMusicGateway } = await import('@/services/music/appCollections');
+    const gateway = getAppMusicGateway();
+    const ref = seed && appSongRef(seed.id);
+    const result = await gateway.discoverRecommendations({
+        seed: seed ? { ref: ref?.provider === gateway.provider ? ref : undefined, title: seed.title, artist: seed.author } : undefined,
+        languages: langs,
+    }, signal);
+    if (!result.ok) return { seed, tracks: [], ok: false };
+    return {
+        seed,
+        tracks: rankSongsByLanguage(result.data.items.map(toPlayerTrack), langs),
+        ok: result.data.items.length > 0,
+    };
 }
 
 export async function getOpenAudioFeatured(signal?: AbortSignal): Promise<{ tracks: TrackItem[]; ok: boolean }> {
@@ -409,8 +366,9 @@ export interface JioSaavnBrowseDiscoveryData {
 export async function getJioSaavnBrowseDiscovery(
     languageOrLanguages?: string | string[],
     signal?: AbortSignal,
+    options?: JioSaavnAccessOptions,
 ): Promise<JioSaavnBrowseDiscoveryData> {
-    if (isNative()) throw new Error('JioSaavn is only available on the website');
+    if (isNative() && !options?.allowNative) throw new Error('JioSaavn is only available on the website');
     const langs = normalizeJioSaavnLanguageList(languageOrLanguages).slice(0, 3);
     if (signal?.aborted) {
         return { languages: langs, charts: [], moods: [], genres: [], featuredPlaylists: [], ok: false };
@@ -425,6 +383,7 @@ export async function getJioSaavnBrowseDiscovery(
             signal: requestSignal,
             timeoutMs: DISCOVERY_SLICE_MS,
             requireRolloutGate: true,
+            options,
         });
         if (!browse || requestSignal.aborted) {
             return { languages: langs, charts: [], moods: [], genres: [], featuredPlaylists: [], ok: false };

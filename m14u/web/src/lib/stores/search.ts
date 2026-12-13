@@ -2,7 +2,8 @@ import { create } from 'zustand';
 import type { TrackItem, YTListItem } from '@/types/music';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { useListeningPreferences } from '@/stores/listeningPreferences';
-import { catalogSearchClient, type CatalogSearchDiscovery } from '@/services/catalog';
+import type { CatalogSearchDiscovery } from '@/services/catalog';
+import { appMusic } from '@/services/music/appCollections';
 
 let activeSearch: AbortController | undefined;
 let activeSuggestions: AbortController | undefined;
@@ -76,7 +77,7 @@ export async function searchWithResults(
   });
 
   try {
-    const results = await catalogSearchClient.search({
+    const results = await appMusic.explore({
       query,
       filter,
       languages: targetLanguages,
@@ -135,7 +136,7 @@ export async function getSuggestionsWithResults(
   setState({ suggestionsOwner: source });
 
   try {
-    const suggestions = await catalogSearchClient.suggest({
+    const suggestions = await appMusic.suggest({
       query,
       signal: request.signal,
     });

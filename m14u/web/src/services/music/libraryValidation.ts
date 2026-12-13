@@ -1,5 +1,5 @@
-import { isKind, isProvider, validId, type Kind } from './domain';
-import type { LibrarySnapshot } from './library';
+import { isKind, isProvider, refKey, validId, type Kind } from './domain';
+import type { LibrarySnapshot, RecordingLink } from './library';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -24,7 +24,23 @@ function song(value: unknown) {
     (value.album === null || (record(value.album) && nullableText(value.album.name) &&
       (value.album.ref === null || reference(value.album.ref, 'album')))) &&
     (value.durationSeconds === null || (typeof value.durationSeconds === 'number' && Number.isFinite(value.durationSeconds) && value.durationSeconds > 0)) &&
-    nullableText(value.language) && nullableText(value.releaseDate) && nullableText(value.label);
+    nullableText(value.language) && nullableText(value.releaseDate) && nullableText(value.label) &&
+    (value.licenseLabel === undefined || typeof value.licenseLabel === 'string') &&
+    (value.licenseUrl === undefined || (typeof value.licenseUrl === 'string' && value.licenseUrl.startsWith('https://')));
+}
+
+function validRecordingLinks(value: unknown): boolean {
+  if (!denseArray(value) || value.length > 2_000) return false;
+  const keys = new Set<string>();
+  return value.every(entry => {
+    if (!record(entry) || !reference(entry.original, 'song') || !song(entry.alternate) || !integer(entry.verifiedAtMs)) return false;
+    const { original, alternate } = entry as unknown as RecordingLink;
+    if (original.provider === alternate.ref.provider) return false;
+    const key = `${refKey(original)}:${alternate.ref.provider}`;
+    if (keys.has(key)) return false;
+    keys.add(key);
+    return true;
+  });
 }
 
 /** Fail closed without overwriting damaged data. Missing saved is a supported older schema. */
@@ -32,6 +48,7 @@ export function validateLibrarySnapshot(value: unknown): LibrarySnapshot {
   if (!record(value) || !denseArray(value.liked) || !value.liked.every(ref => reference(ref, 'song')) ||
     (value.saved !== undefined && (!denseArray(value.saved) || !value.saved.every(ref =>
       reference(ref) && record(ref) && ref.kind !== 'song'))) ||
+    (value.recordingLinks !== undefined && !validRecordingLinks(value.recordingLinks)) ||
     !denseArray(value.history) || !value.history.every(entry => record(entry) && reference(entry.ref, 'song') && integer(entry.playedAtMs)) ||
     !denseArray(value.collections) || !value.collections.every(collection => {
       if (!record(collection) || !nonempty(collection.id) || !nonempty(collection.name) || !denseArray(collection.entries)) return false;

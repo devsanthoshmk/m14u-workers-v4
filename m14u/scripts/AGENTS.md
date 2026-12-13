@@ -1,7 +1,7 @@
 # Build and update scripts
 
 - `android-update.sh` installs on and launches an attached USB device (supporting `--local [PORT]` for Vite loopback debugging). Use `pnpm android:build` for build-only verification.
-- **Music gateway:** Keep `music-*.test.mjs` offline with injected provider/storage fixtures. Run them with `pnpm test:music`; see [gateway contracts](../web/src/services/music/README.md) for ownership and partial-result semantics.
+- **Music gateway:** Keep `music-*.test.mjs` offline. For routing and recovery, run the application gateway and adapters with controlled HTTP, clock, and native boundaries. Assert destination, returned data, and state changes. Run them with `pnpm test:music`; see [gateway contracts](../web/src/services/music/README.md) for ownership and partial-result semantics.
 - **Vite dev routing:** Use the real Vite config and loopback HTTP in [`local-dev-routing.test.mjs`](local-dev-routing.test.mjs). Fixture the upstream API and CDN so the test stays offline.
 - **Resolver:** Read [live resolver setup](../../docs/LIVE-RESOLVER-SETUP.md) before changing the resolver entries, builder, or staging script.
 - **JioSaavn CI & diagnostics:**

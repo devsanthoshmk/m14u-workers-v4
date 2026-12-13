@@ -1,6 +1,6 @@
 # Shared catalog client
 
-This folder owns catalog requests and search routing for the browser and Android WebView. The [catalog Worker](../../backend/README.md) handles those requests. The [JioSaavn adapter](../jiosaavn/README.md) talks to its own services for search and audio.
+This folder owns catalog requests and search routing for the browser and Android WebView. The search and list stores call the [application gateway facade](../music/README.md#application-entry-points). The Explore client maps typed search results, applies language ranking, and manages nonblocking enrichment. The [catalog Worker](../../backend/README.md) handles those requests. The [JioSaavn adapter](../jiosaavn/README.md) talks to its own services for search and audio.
 
 ## Worker client vs direct JioSaavn calls
 
@@ -11,11 +11,11 @@ This folder owns catalog requests and search routing for the browser and Android
 ## Modules
 
 - [`policy.ts`](policy.ts) (`resolveCatalogSearchRoute`): Chooses one of four search routes:
-  - `android-jiosaavn-fallback` — native F3 outage fallback (`useSaavnFallbackStore`) routes to `searchJioSaavn(..., { allowNative: true })` and triggers a recovery probe.
+  - `android-jiosaavn-fallback` — native F3 outage fallback (`useSaavnFallbackStore`) selects the same typed JioSaavn adapter as web and triggers a recovery probe.
   - `android-youtube` — Android default routes to `catalogApi` with `catalog=youtube`.
   - `web-jiosaavn` — web default (`useCatalogStore`) searches JioSaavn directly and runs optional parallel discovery.
   - `web-open-audio` — web Open Audio (`useCatalogStore`) searches the Worker's `MUSIC_CATALOG=open` catalog.
-- [`search.ts`](search.ts) (`searchCatalog`, `suggestCatalog`, `catalogSearchClient`): Executes the selected route, applies `rankSongsByLanguage`, and starts non-blocking `enrichSaavnSearch` (`saavnDiscovery.ts`) on `web-jiosaavn`, reporting enrichment pending/settled status via `onEnrichmentStateChange` without delaying primary results.
+- [`search.ts`](search.ts) (`createCatalogSearchClient`): Executes the captured gateway route, applies `rankSongsByLanguage`, and starts non-blocking `enrichSaavnSearch` (`saavnDiscovery.ts`) on `web-jiosaavn`, reporting enrichment pending/settled status via `onEnrichmentStateChange` without delaying primary results.
 - [`types.ts`](types.ts) & [`index.ts`](index.ts): Shared search client types and barrel exports.
 
 ## Main callers and docs

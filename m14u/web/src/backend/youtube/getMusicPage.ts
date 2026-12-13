@@ -65,6 +65,7 @@ async function firstPage(yt: Innertube, { operation, target, filter, lang }: Mus
       throw new Error('Unrecognized YouTube Music playlist header');
     }
     const thumbnail = header.is(YTNodes.MusicResponsiveHeader) ? header.thumbnail?.contents : header.thumbnails;
+    const author = header.is(YTNodes.MusicResponsiveHeader) ? header.strapline_text_one?.text : header.author?.name;
     const count = lang.startsWith('en') ? playlistCount(header.second_subtitle.text) : null;
     const sentinel = continuationFrom(playlist.items, 'BROWSE');
     return {
@@ -72,7 +73,7 @@ async function firstPage(yt: Innertube, { operation, target, filter, lang }: Mus
       ...sentinel,
       token: shelf?.continuation ?? sentinel.token,
       hasContinuation: playlist.has_continuation || sentinel.hasContinuation,
-      playlist: boundedPlaylistMetadata(header.title.text, getThumbnail(thumbnail ?? []), count),
+      playlist: boundedPlaylistMetadata(header.title.text, getThumbnail(thumbnail ?? []), count, author),
     };
   }
   if (operation === 'artist-songs') {
@@ -202,6 +203,6 @@ export async function getMusicPage(budget: ProviderBudget, request: MusicPageReq
   return {
     items, nextCursor, pageCount: items.length, total, completeness,
     ...(rowsOmitted && { rowsOmitted }),
-    ...(playlist ? { playlist: { id: target, name: playlist.name, img: playlist.img, type: 'playlist' } } : {}),
+    ...(playlist ? { playlist: { id: target, name: playlist.name, img: playlist.img, ...(playlist.author && { author: playlist.author }), type: 'playlist' } } : {}),
   };
 }

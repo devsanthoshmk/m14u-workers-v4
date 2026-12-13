@@ -44,15 +44,8 @@ import { isNative } from '@/lib/utils/platform';
 import { LOCALE_OPTIONS } from '@/utils/constants';
 import { cn } from '@/lib/utils';
 import { refKey, type ImportSource, type PresentedEntity } from '@/services/music';
-import {
-    getAndroidRecommendations,
-    getOpenAudioFeatured,
-    getJioSaavnShelves,
-    getJioSaavnGlobalTop,
-    getJioSaavnForYou,
-    FALLBACK_OPEN_TRACKS,
-    type LanguageShelfData,
-} from '@/services/homeDiscovery';
+import { FALLBACK_OPEN_TRACKS, type LanguageShelfData } from '@/services/homeDiscovery';
+import { appMusic } from '@/services/music/appCollections';
 import type { TrackItem } from '@/types/music';
 import {
     computeShelfScrollState,
@@ -245,6 +238,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
     const androidDiscoveryKey = JSON.stringify([
         'android',
         native,
+        home.catalogKey,
         provider,
         languagesKey,
         seedTrack?.id ?? '',
@@ -319,7 +313,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
 
     // Load Android or Open Audio discovery
     useEffect(() => {
-        if (provider === 'jiosaavn' && !native) return;
+        if (!isActive || (provider === 'jiosaavn' && !native)) return;
         const completedKey = native ? androidCompletedKeyRef.current : openAudioCompletedKeyRef.current;
         if (completedKey === currentDiscoveryKey) return;
 
@@ -330,7 +324,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
         async function loadContent() {
             try {
                 if (native) {
-                    const result = await getAndroidRecommendations(seedTrack, languages, controller.signal);
+                    const result = await appMusic.home.recommendations(seedTrack, languages, controller.signal);
                     if (!isMounted || controller.signal.aborted) return;
                     setAndroidState({
                         completedKey: result.ok ? currentDiscoveryKey : null,
@@ -338,7 +332,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                         data: { seed: result.seed, tracks: result.tracks },
                     });
                 } else if (provider === 'open-audio') {
-                    const result = await getOpenAudioFeatured(controller.signal);
+                    const result = await appMusic.home.featuredAudio(controller.signal);
                     if (!isMounted || controller.signal.aborted) return;
                     setOpenAudioState({
                         completedKey: result.ok ? currentDiscoveryKey : null,
@@ -372,11 +366,11 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
             isMounted = false;
             controller.abort();
         };
-    }, [native, provider, languages, languagesKey, seedTrack, reloadKey, currentDiscoveryKey, discoveryAttempt.attempt]);
+    }, [isActive, native, provider, languages, languagesKey, seedTrack, reloadKey, currentDiscoveryKey, discoveryAttempt.attempt]);
 
     // Load JioSaavn For You personalized picks
     useEffect(() => {
-        if (native || provider !== 'jiosaavn') return;
+        if (!isActive || native || provider !== 'jiosaavn') return;
         if (forYouCompletedKeyRef.current === forYouKey) return;
 
         let isMounted = true;
@@ -386,7 +380,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
 
         async function loadForYou() {
             try {
-                const result = await getJioSaavnForYou({
+                const result = await appMusic.home.personalized({
                     recentTracks: recentSongs,
                     languages,
                     limit: 14,
@@ -416,11 +410,11 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
             isMounted = false;
             controller.abort();
         };
-    }, [native, provider, languages, recent, reloadKey, forYouKey, forYouAttempt.attempt]);
+    }, [isActive, native, provider, languages, recent, reloadKey, forYouKey, forYouAttempt.attempt]);
 
     // Load JioSaavn separate language shelves (bounded concurrency, no omission)
     useEffect(() => {
-        if (native || provider !== 'jiosaavn' || normalizedLanguages.length === 0) return;
+        if (!isActive || native || provider !== 'jiosaavn' || normalizedLanguages.length === 0) return;
         if (shelvesCompletedKeyRef.current === shelvesKey) return;
 
         let isMounted = true;
@@ -430,7 +424,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
 
         async function loadShelves() {
             try {
-                const results = await getJioSaavnShelves(languages, controller.signal);
+                const results = await appMusic.home.languageShelves(languages, controller.signal);
                 if (!isMounted || controller.signal.aborted) return;
                 const isComplete =
                     results.length === expectedCount && results.every(shelf => !shelf.error);
@@ -457,11 +451,11 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
             isMounted = false;
             controller.abort();
         };
-    }, [native, provider, languages, languagesKey, normalizedLanguages.length, reloadKey, shelvesKey, shelvesAttempt.attempt]);
+    }, [isActive, native, provider, languages, languagesKey, normalizedLanguages.length, reloadKey, shelvesKey, shelvesAttempt.attempt]);
 
     // Load JioSaavn Global Top section with local filter
     useEffect(() => {
-        if (native || provider !== 'jiosaavn') return;
+        if (!isActive || native || provider !== 'jiosaavn') return;
         if (globalTopCompletedKeyRef.current === globalTopKey) return;
 
         let isMounted = true;
@@ -470,7 +464,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
 
         async function loadGlobalTop() {
             try {
-                const tracks = await getJioSaavnGlobalTop(globalTopLanguage, controller.signal);
+                const tracks = await appMusic.home.topTracks(globalTopLanguage, controller.signal);
                 if (!isMounted || controller.signal.aborted) return;
                 setGlobalTopState({
                     completedKey: globalTopKey,
@@ -497,7 +491,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
             isMounted = false;
             controller.abort();
         };
-    }, [native, provider, globalTopLanguage, reloadKey, globalTopKey, globalTopAttempt.attempt]);
+    }, [isActive, native, provider, globalTopLanguage, reloadKey, globalTopKey, globalTopAttempt.attempt]);
 
     const discoveryLaneReady = !isGeneralLoading;
     const forYouLaneReady = !isForYouLoading;

@@ -142,6 +142,9 @@ test('web catalog defaults to jiosaavn when no saved preference exists', () => {
     assert.equal(useCatalogStore.getState().provider, 'jiosaavn');
 });
 
+const flushSearch = () => new Promise(resolve => setImmediate(resolve));
+const searchTracks = tracks.map(track => ({ ...track, id: `audius:${track.id}`, author: 'Singer', duration: '3:00' }));
+
 test('changing listening language replaces an in-flight search', async (t) => {
     useCatalogStore.getState().choose('open-audio');
     const requests = [];
@@ -150,14 +153,16 @@ test('changing listening language replaces an in-flight search', async (t) => {
     const { setLanguage } = useListeningPreferences.getState();
     t.after(() => { clearSearch(); setLanguage(''); useCatalogStore.getState().choose('jiosaavn'); });
     const previous = search('music');
+    await flushSearch();
     setLanguage('Tamil');
+    await flushSearch();
     assert.equal(requests[0].signal.aborted, true);
-    const tamil = { ...tracks[1], language: 'ta' };
-    requests[1].resolve(Response.json([tracks[0], tamil]));
-    requests[0].resolve(Response.json(tracks));
+    const tamil = { ...searchTracks[1], language: 'ta' };
+    requests[1].resolve(Response.json([searchTracks[0], tamil]));
+    requests[0].resolve(Response.json(searchTracks));
     await previous;
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(useSearchStore.getState().results, [tamil, tracks[0]]);
+    assert.deepEqual(useSearchStore.getState().results.map(track => track.id), [tamil.id, searchTracks[0].id]);
 });
 
 test('multi-language preferences manage selection, migration, and search triggering', async (t) => {
@@ -209,28 +214,40 @@ test('switching providers cancels the previous search and normalizes JioSaavn re
     choose('open-audio');
     t.after(() => { choose('jiosaavn'); });
     const state = useSearchStore.getState;
-    const previous = state().search('music');
+    const previous = state().search('route switch');
+    await flushSearch();
     choose('jiosaavn');
     assert.equal(requests[0].signal.aborted, true);
     assert.deepEqual(state().results, []);
-    const next = state().search('music');
-    assert.equal(requests[1].url, 'https://saavn.example.test/api/search/songs?query=music&format=normalized');
-    assert.match(requests[2].url, /catalog=youtube&f=song$/);
-    requests[1].resolve(Response.json({ success: true, data: { results: [{ id: 'track-01', name: 'Song', language: 'Tamil' }] } }));
+    const next = state().search('route switch');
+    await flushSearch();
+    const primaryRequest = requests.find(request => request.url.startsWith('https://saavn.example.test'));
+    const seedRequest = requests.find(request => request.url.includes('catalog=youtube'));
+    const saavn = new URL(primaryRequest.url);
+    assert.equal(saavn.origin + saavn.pathname, 'https://saavn.example.test/api/search/songs');
+    assert.equal(saavn.searchParams.get('query'), 'route switch');
+    assert.equal(saavn.searchParams.get('format'), 'normalized');
+    assert.equal(saavn.searchParams.get('pagination'), 'gateway-v1');
+    assert.match(seedRequest.url, /catalog=youtube&f=song$/);
+    primaryRequest.resolve(Response.json({ success: true, data: { results: [{ id: 'track-01', name: 'Song', language: 'Tamil' }] } }));
     await next;
-    requests[0].resolve(Response.json(tracks));
+    requests[0].resolve(Response.json(searchTracks));
     await previous;
     assert.deepEqual(state().results.map(track => track.id), ['jiosaavn:track-01']);
     assert.equal(state().results[0].language, 'tamil');
     choose('open-audio');
-    assert.equal(requests[2].signal.aborted, true);
-    requests[2].resolve(Response.json([]));
+    assert.equal(seedRequest.signal.aborted, true);
+    seedRequest.resolve(Response.json([]));
     assert.deepEqual(state().results, []);
-    const back = state().search('music');
-    assert.match(requests[3].url, /\/api\/search\?q=music$/);
-    requests[3].resolve(Response.json(tracks));
+    const back = state().search('route switch');
+    await flushSearch();
+    const open = new URL(requests[3].url, 'https://catalog.test');
+    assert.equal(open.pathname, '/api/search');
+    assert.equal(open.searchParams.get('q'), 'route switch');
+    assert.equal(open.searchParams.get('f'), 'song');
+    requests[3].resolve(Response.json(searchTracks));
     await back;
-    assert.deepEqual(state().results, tracks);
+    assert.deepEqual(state().results.map(track => track.id), searchTracks.map(track => track.id));
 });
 
 test('JioSaavn discovery queues only catalog matches and ignores late alternatives after Clear', { timeout: 5000 }, async (t) => {
@@ -303,6 +320,59 @@ test('JioSaavn discovery queues only catalog matches and ignores late alternativ
     assert.deepEqual(state().discovery.alternatives.map(track => track.id), ['jiosaavn:other']);
 });
 
+test('Android Explore preserves mixed ranking and routes a specific entity filter through typed search', async t => {
+    t.mock.method(Capacitor, 'isNativePlatform', () => true);
+    t.after(() => useSearchStore.getState().clearSearch());
+    const requests = [];
+    const song = { id: 'aaaaaaa0001', title: 'Single', author: 'Singer', type: 'song' };
+    const album = { id: 'MPRE-album', name: 'Album', author: 'Singer', type: 'album' };
+    t.mock.method(globalThis, 'fetch', async input => {
+        const url = new URL(input, 'https://catalog.test');
+        requests.push(url);
+        if (url.pathname === '/api/search') return Response.json([album, song]);
+        if (url.pathname === '/api/music/search') {
+            return Response.json({ items: [album], nextCursor: null, completeness: 'complete' });
+        }
+        return new Response(null, { status: 404 });
+    });
+    const mixed = await searchWithResults('Singer', 'all', { source: 'ui' });
+    assert.deepEqual(mixed.map(item => [item.type, item.id]), [['album', album.id], ['song', song.id]]);
+    assert.equal(requests[0].pathname, '/api/search');
+    assert.equal(requests[0].searchParams.get('catalog'), 'youtube');
+    const albums = await searchWithResults('Singer', 'album', { source: 'ui' });
+    assert.deepEqual(albums.map(item => [item.type, item.id]), [['album', album.id]]);
+    assert.equal(requests[1].pathname, '/api/music/search');
+    assert.equal(requests[1].searchParams.get('f'), 'album');
+});
+
+test('console load.playlist keeps its return and state contracts through typed list loading', async t => {
+    globalThis.window = {};
+    registerConsoleAPI();
+    const consoleApi = window.m14u;
+    const { useListStore } = await server.ssrLoadModule('/web/src/lib/stores/list.ts');
+    t.after(() => {
+        useListStore.getState().clearList();
+        delete globalThis.window;
+    });
+    const id = 'PL-console-fixture';
+    t.mock.method(globalThis, 'fetch', async input => {
+        const url = new URL(input, 'https://catalog.test');
+        assert.equal(url.pathname, '/api/music/playlist');
+        assert.equal(url.searchParams.get('id'), id);
+        return Response.json({
+            playlist: { id, name: 'Console playlist', author: 'Singer' },
+            items: [{ id: 'aaaaaaa0001', title: 'Single', author: 'Singer', type: 'song' }],
+            nextCursor: null, completeness: 'complete',
+        });
+    });
+    assert.equal(await consoleApi.load.playlist(id, true), undefined);
+    const list = consoleApi.state.list().currentList;
+    assert.equal(list.id, id);
+    assert.equal(list.name, 'Console playlist');
+    assert.deepEqual(list.items.map(item => item.id), ['aaaaaaa0001']);
+    assert.equal(list.hasContinuation, false);
+});
+
 test('catalog views keep saved JioSaavn and Open Audio tracks separate', () => {
     const ids = ['jiosaavn:track-01', 'audius:track-02'];
     assert.deepEqual(ids.filter(id => matchesCatalog('open-audio', id)), ['audius:track-02']);
@@ -316,16 +386,19 @@ test('search ignores late success and failure, including after Clear', async (t)
     t.mock.method(globalThis, 'fetch', () => new Promise((resolve, reject) => requests.push({ resolve, reject })));
     const state = useSearchStore.getState;
     const old = state().search('old');
+    await flushSearch();
     const latest = state().search('latest');
-    requests[1].resolve(Response.json(tracks));
+    await flushSearch();
+    requests[1].resolve(Response.json(searchTracks));
     await latest;
     requests[0].reject(new Error('old request failed'));
     await old;
-    assert.deepEqual(state().results, tracks);
+    assert.deepEqual(state().results.map(track => track.id), searchTracks.map(track => track.id));
     assert.equal(state().error, null);
     const pending = state().search('clear me');
+    await flushSearch();
     state().clearSearch();
-    requests[2].resolve(Response.json(tracks));
+    requests[2].resolve(Response.json(searchTracks));
     await pending;
     assert.deepEqual(state().results, []);
     assert.equal(state().isLoading, false);
@@ -338,13 +411,16 @@ test('suggestions ignore stale failures and responses after Clear', async (t) =>
     t.mock.method(globalThis, 'fetch', () => new Promise((resolve, reject) => requests.push({ resolve, reject })));
     const state = useSearchStore.getState;
     const stale = state().getSuggestions('a');
+    await flushSearch();
     const latest = state().getSuggestions('ab');
+    await flushSearch();
     requests[1].resolve(Response.json(['abc']));
     await latest;
     requests[0].reject(new Error('old request failed'));
     await stale;
     assert.deepEqual(state().suggestions, ['abc']);
     const cleared = state().getSuggestions('abc');
+    await flushSearch();
     state().clearSearch();
     requests[2].resolve(Response.json(['abcd']));
     await cleared;
@@ -363,28 +439,32 @@ test('console play uses only its own current search results across overlaps and 
     t.mock.method(globalThis, 'fetch', () => new Promise(resolve => requests.push(resolve)));
 
     const old = api.play('same query');
+    await flushSearch();
     const oldRejected = assert.rejects(old, /play: no song found for "same query"/);
     const latest = api.play('same query');
-    requests[1](Response.json([{ type: 'album', id: 'album' }, tracks[1]]));
+    await flushSearch();
+    requests[1](Response.json([{ type: 'album', id: 'album' }, searchTracks[1]]));
     await latest;
-    requests[0](Response.json([tracks[0]]));
+    requests[0](Response.json([searchTracks[0]]));
     await oldRejected;
-    assert.deepEqual(played, ['B']);
+    assert.deepEqual(played, [searchTracks[1].id]);
 
     const cleared = api.play('clear me');
+    await flushSearch();
     const clearedRejected = assert.rejects(cleared, /play: no song found for "clear me"/);
     api.clearSearch();
     const fresh = api.search('fresh');
-    requests[3](Response.json([tracks[2]]));
+    await flushSearch();
+    requests[3](Response.json([searchTracks[2]]));
     await fresh;
-    requests[2](Response.json([tracks[0]]));
+    requests[2](Response.json([searchTracks[0]]));
     await clearedRejected;
-    assert.deepEqual(played, ['B']);
-    assert.deepEqual(useSearchStore.getState().results, [tracks[2]]);
+    assert.deepEqual(played, [searchTracks[1].id]);
+    assert.deepEqual(useSearchStore.getState().results.map(track => track.id), [searchTracks[2].id]);
 });
 
 for (const [command, payload, expected] of [
-    ['search', [tracks[1]], [{ id: 'B', title: 'B', author: undefined, duration: undefined }]],
+    ['search', [searchTracks[1]], [{ id: searchTracks[1].id, title: 'B', author: 'Singer', duration: '3:00' }]],
     ['suggest', ['latest suggestion'], ['latest suggestion']],
 ]) {
     test(`console ${command} returns only its own results across overlap and Clear`, async (t) => {
@@ -396,16 +476,20 @@ for (const [command, payload, expected] of [
         const requests = [];
         t.mock.method(globalThis, 'fetch', () => new Promise(resolve => requests.push(resolve)));
 
-        const stale = api[command]('same query');
-        const latest = api[command]('same query');
+        const stale = api[command](`overlap ${command}`);
+        await flushSearch();
+        const latest = api[command](`overlap ${command}`);
+        await flushSearch();
         requests[1](Response.json(payload));
         assert.deepEqual(await latest, expected);
         requests[0](Response.json(payload));
         assert.deepEqual(await stale, []);
 
-        const cleared = api[command]('clear me');
+        const cleared = api[command](`clear ${command}`);
+        await flushSearch();
         api.clearSearch();
-        const fresh = api[command]('fresh');
+        const fresh = api[command](`fresh ${command}`);
+        await flushSearch();
         requests[3](Response.json(payload));
         assert.deepEqual(await fresh, expected);
         requests[2](Response.json(payload));
@@ -1482,8 +1566,14 @@ test('UI search cleanup and blank helpers preserve console search ownership acro
 });
 
 test('home discovery loaders distinguish fallback/aborts from cacheable successes', async (t) => {
+    t.mock.method(Capacitor, 'isNativePlatform', () => true);
     const requestedUrls = [];
     const seed = { id: 'dQw4w9WgXcQ', title: 'Seed', author: 'Artist', type: 'song' };
+    const fallbackPage = {
+        items: [{ id: '12345678901', title: 'Fallback', author: 'Artist', type: 'song' }],
+        nextCursor: null,
+        completeness: 'complete',
+    };
 
     // 1. Aborted upNext never enters Step 2 fallback search (both rejection and empty-result abort cases)
     const abortOnReject = new AbortController();
@@ -1508,7 +1598,7 @@ test('home discovery loaders distinguish fallback/aborts from cacheable successe
             abortOnEmpty.abort();
             return Response.json([]);
         }
-        return Response.json([{ id: '12345678901', title: 'Fallback', author: 'Artist', type: 'song' }]);
+        return Response.json(fallbackPage);
     });
 
     const abortedEmptyRes = await getAndroidRecommendations(seed, [], abortOnEmpty.signal);
@@ -1518,7 +1608,8 @@ test('home discovery loaders distinguish fallback/aborts from cacheable successe
     // 2. Non-aborted Android fallback returning tracks is cacheable (ok: true)
     t.mock.method(globalThis, 'fetch', async (url) => {
         if (String(url).includes('/api/up-next')) return Response.json([]);
-        return Response.json([{ id: '12345678901', title: 'Fallback', author: 'Artist', type: 'song' }]);
+        assert.equal(new URL(url, 'https://catalog.test').pathname, '/api/music/search');
+        return Response.json(fallbackPage);
     });
     const fallbackOk = await getAndroidRecommendations(seed, []);
     assert.equal(fallbackOk.ok, true);

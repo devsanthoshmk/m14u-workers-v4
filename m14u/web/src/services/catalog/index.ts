@@ -10,7 +10,6 @@ export {
   type WorkerSuggestionsParams,
 } from './apiClient';
 export { resolveCatalogSearchRoute, type CatalogSearchRoute } from './policy';
-export { catalogSearchClient, searchCatalog, suggestCatalog } from './search';
 export type {
   CatalogSearchClient,
   CatalogSearchDiscovery,

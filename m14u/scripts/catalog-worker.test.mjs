@@ -10,6 +10,7 @@ const server = await createServer({
 });
 after(() => server.close());
 const { default: worker } = await server.ssrLoadModule('/web/src/backend/worker.ts');
+const createInnertube = Innertube.create.bind(Innertube);
 
 const request = (path, method = 'GET', env = {}) =>
   worker.fetch({ url: `https://catalog.example.test/api/${path}`, method }, env);
@@ -17,6 +18,63 @@ const request = (path, method = 'GET', env = {}) =>
 beforeEach(t => {
   t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected outbound fetch'); });
   t.mock.method(Innertube, 'create', () => { throw new Error('Unexpected Innertube setup'); });
+});
+
+test('music charts reads official regional playlists through the real Innertube client', async t => {
+  const india = 'PL4fGSI1pDJn4WX22qg1Po7qKOwOb4H6Sk';
+  const global = 'PL4fGSI1pDJn6O1LS0XSdF3RyO0Rq_LDeI';
+  const img = 'https://i.ytimg.com/vi/abcdefghijk/default.jpg';
+  const requests = [];
+  const tile = (name, browseId) => {
+    const navigationEndpoint = { browseEndpoint: {
+      browseId, browseEndpointContextSupportedConfigs: {
+        browseEndpointContextMusicConfig: { pageType: 'MUSIC_PAGE_TYPE_PLAYLIST' },
+      },
+    } };
+    return { musicTwoRowItemRenderer: {
+      title: { runs: [{ text: name, navigationEndpoint }] },
+      navigationEndpoint,
+      thumbnailRenderer: { musicThumbnailRenderer: { thumbnail: { thumbnails: [
+        { url: img, width: 120, height: 90 },
+      ] } } },
+    } };
+  };
+  const shelf = (title, contents) => ({ musicCarouselShelfRenderer: {
+    header: { musicCarouselShelfBasicHeaderRenderer: { title: { runs: [{ text: title }] } } },
+    contents,
+  } });
+  t.mock.method(Innertube, 'create', createInnertube);
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    assert.equal(url.hostname, 'www.youtube.com');
+    if (url.pathname === '/youtubei/v1/config') return Response.json({});
+    assert.equal(url.pathname, '/youtubei/v1/browse');
+    const body = await new Request(input, init).json();
+    assert.equal(body.context.client.clientName, 'WEB_REMIX');
+    assert.equal(body.browseId, 'FEmusic_charts');
+    const [region] = body.formData.selectedValues;
+    requests.push(region);
+    const playlist = region === 'IN' ? india : global;
+    const result = [
+      { musicShelfRenderer: { title: { runs: [{ text: 'Charts' }] }, contents: [] } },
+      shelf('Top artists', [tile('Artist', 'UC1234567890123456789012')]),
+      shelf(region === 'IN' ? 'Languages' : 'Video charts', [tile('Weekly Videos', `VL${playlist}`)]),
+    ];
+    return Response.json({ contents: { singleColumnBrowseResultsRenderer: {
+      tabs: [{ tabRenderer: { content: { sectionListRenderer: { contents: result } } } }],
+    } } });
+  });
+
+  const invalid = await request('music/charts?region=IND');
+  assert.equal(invalid.status, 400);
+  for (const [query, region, playlist] of [['?region=IN', 'IN', india], ['', 'ZZ', global]]) {
+    const response = await request(`music/charts${query}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      region, playlists: [{ id: playlist, name: 'Weekly Videos', img, type: 'playlist' }],
+    });
+  }
+  assert.deepEqual(requests, ['IN', 'ZZ']);
 });
 
 test('up-next validates the seed and returns only distinct recommendation identities', async t => {

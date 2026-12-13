@@ -1,6 +1,7 @@
+import type { CatalogSearchItem } from '@/services/catalog/types';
 import { fail, isKind, isProvider, ok, refKey, validId } from './domain';
-import type { Entities, Kind, Page, PlaybackResolution, Provider, Ref, Result, Song } from './domain';
-import type { MusicProvider, PageRequest, PlatformPolicy, PlaybackPort, RequestContext, SearchRequest } from './ports';
+import type { ArtistGallery, Channel, ChannelRef, Entities, Kind, Lyrics, Page, PlaybackResolution, Provider, Ref, Result, Song } from './domain';
+import type { BlendedSearchFilter, MusicProvider, PageRequest, PlatformPolicy, PlaybackPort, RequestContext, SearchRequest } from './ports';
 import { createArtistSelection } from './artistSelection';
 import { withDeadline } from './deadline';
 import { createMusicLibrary, type LibraryRepository } from './library';
@@ -36,10 +37,33 @@ export function createMusicGateway({ providers, policy, playback, repository, ti
     const query = input.query.trim();
     const provider = context?.provider ?? policy.defaultProvider;
     const page = { ...input, locale: context?.locale ?? input.locale };
-    if (!isProvider(provider) || !isKind(input.kind) || !query || query.length > (provider === 'youtube' ? 160 : 300) || !validPage(page)) {
+    if (!isProvider(provider) || !isKind(input.kind) || !query || query.length > (provider === 'jiosaavn' ? 300 : 160) || !validPage(page)) {
       return fail('invalid-input', 'Invalid music search');
     }
     return request(provider, context, (adapter, signal) => adapter.search({ ...page, query }, signal));
+  }
+
+  async function searchBlended(query: string, filter: BlendedSearchFilter, context?: RequestContext): Promise<Result<CatalogSearchItem[]>> {
+    query = query.trim();
+    if (!query || query.length > 160) return fail('invalid-input', 'Invalid music search');
+    return request(context?.provider ?? policy.defaultProvider, context, (adapter, signal) =>
+      adapter.searchBlended?.(query, filter, signal) ?? Promise.resolve(fail('unsupported', 'Blended search is unavailable')));
+  }
+
+  async function suggest(query: string, context?: RequestContext): Promise<Result<string[]>> {
+    query = query.trim();
+    const provider = context?.provider ?? policy.defaultProvider;
+    if (!query || query.length > (provider === 'jiosaavn' ? 300 : 160)) {
+      return fail('invalid-input', 'Invalid music suggestions');
+    }
+    return request(provider, context, async (adapter, signal) => {
+      if (adapter.suggest) {
+        const suggestions = await adapter.suggest(query, signal);
+        return suggestions.ok ? ok([...new Set(suggestions.data)].slice(0, 8), suggestions.warnings) : suggestions;
+      }
+      const songs = await adapter.search({ kind: 'song', query, limit: 8 }, signal);
+      return songs.ok ? ok([...new Set(songs.data.items.map(song => song.name))].slice(0, 8), songs.warnings) : songs;
+    });
   }
 
   function validate(ref: Ref, kind: Kind, context?: RequestContext) {
@@ -69,10 +93,28 @@ export function createMusicGateway({ providers, policy, playback, repository, ti
 
   return {
     search,
+    searchBlended,
+    suggest,
     getSong: (ref: Ref<'song'>, context?: RequestContext) => details(ref, 'song', {}, context),
     getAlbum: (ref: Ref<'album'>, context?: RequestContext) => details(ref, 'album', {}, context),
     getArtist: (ref: Ref<'artist'>, context?: RequestContext) => details(ref, 'artist', {}, context),
     getPlaylist: (ref: Ref<'playlist'>, page: PageRequest = {}, context?: RequestContext) => details(ref, 'playlist', page, context),
+
+    getChannel(ref: ChannelRef, context?: RequestContext): Promise<Result<Channel>> {
+      if (ref.provider !== 'youtube' || ref.kind !== 'channel' || !validId('youtube', 'artist', ref.id)) {
+        return Promise.resolve(fail('invalid-input', 'Invalid channel reference'));
+      }
+      return request(ref.provider, context, (adapter, signal) =>
+        adapter.channel?.(ref, signal) ?? Promise.resolve(fail('unsupported', 'Channels are unavailable')));
+    },
+
+    getArtistGallery(refs: readonly Ref<'artist'>[], context?: RequestContext): Promise<Result<ArtistGallery>> {
+      if (!refs.length || refs.length > 12 || refs.some(ref => ref.provider !== 'youtube' || !validate(ref, 'artist', context))) {
+        return Promise.resolve(fail('invalid-input', 'Invalid gallery references'));
+      }
+      return request('youtube', context, (adapter, signal) =>
+        adapter.gallery?.(refs, signal) ?? Promise.resolve(fail('unsupported', 'Artist galleries are unavailable')));
+    },
 
     getArtistSongs,
     getSelectedArtistSongs: createArtistSelection(getArtistSongs),
@@ -90,12 +132,18 @@ export function createMusicGateway({ providers, policy, playback, repository, ti
       return result.ok ? ok({ strategy: 'query' as const, language, mood, page: result.data }, result.warnings) : result;
     },
 
-    async recommend(ref: Ref<'song'>, context?: RequestContext) {
+    chartPlaylists(region = 'ZZ', context?: RequestContext): Promise<Result<Page<Entities['playlist']>>> {
+      if (!/^[A-Z]{2}$/.test(region)) return Promise.resolve(fail('invalid-input', 'Invalid chart region'));
+      return request(context?.provider ?? policy.defaultProvider, context, (adapter, signal) =>
+        adapter.chartPlaylists?.(region, signal) ?? Promise.resolve(fail('unsupported', 'Provider charts are unavailable')));
+    },
+
+    async recommend(ref: Ref<'song'>, context?: RequestContext): Promise<Result<Page<Song>>> {
       if (!validate(ref, 'song', context)) return fail('invalid-input', 'Invalid recommendation seed');
       return request(ref.provider, context, (adapter, signal) => adapter.recommend(ref, signal));
     },
 
-    async getLyrics(ref: Ref<'song'>, context?: RequestContext) {
+    async getLyrics(ref: Ref<'song'>, context?: RequestContext): Promise<Result<Lyrics>> {
       if (!validate(ref, 'song', context)) return fail('invalid-input', 'Invalid lyrics reference');
       return request(ref.provider, context, (adapter, signal) => adapter.lyrics(ref, signal));
     },

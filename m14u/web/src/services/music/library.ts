@@ -10,7 +10,14 @@ export interface LocalCollection {
 type SavedKind = Exclude<Kind, 'song'>;
 export type SavedRef = { [K in SavedKind]: Ref<K> }[SavedKind];
 
+export interface RecordingLink {
+  original: Ref<'song'>;
+  alternate: Song;
+  verifiedAtMs: number;
+}
+
 export interface LibrarySnapshot {
+  recordingLinks?: RecordingLink[];
   liked: Ref<'song'>[];
   saved?: SavedRef[];
   history: { ref: Ref<'song'>; playedAtMs: number }[];
@@ -83,6 +90,42 @@ export function createMusicLibrary(source: LibraryRepository) {
       const snapshot = await repository.read();
       return { ...snapshot, saved: snapshot.saved ?? [] };
     }),
+
+    async getRecordingLink(original: Ref<'song'>, target: Song['ref']['provider'], now: number) {
+      if (!validSongRef(original) || !isProvider(target) || original.provider === target ||
+          !Number.isSafeInteger(now) || now < 0) return fail<RecordingLink | null>('invalid-input', 'Invalid recording link lookup');
+      return access(async () => {
+        const { recordingLinks = [] } = await repository.read();
+        const maxAgeMs = 30 * 24 * 60 * 60 * 1_000;
+        return recordingLinks.find(link => refKey(link.original) === refKey(original) &&
+          link.alternate.ref.provider === target && now >= link.verifiedAtMs && now - link.verifiedAtMs <= maxAgeMs) ?? null;
+      });
+    },
+
+    async recordLink(link: RecordingLink) {
+      if (!link?.original || !link.alternate?.ref || !validSongRef(link.original) ||
+          !validSongRef(link.alternate.ref) || link.original.provider === link.alternate.ref.provider ||
+          !Number.isSafeInteger(link.verifiedAtMs) || link.verifiedAtMs < 0) {
+        return fail('invalid-input', 'Invalid recording link');
+      }
+      return access(() => repository.update(snapshot => {
+        const matches = (existing: RecordingLink) => refKey(existing.original) === refKey(link.original) &&
+          existing.alternate.ref.provider === link.alternate.ref.provider;
+        const recordingLinks = snapshot.recordingLinks ?? [];
+        if (recordingLinks.some(existing => matches(existing) && existing.verifiedAtMs > link.verifiedAtMs)) return snapshot;
+        return { ...snapshot, recordingLinks: [...recordingLinks.filter(existing => !matches(existing)), link].slice(-2_000) };
+      }));
+    },
+
+    async removeRecordingLink(expected: RecordingLink) {
+      return access(() => repository.update(snapshot => ({
+        ...snapshot,
+        recordingLinks: (snapshot.recordingLinks ?? []).filter(link =>
+          refKey(link.original) !== refKey(expected.original) ||
+          refKey(link.alternate.ref) !== refKey(expected.alternate.ref) ||
+          link.verifiedAtMs !== expected.verifiedAtMs),
+      })));
+    },
 
     async setSaved(ref: SavedRef, saved: boolean) {
       if (typeof saved !== 'boolean' || !ref || !isProvider(ref.provider) || !validSavedKind(ref.kind) ||

@@ -4,7 +4,9 @@
  * Docs: https://lrclib.net/docs
  */
 
-import { getJioSaavnLyrics, isJioSaavnTrack } from './jiosaavn/jiosaavn';
+import { isJioSaavnTrack } from './jiosaavn/jiosaavn';
+import { songIdentityKeys } from '@/lib/utils/songIdentity';
+import type { Lyrics, Result } from './music/domain';
 import { LRCLIB_BASE_URL } from '@/utils/constants';
 import type { LyricLine, LRCLibResponse, LyricsData } from '@/types/lyrics';
 
@@ -49,14 +51,17 @@ export async function getLyrics(
     duration?: number | null,
     trackId?: string,
     signal: AbortSignal = new AbortController().signal,
+    providerLyrics?: (trackId: string, signal: AbortSignal) => Promise<Result<Lyrics>>,
 ): Promise<LyricsData> {
     const lrclib = await getLRCLibLyrics(trackName, artistName, albumName, duration, signal);
     signal.throwIfAborted();
-    if (lrclib.synced?.length || lrclib.instrumental || !trackId || !isJioSaavnTrack(trackId)) return lrclib;
+    if (lrclib.synced?.length || lrclib.instrumental || !trackId || !isJioSaavnTrack(trackId) || !providerLyrics) return lrclib;
 
-    const lyrics = await getJioSaavnLyrics(trackId, signal, { allowNative: true }).catch(() => null);
+    const lyrics = await providerLyrics(trackId, signal);
     signal.throwIfAborted();
-    return lyrics ? { synced: null, unsynced: lyrics.lyrics, instrumental: false, source: 'jiosaavn', copyright: lyrics.copyright } : lrclib;
+    return lyrics.ok ? {
+        synced: null, unsynced: lyrics.data.text, instrumental: false, source: 'jiosaavn', copyright: lyrics.data.copyright,
+    } : lrclib;
 }
 
 async function getLRCLibLyrics(
@@ -76,18 +81,23 @@ async function getLRCLibLyrics(
         if (duration) params.set('duration', String(Math.round(duration)));
 
         const res = await fetch(`${LRCLIB_BASE_URL}/api/get?${params.toString()}`, { signal });
-        if (res.ok) return transformResponse(await res.json());
+        if (res.ok) {
+            const exact: unknown = await res.json();
+            if (matchesRecording(exact, trackName, artistName, duration)) return transformResponse(exact);
+        }
     } catch {
         signal.throwIfAborted();
     }
 
-    return searchAndGetLyrics(trackName, artistName, signal);
+    return searchAndGetLyrics(trackName, artistName, duration, signal);
 }
 
 /**
  * Fallback: search LRCLIB for lyrics when exact match fails.
  */
-async function searchAndGetLyrics(trackName: string, artistName: string, signal: AbortSignal): Promise<LyricsData> {
+async function searchAndGetLyrics(
+    trackName: string, artistName: string, duration: number | null | undefined, signal: AbortSignal,
+): Promise<LyricsData> {
     try {
         const query = `${trackName} ${artistName}`;
         const res = await fetch(
@@ -98,19 +108,28 @@ async function searchAndGetLyrics(trackName: string, artistName: string, signal:
             return emptyLyrics();
         }
 
-        const results: LRCLibResponse[] = await res.json();
-
-        if (!results || results.length === 0) {
-            return emptyLyrics();
-        }
-
-        // Pick the best match — prefer one with synced lyrics
-        const withSynced = results.find(r => r.syncedLyrics);
-        const best = withSynced || results[0];
-        return transformResponse(best);
+        const results: unknown = await res.json();
+        const matches = Array.isArray(results)
+            ? results.filter(candidate => matchesRecording(candidate, trackName, artistName, duration))
+            : [];
+        const best = matches.find(candidate => candidate.syncedLyrics) ?? matches[0];
+        return best ? transformResponse(best) : emptyLyrics();
     } catch {
         return emptyLyrics();
     }
+}
+
+function matchesRecording(
+    candidate: unknown, title: string, artist: string, duration: number | null | undefined,
+): candidate is LRCLibResponse {
+    if (!candidate || typeof candidate !== 'object') return false;
+    const row = candidate as Partial<LRCLibResponse>;
+    if (typeof row.trackName !== 'string' || typeof row.artistName !== 'string' ||
+        typeof row.instrumental !== 'boolean' || !(row.syncedLyrics === null || typeof row.syncedLyrics === 'string') ||
+        !(row.plainLyrics === null || typeof row.plainLyrics === 'string')) return false;
+    if (duration && (!Number.isFinite(row.duration) || Math.abs(duration - row.duration!) > 15)) return false;
+    const target = new Set(songIdentityKeys(title, artist));
+    return songIdentityKeys(row.trackName, row.artistName).some(key => target.has(key));
 }
 
 function transformResponse(data: LRCLibResponse): LyricsData {

@@ -21,13 +21,15 @@ export interface PlaylistMetadata {
   name: string;
   img: string;
   count: number | null;
+  author?: string;
 }
 
-export function boundedPlaylistMetadata(name: string, img: string, count: number | null): PlaylistMetadata {
+export function boundedPlaylistMetadata(name: string, img: string, count: number | null, author?: string): PlaylistMetadata {
   return {
     name: name.trim().slice(0, 250) || 'Unknown Playlist',
     img: validArtwork(img) ? img : '',
     count,
+    ...(author?.trim() && { author: author.trim().slice(0, 250) }),
   };
 }
 
@@ -38,9 +40,9 @@ function validArtwork(value: unknown): value is string {
 
 function validPlaylistMetadata(value: unknown): value is PlaylistMetadata {
   if (typeof value !== 'object' || value === null) return false;
-  const { name, img, count } = value as Record<string, unknown>;
+  const { name, img, count, author } = value as Record<string, unknown>;
   return typeof name === 'string' && name.trim().length > 0 && name.length <= 250 &&
-    validArtwork(img) && (count === null || (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0));
+    validArtwork(img) && (author === undefined || (typeof author === 'string' && author.length <= 250)) && (count === null || (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0));
 }
 
 interface Cursor {

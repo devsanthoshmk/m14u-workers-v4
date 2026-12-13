@@ -1,3 +1,4 @@
+import { getCharts } from './youtube/getCharts.js';
 import { getSong } from './youtube/getSong.js';
 import { getMusicPage, parseMusicPageRequest } from './youtube/getMusicPage.js';
 import getAlbum from './youtube/getAlbum.js';
@@ -73,6 +74,11 @@ const CATALOG_ROUTES = new Map<string, CatalogRouteHandler>([
     const song = await getSong(budget, requireYouTubeId(searchParams));
     if (!song) throw new TrackNotFound();
     return song;
+  }],
+  ['music/charts', ({ searchParams, budget }) => {
+    const region = searchParams.get('region') ?? 'ZZ';
+    if (!/^[A-Z]{2}$/.test(region)) throw new InvalidCatalogRequest('Invalid chart region');
+    return getCharts(budget, region);
   }],
   ['music/search', youtubePage('search')],
   ['music/playlist', youtubePage('playlist')],

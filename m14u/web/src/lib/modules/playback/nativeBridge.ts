@@ -211,8 +211,10 @@ export function createNativePlaybackBridge(
 
         const previousQueueId = state.queue[state.queueIndex]?.queueId;
         const shouldPrimeLookahead = !nativeLoaded || previousQueueId !== snapshot.queueId;
-        if (!snapshot.error && snapshot.position > 0) {
-            failover.markStarted(snapshot.queueId);
+        if (snapshot.error) {
+            failover.markFailed(snapshot.queueId, state.queue[queueIndex].song);
+        } else if (snapshot.position > 0) {
+            failover.markStarted(snapshot.queueId, state.queue[queueIndex].song);
         }
 
         if (

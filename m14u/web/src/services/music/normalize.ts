@@ -83,12 +83,29 @@ export function normalizeEntity<K extends Kind>(
         language: text(item.language)?.toLowerCase() ?? null,
         releaseDate: text(item.releaseDate),
         label: display(item.label, decode),
+        ...(provider === 'open-audio' && {
+          licenseLabel: text(item.licenseLabel) ?? undefined,
+          licenseUrl: https(item.licenseUrl) ?? undefined,
+        }),
       };
       break;
     }
-    case 'album': entity = { ...entityBase('album'), description, tracks, artists: artistCredits(item, provider, decode) }; break;
-    case 'playlist': entity = { ...entityBase('playlist'), description, tracks }; break;
-    case 'artist': entity = { ...entityBase('artist'), description }; break;
+    case 'album': {
+      const year = text(item.year);
+      entity = { ...entityBase('album'), description, tracks, artists: artistCredits(item, provider, decode), ...(year && { year }) };
+      break;
+    }
+    case 'playlist': {
+      const author = display(item.author, decode);
+      entity = { ...entityBase('playlist'), description, tracks, ...(author && { author }) };
+      break;
+    }
+    case 'artist': entity = {
+      ...entityBase('artist'), description, ...(tracks && { tracks }),
+      ...(Array.isArray(item.albums) && {
+        albums: item.albums.map(album => normalizeEntity(provider, 'album', album, decode)).filter(album => album !== null),
+      }),
+    }; break;
   }
   // The same kind supplies the discriminant, reference and switch branch.
   return entity as Entities[K];

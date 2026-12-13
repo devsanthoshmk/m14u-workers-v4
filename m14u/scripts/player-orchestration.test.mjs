@@ -1178,23 +1178,26 @@ test('F3 jiosaavn-fallback mode routes search.ts to JioSaavn and restores catalo
         if (url.includes('/api/search-suggestions')) {
             return Response.json(['alan walker faded']);
         }
-        return Response.json([
-            { id: 'pIWaVJPl0-c', title: 'Faded', author: 'Alan Walker', type: 'song' },
-        ]);
+        const songs = [{ id: 'pIWaVJPl0-c', title: 'Faded', author: 'Alan Walker', type: 'song' }];
+        return url.includes('/api/music/search')
+            ? Response.json({ items: songs, nextCursor: null, completeness: 'complete' })
+            : Response.json(songs);
     });
 
+    let routeCheck = 0;
     const assertYouTubeRouting = async () => {
         requestedUrls.length = 0;
-        const results = await searchWithResults('alan walker', 'song');
-        const suggestions = await getSuggestionsWithResults('alan walker');
+        const query = `alan walker ${routeCheck++}`;
+        const results = await searchWithResults(query, 'song');
+        const suggestions = await getSuggestionsWithResults(query);
         assert.equal(results?.[0].id, 'pIWaVJPl0-c');
         assert.deepEqual(suggestions, ['alan walker faded']);
         const [searchUrl, suggestionsUrl] = requestedUrls.map(url => new URL(url, 'https://example.test'));
         assert.equal(requestedUrls.length, 2);
-        assert.equal(searchUrl.pathname, '/api/search');
-        assert.deepEqual(Object.fromEntries(searchUrl.searchParams), { q: 'alan walker', catalog: 'youtube', f: 'song' });
+        assert.equal(searchUrl.pathname, '/api/music/search');
+        assert.deepEqual(Object.fromEntries(searchUrl.searchParams), { q: query, f: 'song', hl: 'en', gl: 'US' });
         assert.equal(suggestionsUrl.pathname, '/api/search-suggestions');
-        assert.deepEqual(Object.fromEntries(suggestionsUrl.searchParams), { q: 'alan walker', music: 'true', catalog: 'youtube' });
+        assert.deepEqual(Object.fromEntries(suggestionsUrl.searchParams), { q: query, music: 'true', catalog: 'youtube' });
     };
     await assertYouTubeRouting();
     requestedUrls.length = 0;
@@ -1257,9 +1260,9 @@ test('F3 jiosaavn-fallback mode routes search.ts to JioSaavn and restores catalo
     const previousProbeCalls = probeCalls;
     try {
         // Suggestions alone must start recovery; search must still use Saavn during that probe.
-        const suggestions = await getSuggestionsWithResults('kesariya');
+        const suggestions = await getSuggestionsWithResults('kesariya live');
         assert.equal(probeCalls, previousProbeCalls + 1);
-        const results = await searchWithResults('kesariya');
+        const results = await searchWithResults('kesariya live');
         assert.equal(probeCalls, previousProbeCalls + 1);
         assert.equal(useSaavnFallbackStore.getState().probing, true);
         assert.equal(useSaavnFallbackStore.getState().mode, 'jiosaavn-fallback');

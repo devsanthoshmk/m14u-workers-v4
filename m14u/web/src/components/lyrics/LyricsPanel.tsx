@@ -14,7 +14,7 @@ import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { Loader2, MicOff, X } from 'lucide-react';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUIStore } from '@/stores/uiStore';
-import { getLyrics } from '@/services/lyrics';
+import { appMusic } from '@/services/music/appCollections';
 import type { LyricsData } from '@/types/lyrics';
 import { cn } from '@/lib/utils';
 import { trackDurationSeconds } from '@/utils/trackMetadata';
@@ -84,7 +84,7 @@ function TrackLyrics({ embedded = false, onClose, onUnavailable, trackId, title,
         let active = true;
         const controller = new AbortController();
 
-        getLyrics(title, artist, album, duration, trackId, controller.signal)
+        appMusic.lyrics(title, artist, album, duration, trackId, controller.signal)
             .then(data => { if (active) setLyrics(data); })
             .catch(() => { if (active) setLyricsError('Could not load lyrics'); })
             .finally(() => { if (active) setIsLoading(false); });

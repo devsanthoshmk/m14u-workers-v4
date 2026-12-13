@@ -6,6 +6,10 @@ Use a code comment to explain a constraint that is not apparent from the impleme
 
 Keep session exports, signing material, and private provider credentials out of Git and generated client bundles. The audit removed `cookies-youtube-com.txt` from the working tree and added it to `.gitignore`. Past commits still contain the export. Revoke any sessions it contained at the provider and coordinate history cleanup with repository owners.
 
+## Catalog changes
+
+Use the [gateway extension workflow](MUSIC-GATEWAY-PLAN.md#adding-a-retrieval-route-or-explore-action) for a new catalog retrieval route, provider capability, or Explore action. It gives implementers and independent reviewers the same entry point, fallback contract, and failure cases.
+
 ## Open findings
 
 - **Playback readability:** `NowPlayingPage.tsx` and `playerStore.ts` still combine several responsibilities. Separate behavior into testable units as it changes; first pin down the artwork fallback order across the page, player bar, and native media metadata.

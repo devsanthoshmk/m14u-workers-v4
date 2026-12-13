@@ -429,6 +429,87 @@ test('half-open probe is single-flight, backs off 3m -> 6m -> 10m, and retryYouT
     assert.equal(store().sessionRestoredNotice, 'YouTube playback restored');
 });
 
+test('gateway reuses the primary JioSaavn client during an Android outage and restores YouTube', async t => {
+    let native = false;
+    let now = 60_000;
+    let resolverUnavailable = true;
+    const resolverUrl = 'https://resolver.test/native';
+    const calls = [];
+    const song = makeCandidate({ id: 'aaaaaaa0001' });
+    let counter = 0;
+
+    t.mock.method(Capacitor, 'isNativePlatform', () => native);
+    t.mock.method(globalThis, 'fetch', async input => {
+        const url = new URL(input, 'https://catalog.test');
+        calls.push([url.pathname, url.searchParams.get('pagination')]);
+        if (url.origin === 'https://resolver.test') {
+            return new Response(null, { status: resolverUnavailable ? 503 : 200 });
+        }
+        if (url.pathname === '/api/music/search') {
+            return Response.json({
+                items: [{ id: song.id, title: song.title, author: song.author }],
+                nextCursor: null, completeness: 'complete',
+            });
+        }
+        assert.equal(url.pathname, '/api/search/songs');
+        return Response.json({
+            success: true,
+            data: { results: [{ id: 'abc123', name: song.title, duration: song.durationSec,
+                artists: { primary: [{ id: 'artist', name: song.author }] } }] },
+            meta: { entitiesDecoded: true, pagination: { hasMore: false, total: 1 } },
+        });
+    });
+    configureSaavnFallbackForTest({
+        now: () => now,
+        isNative: () => native,
+        isOnline: () => true,
+        isHidden: () => false,
+        probeYouTubeHealth: async signal => {
+            const response = await fetch(resolverUrl, { signal });
+            if (!response.ok) throw new Error(`Native media endpoint returned ${response.status}`);
+        },
+    });
+    const { getAppMusicGateway } = await server.ssrLoadModule('/web/src/services/music/appCollections.ts');
+    const { resolveAndRecordYouTubeFallback } = await server.ssrLoadModule('/web/src/lib/modules/playback/failover.ts');
+    const primary = getAppMusicGateway();
+    assert.equal(primary.provider, 'jiosaavn');
+    native = true;
+    const assertSearch = async provider => {
+        const result = await getAppMusicGateway().search({ kind: 'song', query: `Routing probe ${counter++}` });
+        assert.equal(result.ok, true, JSON.stringify(result));
+        assert.equal(result.data.items[0].entity.ref.provider, provider);
+    };
+    const failPlayback = async id => {
+        const signal = new AbortController().signal;
+        const denied = await fetch(resolverUrl, { signal });
+        assert.equal(denied.status, 503);
+        return resolveAndRecordYouTubeFallback({
+            song: { ...song, id }, error: new Error(`Native media endpoint returned ${denied.status}`),
+            signal, isStale: () => false,
+        });
+    };
+
+    await assertSearch('youtube');
+    const first = await failPlayback(song.id);
+    assert.equal(first.match?.matchedTrack.id, 'jiosaavn:abc123');
+    assert.equal(useSaavnFallbackStore.getState().mode, 'youtube');
+    await assertSearch('youtube');
+    await failPlayback('aaaaaaa0002');
+    await failPlayback('aaaaaaa0003');
+    assert.equal(useSaavnFallbackStore.getState().mode, 'jiosaavn-fallback');
+    assert.equal(getAppMusicGateway(), primary);
+    await assertSearch('jiosaavn');
+    assert.deepEqual(calls.at(-1), ['/api/search/songs', 'gateway-v1']);
+
+    now += BACKOFF_STEPS_MS[0] + 1;
+    resolverUnavailable = false;
+    await useSaavnFallbackStore.getState().maybeProbeRecovery();
+    assert.equal(useSaavnFallbackStore.getState().mode, 'youtube');
+    await assertSearch('youtube');
+    assert.equal(song.id, 'aaaaaaa0001');
+    assert.equal(storageMap.has('m14u-web-catalog'), false);
+});
+
 test('C2: mid-probe reset() and setEnabled(false) abort probe, prevent stale commits, and preserve single-flight', async () => {
     let nowMs = 2_000_000;
     const probeSignals = [];

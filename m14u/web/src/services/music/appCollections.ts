@@ -1,13 +1,21 @@
+import { createCatalogSearchClient } from '@/services/catalog/search';
+import { getLyrics } from '@/services/lyrics';
 import { resolveCatalogSearchRoute } from '@/services/catalog/policy';
-import { getJioSaavnBrowseDiscovery } from '@/services/homeDiscovery';
+import {
+  getAndroidRecommendations, getJioSaavnBrowseDiscovery, getJioSaavnForYou, getJioSaavnGlobalTop,
+  getJioSaavnShelves, getOpenAudioFeatured,
+} from '@/services/homeDiscovery';
 import { generateId } from '@/utils/format';
 import { useListeningPreferences } from '@/stores/listeningPreferences';
-import { appMusicOrigins } from './appAdapters';
+import { appMusicOrigins, appSongRef } from './appAdapters';
+import { createAppMusicLists } from './appLists';
 import { entityArtwork } from './artwork';
 import { createMusicCollections, type PresentedEntity } from './collections';
-import { androidMusicPolicy, createHttpMusicGateway, jsonFetchTransport, webMusicPolicy } from './composition';
+import { androidMusicPolicy, createHttpMusicProviders, jsonFetchTransport, webMusicPolicy } from './composition';
 import { fail, ok, type Result } from './domain';
 import { createIndexedDbLibrary } from './indexedDb';
+import { createMusicGateway } from './gateway';
+import { createMusicDiscovery } from './discovery';
 import { normalizeEntity } from './normalize';
 
 const repository = createIndexedDbLibrary({ open: (name, version) => globalThis.indexedDB.open(name, version) });
@@ -27,23 +35,46 @@ async function notifyLibraryChange<T extends Result<unknown>>(request: Promise<T
   return result;
 }
 
-function collectionsFor(policy: typeof webMusicPolicy) {
-  const collections = createMusicCollections(createHttpMusicGateway({
-    policy,
-    repository,
-    origins: appMusicOrigins(),
-    transport: jsonFetchTransport((url, options) => globalThis.fetch(url, options)),
-    cache: {},
-  }), generateId);
+const providers = createHttpMusicProviders({
+  origins: appMusicOrigins(),
+  transport: jsonFetchTransport((url, options) => globalThis.fetch(url, options)),
+  cache: {},
+});
+
+const openAudioPolicy = {
+  defaultProvider: 'open-audio',
+  metadataProviders: ['open-audio'],
+  playbackProviders: ['open-audio'],
+} as const;
+
+function musicFor(policy: typeof webMusicPolicy) {
+  const gateway = createMusicGateway({ policy, providers, repository });
+  const collections = createMusicCollections(gateway, generateId);
+  const discovery = createMusicDiscovery(gateway, policy.defaultProvider === 'jiosaavn' ? loadBrowse : undefined);
   return {
+    ...gateway,
     ...collections,
+    searchEntities: gateway.search,
+    ...discovery,
+    provider: policy.defaultProvider,
+    searchSongs: (query: string, signal: AbortSignal) => gateway.search({ kind: 'song', query }, { signal }),
+    chartPlaylists: (region?: string, signal?: AbortSignal) => gateway.chartPlaylists(region, { signal }),
     importInto: (...args: Parameters<typeof collections.importInto>) => notifyLibraryChange(collections.importInto(...args)),
   };
 }
 
-const webCollections = collectionsFor(webMusicPolicy);
-const androidCollections = collectionsFor(androidMusicPolicy);
-const unsupportedCollections = collectionsFor({ ...webMusicPolicy, metadataProviders: [] });
+const jiosaavn = musicFor(webMusicPolicy);
+const youtube = musicFor(androidMusicPolicy);
+const openAudio = musicFor(openAudioPolicy);
+/** Explicitly selected alternate used by the existing Android row fallback. */
+export const appAndroidRecordingLinks = {
+  get: jiosaavn.library.getRecordingLink,
+  record: jiosaavn.library.recordLink,
+  remove: jiosaavn.library.removeRecordingLink,
+  getSong: jiosaavn.getSong,
+  search: jiosaavn.searchSongs,
+};
+
 const libraryUpdates = {
   revision: () => libraryRevision,
   subscribe(listener: () => void) {
@@ -54,29 +85,59 @@ const libraryUpdates = {
 
 export const appUserPlaylists = {
   ...libraryUpdates,
-  list: unsupportedCollections.userPlaylists,
-  create: (name: string) => notifyLibraryChange(unsupportedCollections.createPlaylist(name)),
-  edit: (...args: Parameters<typeof unsupportedCollections.editPlaylist>) => notifyLibraryChange(unsupportedCollections.editPlaylist(...args)),
+  list: openAudio.userPlaylists,
+  create: (name: string) => notifyLibraryChange(openAudio.createPlaylist(name)),
+  edit: (...args: Parameters<typeof openAudio.editPlaylist>) => notifyLibraryChange(openAudio.editPlaylist(...args)),
 };
 
 export const appSavedLibrary = {
   ...libraryUpdates,
-  read: unsupportedCollections.readSavedLibrary,
-  setSaved: (...args: Parameters<typeof unsupportedCollections.setSaved>) => notifyLibraryChange(unsupportedCollections.setSaved(...args)),
-  hydrate: (...args: Parameters<typeof unsupportedCollections.hydrateSaved>) => getAppMusicCollections().hydrateSaved(...args),
+  read: openAudio.readSavedLibrary,
+  setSaved: (...args: Parameters<typeof openAudio.setSaved>) => notifyLibraryChange(openAudio.setSaved(...args)),
+  hydrate: (...args: Parameters<typeof openAudio.hydrateSaved>) => getAppMusicCollections().hydrateSaved(...args),
 };
 
-/** Capture the selected catalog for a single operation, including its continuation traversal. */
-export function getAppMusicCollections() {
+function captureCatalog() {
   const route = resolveCatalogSearchRoute();
-  if (route.kind === 'android-jiosaavn-fallback') {
-    route.triggerRecoveryProbe();
-    return webCollections;
-  }
-  if (route.kind === 'android-youtube') return androidCollections;
-  if (route.kind === 'web-jiosaavn') return webCollections;
-  return unsupportedCollections;
+  if (route.kind === 'android-jiosaavn-fallback') route.triggerRecoveryProbe();
+  const music = route.kind === 'android-youtube' ? youtube : route.kind === 'web-open-audio' ? openAudio : jiosaavn;
+  return { route: route.kind, music };
 }
+
+/** Capture the selected catalog for an operation and its continuation. */
+export function getAppMusicGateway() {
+  return captureCatalog().music;
+}
+
+export const getAppMusicCollections = getAppMusicGateway;
+
+const explore = createCatalogSearchClient(() => {
+  const { route, music } = captureCatalog();
+  return { route, gateway: { search: music.searchEntities, searchBlended: music.searchBlended, suggest: music.suggest } };
+});
+
+/** Application entry points for current screens and the typed collection API. */
+export const appMusic = {
+  collections: getAppMusicGateway,
+  explore: explore.search,
+  suggest: explore.suggest,
+  lists: createAppMusicLists(youtube, jiosaavn),
+  lyrics: (
+    title: string, artist: string, album?: string, duration?: number | null, id?: string, signal?: AbortSignal,
+  ) => getLyrics(title, artist, album, duration, id, signal, (trackId, requestSignal) => {
+    const ref = appSongRef(trackId);
+    return ref?.provider === 'jiosaavn'
+      ? jiosaavn.getLyrics(ref, { signal: requestSignal })
+      : Promise.resolve(fail('unsupported', 'Provider lyrics are unavailable'));
+  }),
+  home: {
+    recommendations: getAndroidRecommendations,
+    featuredAudio: getOpenAudioFeatured,
+    languageShelves: getJioSaavnShelves,
+    topTracks: getJioSaavnGlobalTop,
+    personalized: getJioSaavnForYou,
+  },
+};
 
 type BrowsePlaylist = PresentedEntity<'playlist'>;
 interface BrowseCategory {
@@ -99,17 +160,35 @@ function browsePlaylists(items: unknown[]): BrowsePlaylist[] {
   });
 }
 
-/** Project the same rollout-gated browse lanes as Home without additional track requests. */
 export async function getHomeBrowseCollections(
   languages?: string | string[],
   signal?: AbortSignal,
 ): Promise<Result<HomeBrowseCollections>> {
+  const gateway = getAppMusicGateway();
   if (signal?.aborted) return fail('cancelled', 'Home browse cancelled');
-  if (resolveCatalogSearchRoute().kind !== 'web-jiosaavn') {
-    return fail('unsupported', 'Home browse collections require the JioSaavn website catalog');
+  if (gateway.provider === 'youtube') {
+    const charts = await gateway.chartPlaylists(undefined, signal);
+    if (!charts.ok) return charts;
+    return ok({
+      languages: [],
+      charts: charts.data.items.map(entity => ({ entity, cover: entityArtwork(entity) })),
+      featuredPlaylists: [],
+      moods: [],
+      genres: [],
+    }, charts.warnings);
   }
-  const input = languages ?? useListeningPreferences.getState().languages;
-  const browse = await getJioSaavnBrowseDiscovery(input, signal);
+  if (gateway.provider !== 'jiosaavn') {
+    return fail('unsupported', 'Home browse collections are unavailable for this catalog');
+  }
+  return loadBrowse(languages ?? useListeningPreferences.getState().languages, signal);
+}
+
+async function loadBrowse(
+  languages: string | string[],
+  signal?: AbortSignal,
+): Promise<Result<HomeBrowseCollections>> {
+  if (signal?.aborted) return fail('cancelled', 'Home browse cancelled');
+  const browse = await getJioSaavnBrowseDiscovery(languages, signal, { allowNative: true });
   if (signal?.aborted) return fail('cancelled', 'Home browse cancelled');
   if (!browse.ok) return fail('unavailable', 'JioSaavn Home browse unavailable');
   const categories = (modules: typeof browse.moods) => modules.map(module => ({

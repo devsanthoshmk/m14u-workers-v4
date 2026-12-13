@@ -1,12 +1,38 @@
-import { fail, ok, type Entities, type Page, type Kind, type Ref, type Result } from './domain';
-import { createHttpProvider, normalizePage, unpaged, youtubePage, type HttpProviderOptions } from './http';
-import { normalizeEntity, row } from './normalize';
+import type { CatalogSearchItem } from '@/services/catalog/types';
+import { fail, ok, validId, type Entities, type Page, type Kind, type Ref, type Result } from './domain';
+import { createHttpProvider, normalizePage, parseSuggestions, unpaged, youtubePage, type HttpProviderOptions } from './http';
+import { normalizeEntity, row, text } from './normalize';
 import type { MusicLocale, MusicProvider, PageRequest, Query } from './ports';
 
 const localeQuery = (locale?: MusicLocale) => ({
   hl: locale?.language ?? 'en',
   gl: locale?.region ?? 'US',
 });
+
+function blendedItem(value: unknown): CatalogSearchItem | null {
+  const item = row(value);
+  const { id, type } = item;
+  if (type === 'song' || type === 'video') {
+    const title = text(item.title);
+    if (!title || !validId('youtube', 'song', id)) return null;
+    return {
+      id, title, type, author: text(item.author) ?? '', authorId: text(item.authorId) ?? '',
+      duration: text(item.duration) ?? '', subtext: text(item.subtext) ?? undefined,
+      albumId: text(item.albumId) ?? undefined, img: text(item.img) ?? undefined,
+    };
+  }
+  if (type === 'album' || type === 'artist' || type === 'playlist' || type === 'channel') {
+    const name = text(item.name);
+    if (!name || !validId('youtube', 'artist', id)) return null;
+    return {
+      id, name, type, img: text(item.img) ?? '', author: text(item.author) ?? undefined,
+      playlistId: text(item.playlistId) ?? undefined, year: text(item.year) ?? undefined,
+      description: text(item.description) ?? undefined, videoCount: text(item.videoCount) ?? undefined,
+      subscribers: text(item.subscribers) ?? undefined,
+    };
+  }
+  return null;
+}
 
 export function createYouTubeMusicProvider(options: HttpProviderOptions): MusicProvider {
   const get = createHttpProvider(options);
@@ -23,6 +49,19 @@ export function createYouTubeMusicProvider(options: HttpProviderOptions): MusicP
     search(request, signal) {
       const query = { ...localeQuery(request.locale), q: request.query, f: request.kind };
       return getPage('music/search', request.kind, query, request, signal);
+    },
+
+    searchBlended(query, filter, signal) {
+      return get('search', { q: query, catalog: 'youtube', f: filter === 'all' ? undefined : filter }, signal, payload => {
+        if (!Array.isArray(payload)) return fail('invalid-response', 'Invalid YouTube search response');
+        const items = payload.flatMap(item => blendedItem(item) ?? []);
+        if (payload.length && !items.length) return fail('invalid-response', 'YouTube search contains no valid rows');
+        return ok(items, items.length === payload.length ? [] : ['rows-omitted']);
+      });
+    },
+
+    suggest(query, signal) {
+      return get('search-suggestions', { q: query, music: 'true', catalog: 'youtube' }, signal, parseSuggestions);
     },
 
     async details<K extends Kind>(ref: Ref<K>, page: PageRequest, signal: AbortSignal): Promise<Result<Entities[K]>> {
@@ -42,7 +81,7 @@ export function createYouTubeMusicProvider(options: HttpProviderOptions): MusicP
       return get<Entities[K]>(path, { id: ref.id, trackContract: ref.kind === 'album' ? 'gateway-v1' : undefined }, signal, (payload, scope) => {
         const data = row(payload);
         if (data.id !== ref.id) return fail('invalid-response', 'Invalid YouTube entity response');
-        const tracks = ref.kind === 'album' && Array.isArray(data.items)
+        const tracks = (ref.kind === 'album' || ref.kind === 'artist') && Array.isArray(data.items)
           ? normalizePage('youtube', 'song', {
               ...unpaged(data.items), rowsOmitted: data.tracksRowsOmitted === true, completeness: data.tracksComplete === true ? 'complete' : 'unknown',
             }, scope, undefined, { preserveOccurrences: true })
@@ -54,8 +93,47 @@ export function createYouTubeMusicProvider(options: HttpProviderOptions): MusicP
       });
     },
 
+    channel(ref, signal) {
+      return get('channel', { id: ref.id }, signal, (payload, scope) => {
+        const data = row(payload);
+        if (data.id !== ref.id || typeof data.name !== 'string' || !Array.isArray(data.items)) {
+          return fail('invalid-response', 'Invalid YouTube channel response');
+        }
+        const videos = normalizePage('youtube', 'song', unpaged(data.items), scope);
+        if (!videos.ok) return videos;
+        return ok({
+          ref, name: data.name, artwork: typeof data.img === 'string' ? data.img : null, videos: videos.data.items,
+        }, videos.warnings);
+      });
+    },
+
+    gallery(refs, signal) {
+      return get('gallery', { id: refs.map(ref => ref.id).join(',') }, signal, payload => {
+        const data = row(payload);
+        const { userArtists, relatedArtists, relatedPlaylists } = data;
+        if (!Array.isArray(userArtists) || !Array.isArray(relatedArtists) || !Array.isArray(relatedPlaylists)) {
+          return fail('invalid-response', 'Invalid YouTube gallery response');
+        }
+        const normalize = <K extends 'artist' | 'playlist'>(kind: K, items: unknown[]) =>
+          items.map(item => normalizeEntity('youtube', kind, item)).filter(item => item !== null);
+        return ok({
+          userArtists: normalize('artist', userArtists),
+          relatedArtists: normalize('artist', relatedArtists),
+          relatedPlaylists: normalize('playlist', relatedPlaylists),
+        });
+      });
+    },
+
     artistSongs(ref, page, signal) {
       return getPage('music/artist-songs', 'song', { ...localeQuery(page.locale), id: ref.id }, page, signal);
+    },
+
+    chartPlaylists(region, signal) {
+      return get('music/charts', { region }, signal, (payload, scope) => {
+        const data = row(payload);
+        if (data.region !== region || !Array.isArray(data.playlists)) return fail('invalid-response', 'Invalid chart response');
+        return normalizePage('youtube', 'playlist', unpaged(data.playlists), scope);
+      });
     },
 
     recommend(ref, signal) {

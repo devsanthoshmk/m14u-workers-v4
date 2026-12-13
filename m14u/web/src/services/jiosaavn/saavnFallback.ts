@@ -3,9 +3,12 @@ import { getNativeCapabilities, isNative } from '@/lib/utils/platform';
 import NativePlayback from '@/plugins/NativePlayback';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
 import type { TrackItem } from '@/types/music';
-import { isJioSaavnTrack, jioSaavnAudioUrl, searchJioSaavn } from './jiosaavn';
+import { isJioSaavnTrack, jioSaavnAudioUrl, type searchJioSaavn as legacySearchJioSaavn } from './jiosaavn';
 import { cleanArtistName } from './saavnDiscovery';
 import { normalizeSongText } from '@/lib/utils/songIdentity';
+import { appSongRef, toPlayerTrack } from '@/services/music/appAdapters';
+import { normalizeEntity } from '@/services/music/normalize';
+import { withDeadline } from '@/services/music/deadline';
 
 export const FAILURE_THRESHOLD = 3;
 export const WINDOW_MS = 5 * 60_000;
@@ -57,7 +60,7 @@ export interface SaavnFallbackDeps {
     isNative: () => boolean;
     isOnline: () => boolean;
     isHidden: () => boolean;
-    searchJioSaavn: typeof searchJioSaavn;
+    searchJioSaavn: typeof legacySearchJioSaavn;
     jioSaavnAudioUrl: typeof jioSaavnAudioUrl;
     probeYouTubeHealth: (signal: AbortSignal) => Promise<void>;
 }
@@ -156,6 +159,7 @@ export function findConfidentSaavnMatch(seed: FallbackTrackSeed, candidates: Tra
     const rawNormSeedTitle = normalizeSongText(seed.title);
 
     let best: { track: TrackItem; score: number } | null = null;
+    let ambiguous = false;
 
     for (const candidate of candidates) {
         if (!candidate || !isJioSaavnTrack(candidate.id) || !candidate.title?.trim() || !candidate.author?.trim()) {
@@ -190,10 +194,13 @@ export function findConfidentSaavnMatch(seed: FallbackTrackSeed, candidates: Tra
 
         if (!best || score > best.score) {
             best = { track: candidate, score };
+            ambiguous = false;
+        } else if (score === best.score && candidate.id !== best.track.id) {
+            ambiguous = true;
         }
     }
 
-    return best ? best.track : null;
+    return best && !ambiguous ? best.track : null;
 }
 
 function readEnabledPreference(): boolean {
@@ -325,7 +332,12 @@ const defaultDeps: SaavnFallbackDeps = {
     isNative: () => isNative(),
     isOnline: () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),
     isHidden: () => (typeof document === 'undefined' ? false : document.hidden === true),
-    searchJioSaavn,
+    searchJioSaavn: async (query, signal) => {
+        const { appAndroidRecordingLinks } = await import('@/services/music/appCollections');
+        const result = await appAndroidRecordingLinks.search(query, signal);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.data.items.map(toPlayerTrack);
+    },
     jioSaavnAudioUrl,
     probeYouTubeHealth: defaultProbeYouTubeHealth,
 };
@@ -558,12 +570,22 @@ export const useSaavnFallbackStore = create<SaavnFallbackState>((set, get) => {
             const isCurrent = () => fallbackEpoch === currentEpoch && get().enabled;
 
             try {
-                const candidates = await deps.searchJioSaavn(query, combined.signal, undefined, { allowNative: true });
-                if (options?.signal?.aborted || !isCurrent()) return null;
-
-                set({ lastAlternateReachableAt: deps.now() });
-
-                const matchedTrack = findConfidentSaavnMatch(seed, candidates);
+                let matchedTrack: TrackItem | null = null;
+                const original = seed.id ? appSongRef(seed.id) : null;
+                if (original?.provider === 'youtube' && globalThis.indexedDB) {
+                    const saved = await withDeadline(combined.signal, 150, async () => {
+                        const { appAndroidRecordingLinks } = await import('@/services/music/appCollections');
+                        return appAndroidRecordingLinks.get(original, 'jiosaavn', deps.now());
+                    });
+                    if (saved.ok && saved.data) matchedTrack = findConfidentSaavnMatch(seed, [toPlayerTrack(saved.data.alternate)]);
+                }
+                if (combined.signal.aborted || !isCurrent()) return null;
+                if (!matchedTrack) {
+                    const candidates = await deps.searchJioSaavn(query, combined.signal, undefined, { allowNative: true });
+                    if (combined.signal.aborted || !isCurrent()) return null;
+                    set({ lastAlternateReachableAt: deps.now() });
+                    matchedTrack = findConfidentSaavnMatch(seed, candidates);
+                }
                 if (!matchedTrack) return null;
 
                 const streamUrl = deps.jioSaavnAudioUrl(matchedTrack.id, { allowNative: true });
@@ -624,3 +646,30 @@ export const useSaavnFallbackStore = create<SaavnFallbackState>((set, get) => {
         },
     };
 });
+
+/** Called by the existing generation-checked native playback snapshot handler. */
+export async function recordVerifiedFallbackPlayback(song: TrackItem, match: ResolvedTrackFallback) {
+    const original = appSongRef(song.id);
+    const alternateRef = appSongRef(match.matchedTrack.id);
+    if (original?.provider !== 'youtube' || alternateRef?.provider !== 'jiosaavn') return;
+    const alternate = normalizeEntity('jiosaavn', 'song', { ...match.matchedTrack, id: alternateRef.id });
+    if (!alternate) return;
+    const verifiedAtMs = deps.now();
+    useSaavnFallbackStore.setState({ lastAlternateReachableAt: verifiedAtMs });
+    if (!globalThis.indexedDB) return;
+    const { appAndroidRecordingLinks } = await import('@/services/music/appCollections');
+    await appAndroidRecordingLinks.record({ original, alternate, verifiedAtMs });
+}
+
+/** Recheck a failed alternate through metadata before removing its verified link. */
+export async function revalidateFailedFallbackPlayback(song: TrackItem, match: ResolvedTrackFallback) {
+    if (!globalThis.indexedDB || !deps.isOnline()) return;
+    const original = appSongRef(song.id);
+    const alternate = appSongRef(match.matchedTrack.id);
+    if (original?.provider !== 'youtube' || alternate?.provider !== 'jiosaavn') return;
+    const { appAndroidRecordingLinks } = await import('@/services/music/appCollections');
+    const link = await appAndroidRecordingLinks.get(original, 'jiosaavn', deps.now());
+    if (!link.ok || !link.data || link.data.alternate.ref.id !== alternate.id) return;
+    const detail = await appAndroidRecordingLinks.getSong(alternate);
+    if (!detail.ok && detail.error.code === 'not-found') await appAndroidRecordingLinks.remove(link.data);
+}

@@ -1,6 +1,6 @@
 import { fail, ok, type Kind, type Entities, type Page, type ErrorCode, type Provider, type Result, type Total, type Warning } from './domain';
 import { withDeadline } from './deadline';
-import { count, normalizeEntity, row } from './normalize';
+import { count, normalizeEntity, row, text } from './normalize';
 import type { MusicOrigin, MusicTransport, Query } from './ports';
 
 const MAX_TOKEN = 15_000;
@@ -136,4 +136,10 @@ export function normalizePage<K extends Kind>(
 
 export function unpaged(items: unknown[]): SourcePage {
   return { items, total: null, completeness: 'unknown', token: null };
+}
+
+export function parseSuggestions(payload: unknown): Result<string[]> {
+  if (!Array.isArray(payload)) return fail('invalid-response', 'Invalid music suggestions response');
+  const items = payload.flatMap(item => text(item) ?? []);
+  return payload.length && !items.length ? fail('invalid-response', 'Music suggestions contain no valid rows') : ok(items);
 }

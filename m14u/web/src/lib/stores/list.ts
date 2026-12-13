@@ -1,19 +1,10 @@
 import { create } from 'zustand';
-import type { TrackItem, YTListItem } from '@/types/music';
-import { catalogApi, type CatalogQueryParams } from '@/services/catalog/apiClient';
+import { appMusic } from '@/services/music/appCollections';
+import type { ListView } from '@/services/music/appLists';
+import type { Result } from '@/services/music/domain';
 
 interface ListState {
-  currentList: {
-    id: string;
-    name: string;
-    type: 'album' | 'artist' | 'playlist' | 'channel';
-    items: TrackItem[];
-    img?: string;
-    author?: string;
-    year?: string;
-    albums?: YTListItem[];
-    hasContinuation?: boolean;
-  } | null;
+  currentList: ListView | null;
   isLoading: boolean;
   error: string | null;
 
@@ -25,21 +16,12 @@ interface ListState {
   clearList: () => void;
 }
 
-type ListPayload = Pick<NonNullable<ListState['currentList']>, 'name' | 'img' | 'author' | 'year' | 'albums' | 'hasContinuation'> & {
-  items?: TrackItem[];
-  userArtists?: YTListItem[];
-  relatedArtists?: YTListItem[];
-  relatedPlaylists?: YTListItem[];
-};
-
 export const useListStore = create<ListState>((set) => {
   let activeRequest: AbortController | undefined;
 
   async function load(
-    kind: NonNullable<ListState['currentList']>['type'] | 'gallery',
-    path: string,
-    params: CatalogQueryParams | undefined,
-    toList: (data: ListPayload) => NonNullable<ListState['currentList']>,
+    kind: ListView['type'] | 'gallery',
+    retrieve: (signal: AbortSignal) => Promise<Result<ListView>>,
   ) {
     const previous = activeRequest;
     const request = new AbortController();
@@ -51,13 +33,13 @@ export const useListStore = create<ListState>((set) => {
 
     const failure = `Failed to load ${kind}`;
     try {
-      const data = await catalogApi.get<ListPayload>(path, {
-        params,
-        signal: request.signal,
-        errorMessage: failure,
-      });
+      const result = await retrieve(request.signal);
       if (activeRequest !== request) return;
-      set({ currentList: toList(data), isLoading: false });
+      if (result.ok) {
+        set({ currentList: result.data, isLoading: false });
+      } else {
+        set({ error: result.error.message, isLoading: false });
+      }
     } catch (err) {
       if (activeRequest !== request) return;
       set({ error: err instanceof Error ? err.message : failure, isLoading: false });
@@ -71,54 +53,11 @@ export const useListStore = create<ListState>((set) => {
     isLoading: false,
     error: null,
 
-    loadAlbum: (id) => load('album', 'album', { id }, (data) => ({
-      id,
-      name: data.name,
-      type: 'album',
-      items: data.items || [],
-      img: data.img,
-      author: data.author,
-      year: data.year,
-    })),
-
-    loadArtist: (id) => load('artist', 'artist', { id }, (data) => ({
-      id,
-      name: data.name,
-      type: 'artist',
-      items: data.items || [],
-      img: data.img,
-      albums: data.albums,
-    })),
-
-    loadPlaylist: (id, all) => load('playlist', 'playlist', all ? { id, all: 'true' } : { id }, (data) => ({
-      id,
-      name: data.name,
-      type: 'playlist',
-      items: data.items || [],
-      img: data.img,
-      author: data.author,
-      ...(typeof data.hasContinuation === 'boolean' ? { hasContinuation: data.hasContinuation } : {}),
-    })),
-
-    loadChannel: (id) => load('channel', 'channel', { id }, (data) => ({
-      id,
-      name: data.name,
-      type: 'channel',
-      items: data.items || [],
-      img: data.img,
-    })),
-
-    loadGallery: (ids) => load('gallery', `gallery?id=${ids.map(encodeURIComponent).join(',')}`, undefined, (data) => ({
-      id: 'gallery',
-      name: 'Your Library',
-      type: 'playlist',
-      items: [],
-      albums: [
-        ...(data.userArtists ?? []),
-        ...(data.relatedArtists ?? []),
-        ...(data.relatedPlaylists ?? []),
-      ],
-    })),
+    loadAlbum: (id) => load('album', signal => appMusic.lists.album(id, signal)),
+    loadArtist: (id) => load('artist', signal => appMusic.lists.artist(id, signal)),
+    loadPlaylist: (id, all) => load('playlist', signal => appMusic.lists.playlist(id, all ?? false, signal)),
+    loadChannel: (id) => load('channel', signal => appMusic.lists.channel(id, signal)),
+    loadGallery: (ids) => load('gallery', signal => appMusic.lists.gallery(ids, signal)),
 
     clearList: () => {
       const previous = activeRequest;

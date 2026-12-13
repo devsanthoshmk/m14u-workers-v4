@@ -1,19 +1,18 @@
 import type { TrackItem } from '@/types/music';
 import { rankSongsByLanguage } from '@/lib/utils/musicLanguage';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
-import { searchJioSaavn } from '@/services/jiosaavn/jiosaavn';
 import { findMoreByArtist, findSaavnAlternatives, findSaavnMatch, findYouTubeSong } from '@/services/jiosaavn/saavnDiscovery';
-import { catalogApi } from './apiClient';
-import { resolveCatalogSearchRoute } from './policy';
+import type { CatalogSearchRoute } from './policy';
+import { toPlayerTrack } from '@/services/music/appAdapters';
+import { isKind, type Entities, type Kind } from '@/services/music/domain';
+import type { createMusicGateway } from '@/services/music/gateway';
+import type { BlendedSearchFilter } from '@/services/music/ports';
 import type {
   CatalogSearchClient,
   CatalogSearchDiscovery,
   CatalogSearchInput,
   CatalogSearchItem,
-  CatalogSuggestInput,
 } from './types';
-
-const SUGGESTION_LIMIT = 8;
 
 async function enrichSaavnSearch(
   seedLookup: ReturnType<typeof findYouTubeSong>,
@@ -84,80 +83,82 @@ async function enrichSaavnSearch(
   }
 }
 
-function toUniqueSuggestionTitles(tracks: TrackItem[]): string[] {
-  return [...new Set(tracks.map(track => track.title))].slice(0, SUGGESTION_LIMIT);
+type ExploreGateway = Pick<ReturnType<typeof createMusicGateway>, 'search' | 'searchBlended' | 'suggest'>;
+
+function asSearchItem(entity: Entities[Kind]): CatalogSearchItem {
+  if (entity.kind === 'song') return toPlayerTrack(entity);
+  return {
+    id: entity.ref.provider === 'jiosaavn' ? `jiosaavn:${entity.ref.id}` : entity.ref.id,
+    name: entity.name,
+    img: entity.artwork ?? '',
+    type: entity.kind,
+    description: entity.description ?? undefined,
+    ...(entity.kind === 'album' && {
+      author: entity.artists.map(artist => artist.name).join(', '),
+      year: entity.year,
+    }),
+    ...(entity.kind === 'playlist' && { author: entity.author }),
+  };
 }
 
-export async function searchCatalog(input: CatalogSearchInput): Promise<CatalogSearchItem[]> {
-  const { query, filter = 'all', languages = '', signal, onMatch, onDiscovery, onEnrichmentStateChange } = input;
-  const route = resolveCatalogSearchRoute();
+function isBlendedFilter(filter: string): filter is BlendedSearchFilter {
+  return filter === 'all' || filter === 'video' || filter === 'channel' ||
+    filter === 'relevance' || filter === 'upload_date' || filter === 'view_count';
+}
 
-  if (route.kind === 'android-jiosaavn-fallback') {
-    route.triggerRecoveryProbe();
-    const saavnResults = await searchJioSaavn(query, signal, undefined, { allowNative: true });
+export function createCatalogSearchClient(
+  capture: () => { route: CatalogSearchRoute['kind']; gateway: ExploreGateway },
+): CatalogSearchClient {
+  async function search(input: CatalogSearchInput): Promise<CatalogSearchItem[]> {
+    const { query, filter = 'all', languages = '', signal, onMatch, onDiscovery, onEnrichmentStateChange } = input;
     signal.throwIfAborted();
-    return rankSongsByLanguage(saavnResults, languages, query);
-  }
+    const { route, gateway } = capture();
+    if (route === 'android-youtube' && isBlendedFilter(filter)) {
+      const result = await gateway.searchBlended(query, filter, { signal });
+      signal.throwIfAborted();
+      if (!result.ok) throw new Error(result.error.message);
+      return rankSongsByLanguage(result.data, languages, query);
+    }
 
-  if (route.kind === 'web-jiosaavn') {
-    const primary = searchJioSaavn(query, signal);
-    const seedTimeout = timeoutAbortSignal(8000);
-    const seedCombined = anyAbortSignal([signal, seedTimeout.signal]);
-    const seed = findYouTubeSong(query, seedCombined.signal)
-      .catch(() => undefined)
-      .finally(() => {
-        seedCombined.cleanup();
-        seedTimeout.cleanup();
-      });
+    const kind = isKind(filter) ? filter : 'song';
+    const primary = gateway.search({ kind, query }, { signal });
+    let seed: ReturnType<typeof findYouTubeSong> | undefined;
+    let seedRequest: AbortController | undefined;
+    if (route === 'web-jiosaavn' && kind === 'song') {
+      const seedTimeout = timeoutAbortSignal(8000);
+      seedRequest = new AbortController();
+      const seedCombined = anyAbortSignal([signal, seedTimeout.signal, seedRequest.signal]);
+      seed = findYouTubeSong(query, seedCombined.signal)
+        .catch(() => undefined)
+        .finally(() => {
+          seedCombined.cleanup();
+          seedTimeout.cleanup();
+        });
+    }
 
-    const results = rankSongsByLanguage(await primary, languages, query);
+    const result = await primary;
     signal.throwIfAborted();
-    onEnrichmentStateChange?.(true);
-    void enrichSaavnSearch(seed, results, signal, { onMatch, onDiscovery, onEnrichmentStateChange });
+    if (!result.ok) {
+      seedRequest?.abort();
+      throw new Error(result.error.message);
+    }
+    const results = rankSongsByLanguage(result.data.items.map(asSearchItem), languages, query);
+    if (seed) {
+      const tracks = results.filter((item): item is TrackItem => item.type === 'song');
+      onEnrichmentStateChange?.(true);
+      void enrichSaavnSearch(seed, tracks, signal, { onMatch, onDiscovery, onEnrichmentStateChange });
+    }
     return results;
   }
 
-  const data = await catalogApi.search(
-    {
-      query,
-      filter,
-      catalog: route.kind === 'android-youtube' ? 'youtube' : undefined,
+  return {
+    search,
+    async suggest({ query, signal }) {
+      const { gateway } = capture();
+      const result = await gateway.suggest(query, { signal });
+      signal.throwIfAborted();
+      if (!result.ok) throw new Error(result.error.message);
+      return result.data;
     },
-    signal,
-  );
-  signal.throwIfAborted();
-  return rankSongsByLanguage(data, languages, query);
+  };
 }
-
-export async function suggestCatalog(input: CatalogSuggestInput): Promise<string[]> {
-  const { query, signal } = input;
-  const route = resolveCatalogSearchRoute();
-
-  if (route.kind === 'android-jiosaavn-fallback') {
-    route.triggerRecoveryProbe();
-    const tracks = await searchJioSaavn(query, signal, SUGGESTION_LIMIT, { allowNative: true });
-    signal.throwIfAborted();
-    return toUniqueSuggestionTitles(tracks);
-  }
-
-  if (route.kind === 'web-jiosaavn') {
-    const tracks = await searchJioSaavn(query, signal);
-    signal.throwIfAborted();
-    return toUniqueSuggestionTitles(tracks);
-  }
-
-  const suggestions = await catalogApi.searchSuggestions(
-    {
-      query,
-      catalog: route.kind === 'android-youtube' ? 'youtube' : undefined,
-    },
-    signal,
-  );
-  signal.throwIfAborted();
-  return suggestions;
-}
-
-export const catalogSearchClient: CatalogSearchClient = {
-  search: searchCatalog,
-  suggest: suggestCatalog,
-};

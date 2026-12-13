@@ -286,8 +286,9 @@ before(async () => {
     const entry = recordTelemetry('worker', req);
     const response = await handleJioSaavnWorker(new URL(req.url, workerUrl), req.method);
     entry.responseStatus = response.status;
+    entry.responseBody = response.body ? await response.text() : '';
     res.writeHead(response.status, Object.fromEntries(response.headers));
-    res.end(response.body ? await response.text() : undefined);
+    res.end(entry.responseBody);
   });
   workerServer.listen(0, '127.0.0.1');
   await once(workerServer, 'listening');
@@ -1162,6 +1163,24 @@ test('Test 4: Render Catalog Compatibility Routes against Live Discovered IDs', 
   assert.ok(Array.isArray(artAlbumsNorm.json?.data?.albums) && artAlbumsNorm.json.data.albums.length > 0);
 });
 
+test('Typed JioSaavn gateway song search through the live Vercel adapter', async () => {
+  const vite = await createConfiguredViteSsrServer({ VITE_JIOSAAVN_API_URL: vercelUrl, VITE_JIOSAAVN_WORKER_URL: workerUrl });
+  try {
+    const { getAppMusicGateway } = await vite.ssrLoadModule('/web/src/services/music/appCollections.ts');
+    telemetry.length = 0;
+    const typedSongs = await runLiveStep('Vite SSR typed JioSaavn search', () =>
+      getAppMusicGateway().searchSongs('tum hi ho', AbortSignal.timeout(15_000)),
+    );
+    assert.equal(typedSongs.ok, true, JSON.stringify(typedSongs));
+    assert.ok(typedSongs.data.items.length > 0);
+    assert.ok(typedSongs.data.items.every(song => song.ref.provider === 'jiosaavn' && !HTML_ENTITY_RE.test(song.name)));
+    assert.ok(telemetry.some(req => req.origin === 'vercel' && req.pathname === '/api/search/songs' &&
+      req.searchParams.get('pagination') === 'gateway-v1'));
+  } finally {
+    await closeViteSsrServer(vite);
+  }
+});
+
 test('Test 5: Real Vite SSR Web Client (jiosaavn.ts, homeDiscovery.ts, saavnDiscovery.ts) with ZERO fetch mocks', async () => {
   // 5a. Release approval OFF -> getJioSaavnGlobalTop falls back to /api/search/songs without touching /api/trending
   let viteOff = null;
@@ -1241,10 +1260,13 @@ test('Test 5: Real Vite SSR Web Client (jiosaavn.ts, homeDiscovery.ts, saavnDisc
     );
 
     const appMusic = await viteOn.ssrLoadModule('/web/src/services/music/appCollections.ts');
+    telemetry.length = 0;
     const typedBrowse = await runLiveStep('Vite SSR typed Home browse', () =>
       appMusic.getHomeBrowseCollections('hindi'),
     );
-    assert.equal(typedBrowse.ok, true, JSON.stringify(typedBrowse));
+    const browseRequests = telemetry.map(({ origin, pathname, responseStatus }) =>
+      ({ origin, pathname, responseStatus }));
+    assert.equal(typedBrowse.ok, true, JSON.stringify({ result: typedBrowse, requests: browseRequests }));
     const [featured] = typedBrowse.data.featuredPlaylists;
     assert.equal(featured.entity.kind, 'playlist');
     assert.equal(featured.entity.ref.provider, 'jiosaavn');
@@ -1275,9 +1297,17 @@ test('Test 5: Real Vite SSR Web Client (jiosaavn.ts, homeDiscovery.ts, saavnDisc
     const quickPicks = await runLiveStep('Vite SSR anonymous Quick picks', () =>
       home.getJioSaavnGlobalTop(),
     );
-    const anonymousTrending = telemetry.find(req => req.pathname === '/api/trending' &&
-      req.responseStatus === 200 && req.searchParams.toString() === 'type=songs');
-    assert.ok(anonymousTrending, 'Anonymous Quick picks should request typed trending without a language');
+    const trendingCalls = telemetry.filter(req => /^(?:\/api\/jiosaavn|\/api)\/trending$/.test(req.pathname) &&
+      req.searchParams.toString() === 'type=songs');
+    assert.ok(trendingCalls.length, 'Anonymous Quick picks should request typed trending without a language');
+    const anonymousTrending = trendingCalls.find(req => req.responseStatus === 200);
+    if (!anonymousTrending) {
+      const statuses = trendingCalls.map(req => `${req.origin}=${req.responseStatus ?? 'no response'}`).join(', ');
+      if (trendingCalls.every(req => req.responseStatus === null || [403, 429, 502, 504].includes(req.responseStatus))) {
+        throw new Error(`[LIVE_EVIDENCE_UNAVAILABLE] Anonymous JioSaavn trending failed (${statuses})`);
+      }
+      assert.fail(`Unexpected anonymous JioSaavn trending status (${statuses})`);
+    }
     const editorialIds = [...new Set(JSON.parse(anonymousTrending.responseBody).data.songs
       .map(song => `jiosaavn:${song.id}`))].slice(0, 24);
     const quickPickIds = quickPicks.map(track => track.id);
@@ -1285,13 +1315,13 @@ test('Test 5: Real Vite SSR Web Client (jiosaavn.ts, homeDiscovery.ts, saavnDisc
     assert.ok(quickPickIds.length <= 24);
     assert.equal(new Set(quickPickIds).size, quickPickIds.length);
     if (editorialIds.length < 24) {
-      const chartPages = telemetry.filter(req => req.pathname === '/api/playlists' && req.responseStatus === 200);
+      const chartPages = telemetry.filter(req => /^(?:\/api\/jiosaavn|\/api)\/playlists$/.test(req.pathname) && req.responseStatus === 200);
       const chartIds = new Set(chartPages.flatMap(req => JSON.parse(req.responseBody).data.songs
         .map(song => `jiosaavn:${song.id}`)));
       assert.ok(chartPages.length > 0 && chartPages.length <= 2);
       assert.equal(quickPickIds.length, Math.min(24, new Set([...editorialIds, ...chartIds]).size));
       assert.ok(quickPickIds.slice(editorialIds.length).every(id => chartIds.has(id)));
-      assert.ok(telemetry.every(req => req.pathname !== '/api/search/songs'));
+      assert.ok(telemetry.every(req => !req.pathname.endsWith('/search/songs')));
     }
     console.log(`[Test 5b] Anonymous Quick picks returned ${quickPickIds.length} unique songs from ${editorialIds.length} trending songs plus chart playlist tracks.`);
 

@@ -293,7 +293,7 @@ export function useHomeCollections({ active = true, loadSongs = true, loadSectio
   }, [sections.userPlaylists]);
 
   return useMemo(() => ({
-    sections, selection, retry, hydrateCover, select, closeSelection, loadMore, songRef: homeSongRef,
+    sections, selection, retry, hydrateCover, select, closeSelection, loadMore, catalogKey: route, songRef: homeSongRef,
     play: (index = 0) => selection?.status === 'ready'
       ? playHomeTracks(selection.tracks, index) : Promise.resolve(fail<void>('invalid-input', 'Select a track to play')),
     playRow(index: number) {
@@ -311,5 +311,5 @@ export function useHomeCollections({ active = true, loadSongs = true, loadSectio
         combined.cleanup();
       }
     },
-  }), [sections, selection, retry, hydrateCover, select, closeSelection, loadMore]);
+  }), [sections, selection, retry, hydrateCover, select, closeSelection, loadMore, route]);
 }

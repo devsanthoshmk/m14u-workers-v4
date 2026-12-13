@@ -6,14 +6,25 @@ The music gateway supplies typed entity data and user playlists to the app. [App
 
 - The public client entry point is [`services/music/index.ts`](../m14u/web/src/services/music/index.ts); see its [usage and contracts](../m14u/web/src/services/music/README.md).
 - Platform-independent domain and orchestration code receives policy, HTTP, storage and playback behavior as dependencies. Browser storage belongs to a concrete adapter. Android's native service remains authoritative for background playback.
-- Typed metadata uses JioSaavn on the website, YouTube on Android, and JioSaavn during active Android F3 fallback. Open Audio remains served by the existing client; typed entity operations report `unsupported` there.
+- Typed metadata uses JioSaavn or Open Audio on the website, YouTube on Android, and the same JioSaavn gateway instance during active Android F3 fallback. Open Audio supports typed song discovery and related recordings through the existing catalog Worker. Provider operations without a viable Open Audio implementation report `unsupported`.
 - Provider-qualified references identify songs, albums, playlists and artists. An origin retry retains the same identity. A song on a different provider is a separate identity, never an implicit replacement for a saved song.
 - Local library data and generated mixes require no account or synchronization backend. Initializing a new repository does not automatically import or modify existing player-store data.
-- External metadata enrichment (Spotify, Last.fm, MusicBrainz and Wikimedia), cloud accounts, hosted sharing, downloads and UI migration are outside this implementation.
+- External metadata enrichment (Spotify, Last.fm, MusicBrainz and Wikimedia), cloud accounts, hosted sharing, and downloads are outside this implementation. See the [adoption plan](MUSIC-GATEWAY-PLAN.md) for remaining client paths.
+
+## Client ownership
+
+| Path | Current owner |
+| --- | --- |
+| Home collections | [Home hook](../m14u/web/src/hooks/useHomeCollections.ts) and [collection service](../m14u/web/src/services/music/homeCollections.ts) use app composition for typed lanes, covers, details, pagination, imports and local edits. Browse collections project the gated JioSaavn feed and the YouTube Home chart lane consumes official video chart playlist references. |
+| Desktop sidebar and collection console | [Saved library hook](../m14u/web/src/hooks/useSavedLibrary.ts), [app shell](../m14u/web/src/components/layout/AppShell.tsx), and [console](../m14u/web/src/lib/testing/console-api.ts) share the app composition and local repository. |
+| Home song shelves | [Home page](../m14u/web/src/pages/HomePage.tsx) disables the hook’s optional typed song lane and calls `appMusic.home` for song shelves. Those operations reuse [Home discovery](../m14u/web/src/services/homeDiscovery.ts), including typed Android recommendations and chart-track supplementation for Quick picks. |
+| Explore and legacy lists | [Search store](../m14u/web/src/lib/stores/search.ts) and [list store](../m14u/web/src/lib/stores/list.ts) call `appMusic`. Explore calls typed gateway search and suggestions, including the YouTube blended search adapter. The list compatibility adapter resolves typed details and playlist cursors. The stores retain enrichment, cancellation, and console contracts. |
+| Lyrics | The lyrics panel calls `appMusic.lyrics`, which uses [LRCLIB lookup](../m14u/web/src/services/lyrics.ts) with recording checks, then the typed JioSaavn adapter for eligible plain lyrics. |
+| Playback, favorites, and history | [Player store](../m14u/web/src/stores/playerStore.ts) owns playback coordination, favorite and history state, and the queue handoff. [Platform ownership](PLATFORM-BOUNDARY-PLAN.md#current-ownership) documents the stream resolver, native bridge, and Android service. |
 
 ## Provider capabilities
 
-The catalog Worker's additive YouTube routes expose single-song lookup and paged search, playlist and artist-song results without changing legacy response shapes. See the [backend route reference](../m14u/web/src/backend/README.md). Cursors are operation-bound opaque values; callers must retain the original query/entity/filter/locale and must not move cursors between providers.
+The catalog Worker’s additive YouTube routes expose single-song lookup, chart playlist discovery, and paged search, playlist, and artist-song results. See the [backend route reference](../m14u/web/src/backend/README.md). Cursors are operation-bound opaque values; callers must retain the original query/entity/filter/locale and must not move cursors between providers.
 
 JioSaavn retains its existing independent metadata origins and paged routes. Playlist responses preserve the provider-reported count independently from returned rows; see the [service route contracts](../m14u/jiosaavn/README.md). Unknown totals remain unknown, and provider counts do not establish the number of playable songs.
 
@@ -25,6 +36,13 @@ The optional metadata cache bounds entry count and in-flight work. Shared reques
 
 Run `pnpm test:music`, `pnpm typecheck` and `pnpm lint` from `m14u/` for the client gateway. Provider changes also require the catalog/backend suites documented in the [project guide](../m14u/AGENTS.md#verification). JioSaavn live checks stay separate from offline tests.
 
+| Stage | Required checks and follow-up |
+| --- | --- |
+| Offline validation | Deployment, APK, and youtubei.js update workflows run `pnpm test:music` before proceeding. Catalog fixtures exercise YouTube search and playlist continuations and charts. UI tests exercise Home behavior against controlled inputs. |
+| Before production deployment | `pnpm test:live:smoke` blocks deployment if JioSaavn search or playable ranges fail. Use `pnpm test:live` when changing JioSaavn discovery and metadata behavior. Run the [gateway provider and UI checks](MUSIC-GATEWAY-PLAN.md#verification-by-operation) for changed YouTube and Home flows. Keep live YouTube and Home browse checks manual so upstream browse variability cannot block unrelated releases. |
+| After deployment | The [deployment verification](SETUP.md#hosting-and-android-tooling) checks the deployed bundle and provider origins. Smoke-test affected Home lanes on the deployed website after discovery changes. |
+| Android device | Use the [device checklist](CAPACITOR.md#build-and-verify) for playback, queue ordering, background controls, and catalog fallback and recovery. |
+
 The app composition shares one lazy IndexedDB repository across catalog modes. Use the [Home and playlist contracts](../m14u/web/src/services/music/README.md#home-and-user-playlists) for application and future rendering work. The data boundary leaves playback and the Android native service with their existing owners.
 
 The desktop library reads local playlists and saved provider references together. Its metadata requests follow the active catalog policy and return per-reference failures while preserving saved membership. See the [saved library contracts](../m14u/web/src/services/music/README.md#saved-library).
@@ -35,7 +53,7 @@ The offline gateway suite covers adapters, origin failover, cursor scoping, canc
 
 Read-only live probes passed through the local YouTube Worker and new client adapter for song search and its continuation (30 then 26 rows). Equivalent JioSaavn adapter probes returned two 20-row pages while following the server's continuation page number. YouTube single-song lookup passed through the new client adapter with a provider-qualified reference, title, uploader credit and artwork; unavailable fields stayed null.
 
-These checks do not certify every YouTube browse renderer, production deployment health, real-browser IndexedDB lifecycle or Android playback. No deployment, UI adoption, existing-data migration or native playback changes were performed.
+These checks do not certify every YouTube browse renderer, production deployment health, real-browser IndexedDB lifecycle or Android playback. The checks in this dated implementation record cover the original gateway. See [client ownership](#client-ownership) for current adoption.
 
 ## Review hardening
 

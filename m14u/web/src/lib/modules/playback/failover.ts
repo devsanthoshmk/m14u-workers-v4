@@ -1,7 +1,7 @@
 import type { StreamData, TrackItem } from '@/types/music';
 import type { NativePlaybackState } from '@/plugins/NativePlayback';
 import { isJioSaavnTrack } from '@/services/jiosaavn/jiosaavn';
-import { useSaavnFallbackStore, type ResolvedTrackFallback } from '@/services/jiosaavn/saavnFallback';
+import { recordVerifiedFallbackPlayback, revalidateFailedFallbackPlayback, useSaavnFallbackStore, type ResolvedTrackFallback } from '@/services/jiosaavn/saavnFallback';
 import type { QueueItem } from './queue';
 
 export const OPEN_AUDIO_PREFIX_RE = /^(archive|commons|audius|openverse|freetouse):/;
@@ -29,7 +29,8 @@ export interface RowFailoverTracker {
     clearForDisable: () => void;
     clearRow: (queueId: string) => void;
     clearRowRetry: (queueId: string) => void;
-    markStarted: (queueId: string) => void;
+    markStarted: (queueId: string, song: TrackItem) => void;
+    markFailed: (queueId: string, song: TrackItem) => void;
     markAttempted: (queueId: string) => void;
     getActiveMatch: (queueId: string) => ResolvedTrackFallback | undefined;
     setActiveMatch: (queueId: string, match: ResolvedTrackFallback) => void;
@@ -45,6 +46,7 @@ export function createRowFailoverTracker(): RowFailoverTracker {
     const fallbackAttemptedQueueIds = new Set<string>();
     const activeFailoverMatches = new Map<string, ResolvedTrackFallback>();
     const startedQueueIds = new Set<string>();
+    const checkedMatches = new WeakSet<ResolvedTrackFallback>();
 
     const getActiveMatch = (queueId: string): ResolvedTrackFallback | undefined => {
         if (!useSaavnFallbackStore.getState().enabled) return undefined;
@@ -70,8 +72,21 @@ export function createRowFailoverTracker(): RowFailoverTracker {
             activeFailoverMatches.delete(queueId);
             fallbackAttemptedQueueIds.delete(queueId);
         },
-        markStarted: (queueId: string) => {
+        markStarted: (queueId, song) => {
+            if (startedQueueIds.has(queueId)) return;
             startedQueueIds.add(queueId);
+            const match = getActiveMatch(queueId);
+            if (match) void recordVerifiedFallbackPlayback(song, match).catch(error => {
+                console.warn('Could not record verified playback alternate', error);
+            });
+        },
+        markFailed: (queueId, song) => {
+            const match = getActiveMatch(queueId);
+            if (!match || checkedMatches.has(match)) return;
+            checkedMatches.add(match);
+            void revalidateFailedFallbackPlayback(song, match).catch(error => {
+                console.warn('Could not revalidate playback alternate', error);
+            });
         },
         markAttempted: (queueId: string) => {
             fallbackAttemptedQueueIds.add(queueId);

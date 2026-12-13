@@ -2,6 +2,7 @@ import { createCachedMusicProvider } from './cache';
 import { createMusicGateway, type GatewayOptions } from './gateway';
 import { createJioSaavnMusicProvider } from './jiosaavn';
 import { createYouTubeMusicProvider } from './youtube';
+import { createOpenAudioMusicProvider } from './openAudio';
 import type { MusicOrigin, MusicTransport, PlatformPolicy } from './ports';
 
 export const webMusicPolicy: PlatformPolicy = {
@@ -44,20 +45,29 @@ interface HttpGatewayOptions extends Omit<GatewayOptions, 'providers'> {
     youtube: MusicOrigin;
     jiosaavnPrimary: MusicOrigin;
     jiosaavnWorker: MusicOrigin;
+    openAudio?: MusicOrigin;
   };
   attemptTimeoutMs?: number;
   cache?: NonNullable<Parameters<typeof createCachedMusicProvider>[1]>;
 }
 
-export function createHttpMusicGateway({ transport, origins, attemptTimeoutMs, cache, ...options }: HttpGatewayOptions) {
+export function createHttpMusicProviders({ transport, origins, attemptTimeoutMs, cache }: Pick<
+  HttpGatewayOptions, 'transport' | 'origins' | 'attemptTimeoutMs' | 'cache'
+>): GatewayOptions['providers'] {
   const http = { transport, attemptTimeoutMs };
   const youtube = createYouTubeMusicProvider({ ...http, origins: [origins.youtube] });
   const jiosaavn = createJioSaavnMusicProvider({ ...http, origins: [origins.jiosaavnPrimary, origins.jiosaavnWorker] });
+  const openAudio = origins.openAudio && createOpenAudioMusicProvider({ ...http, origins: [origins.openAudio] });
+  return {
+    youtube: cache ? createCachedMusicProvider(youtube, cache) : youtube,
+    jiosaavn: cache ? createCachedMusicProvider(jiosaavn, cache) : jiosaavn,
+    ...(openAudio ? { 'open-audio': cache ? createCachedMusicProvider(openAudio, cache) : openAudio } : {}),
+  };
+}
+
+export function createHttpMusicGateway({ transport, origins, attemptTimeoutMs, cache, ...options }: HttpGatewayOptions) {
   return createMusicGateway({
     ...options,
-    providers: {
-      youtube: cache ? createCachedMusicProvider(youtube, cache) : youtube,
-      jiosaavn: cache ? createCachedMusicProvider(jiosaavn, cache) : jiosaavn,
-    },
+    providers: createHttpMusicProviders({ transport, origins, attemptTimeoutMs, cache }),
   });
 }

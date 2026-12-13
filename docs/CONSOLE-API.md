@@ -169,6 +169,8 @@ Access via `window.m14u` in browser console.
 | `load.playlist(id, all?)` | Load playlist | `await m14u.load.playlist('abc')` |
 | `load.channel(id)` | Load channel | `await m14u.load.channel('abc')` |
 
+List commands use bare IDs for YouTube. Use `jiosaavn:<id>` for JioSaavn albums, artists, and playlists. `load.playlist(id, true)` follows available continuation pages up to the [list compatibility budget](../m14u/web/src/services/music/README.md#list-compatibility).
+
 ## Theme
 
 | Function | Contract |

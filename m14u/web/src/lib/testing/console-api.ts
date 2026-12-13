@@ -601,6 +601,7 @@ const api = {
     console.log('%cm14u Console API', 'font-size:16px;font-weight:bold;color:#ff3b6b');
     console.log('Commands:', cmds.join('\n  m14u.'));
     console.log('Notes: search()/suggest() retain console ownership across UI route exits; clearSearch() clears both UI and console lanes.');
+    console.log('List IDs: use a bare YouTube ID, or jiosaavn:<id> for albums, artists, and playlists.');
     return cmds;
   },
   version() { return '1.0.0'; },

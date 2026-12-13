@@ -77,13 +77,28 @@ export function createCachedMusicProvider(provider: MusicProvider, options: Cach
     });
   }
 
+  const { searchBlended, suggest } = provider;
+  const chartPlaylists = provider.chartPlaylists;
   return {
     search: (request, signal) => load(JSON.stringify(['search', request.kind, request.query, request.cursor, request.limit, request.locale?.language, request.locale?.region]), signal,
       shared => provider.search(request, shared)),
+    ...(provider.channel && { channel: provider.channel }),
+    ...(provider.gallery && { gallery: provider.gallery }),
+    ...(searchBlended && {
+      searchBlended: (query, filter, signal) => load(JSON.stringify(['searchBlended', query, filter]), signal,
+        shared => searchBlended(query, filter, shared)),
+    }),
+    ...(suggest && {
+      suggest: (query, signal) => load(JSON.stringify(['suggest', query]), signal, shared => suggest(query, shared)),
+    }),
     details: (ref, page, signal) => load(JSON.stringify(['details', refKey(ref), page.cursor, page.limit, page.locale?.language, page.locale?.region]), signal,
       shared => provider.details(ref, page, shared)),
     artistSongs: (ref, page, signal) => load(JSON.stringify(['artistSongs', refKey(ref), page.cursor, page.limit, page.locale?.language, page.locale?.region]), signal,
       shared => provider.artistSongs(ref, page, shared)),
+    ...(chartPlaylists && {
+      chartPlaylists: (region, signal) => load(JSON.stringify(['chartPlaylists', region]), signal,
+        shared => chartPlaylists(region, shared)),
+    }),
     recommend: (ref, signal) => load(JSON.stringify(['recommend', refKey(ref)]), signal, shared => provider.recommend(ref, shared)),
     lyrics: (ref, signal) => load(JSON.stringify(['lyrics', refKey(ref)]), signal, shared => provider.lyrics(ref, shared)),
   };

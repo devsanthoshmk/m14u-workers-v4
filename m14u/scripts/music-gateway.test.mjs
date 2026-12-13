@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer as createHttpServer } from 'node:http';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
@@ -10,7 +12,8 @@ const vite = await createServer({
 });
 after(() => vite.close());
 
-const { createHttpMusicGateway, createMusicCollections, apiOrigin, webMusicPolicy, androidMusicPolicy, emptyLibrary } =
+const { createHttpMusicGateway, createMusicCollections, createMusicDiscovery, jsonFetchTransport,
+  apiOrigin, webMusicPolicy, androidMusicPolicy, emptyLibrary } =
   await vite.ssrLoadModule('/web/src/services/music/index.ts');
 const primary = 'https://vercel.test';
 const mirror = 'https://worker.test';
@@ -55,6 +58,153 @@ function data(result) {
   assert.equal(result.ok, true, JSON.stringify(result));
   return result.data;
 }
+
+test('mood discovery interleaves languages and keeps partial songs when a live HTTP request fails', async t => {
+  const queries = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const server = createHttpServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    const query = url.searchParams.get('q');
+    assert.equal(url.pathname, '/youtube/api/music/search');
+    assert.equal(url.searchParams.get('f'), 'song');
+    queries.push(query);
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise(resolve => setTimeout(resolve, 35));
+    inFlight--;
+    const ids = {
+      'sad Tamil songs': ['aaaaaaa0001', 'aaaaaaa0002'],
+      'sad Hindi songs': ['aaaaaaa0001', 'aaaaaaa0003'],
+    }[query] ?? [];
+    const status = query === 'sad English songs' ? 503 : 200;
+    response.writeHead(status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(status === 200 ? {
+      items: ids.map(id => ({ id, title: id, author: 'Singer' })),
+      nextCursor: null,
+      completeness: 'complete',
+    } : { error: 'Provider unavailable' }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const gateway = createHttpMusicGateway({
+    policy: androidMusicPolicy,
+    repository: { read: async () => emptyLibrary(), update: async () => {} },
+    origins: {
+      youtube: apiOrigin(`${origin}/youtube/api`),
+      jiosaavnPrimary: apiOrigin(`${origin}/saavn/api`),
+      jiosaavnWorker: apiOrigin(`${origin}/mirror/api`),
+    },
+    transport: jsonFetchTransport(globalThis.fetch),
+  });
+  const result = data(await createMusicDiscovery(gateway).discoverSongs({
+    mood: 'sad', languages: ['Tamil', 'English', 'Hindi', 'Bengali'], limit: 4,
+  }));
+  assert.deepEqual(result.items.map(item => item.ref.id), ['aaaaaaa0001', 'aaaaaaa0002', 'aaaaaaa0003']);
+  assert.deepEqual(result.strategies, ['search']);
+  assert.deepEqual(result.errors.map(error => [error.code, error.status]), [['unavailable', 503]]);
+  assert.deepEqual(new Set(queries), new Set([
+    'sad Tamil songs', 'sad English songs', 'sad Hindi songs', 'sad Tamil English Hindi songs',
+  ]));
+  assert.equal(maxInFlight, 2);
+});
+
+test('JioSaavn mood browse supplies real playlists and supplements sparse playlist songs with search', async () => {
+  const playlist = { ref: { provider: 'jiosaavn', kind: 'playlist', id: 'mood-pl' } };
+  const { gateway, calls } = fixture(url => {
+    if (url.pathname === '/api/playlists') {
+      assert.equal(url.searchParams.get('id'), playlist.ref.id);
+      return success({ id: playlist.ref.id, name: 'Sad Tamil', songs: [{ id: 'song-a', name: 'Browse track' }] }, {
+        hasMore: false,
+      });
+    }
+    assert.equal(url.pathname, '/api/search/songs');
+    assert.equal(url.searchParams.get('query'), 'sad Tamil songs');
+    return success({ results: [{ id: 'song-a', name: 'Duplicate' }, { id: 'song-b', name: 'Search track' }] }, { hasMore: false });
+  });
+  const discovery = createMusicDiscovery(gateway, async languages => {
+    assert.deepEqual(languages, ['Tamil']);
+    return { ok: true, data: { moods: [{ id: 'sad', name: 'Sad', items: [{ entity: playlist }] }], genres: [] }, warnings: [] };
+  });
+  const playlists = data(await discovery.discoverPlaylists({ mood: 'sad', languages: ['Tamil'], limit: 1 }));
+  assert.deepEqual(playlists, { items: [playlist], strategies: ['browse'], errors: [] });
+  assert.equal(calls.length, 0);
+  const songs = data(await discovery.discoverSongs({ mood: 'sad', languages: ['Tamil'], limit: 2 }));
+  assert.deepEqual(songs.items.map(item => item.name), ['Browse track', 'Search track']);
+  assert.deepEqual(songs.strategies, ['browse', 'search']);
+  assert.deepEqual(calls.map(url => url.pathname), ['/api/playlists', '/api/search/songs']);
+});
+
+test('Open Audio uses the same discovery intent and preserves source rights while missing playlists stay unsupported', async () => {
+  const payload = { id: 'audius:abc123', title: 'Indie', author: 'Artist',
+    sourceUrl: 'https://audius.co/artist/indie', licenseLabel: 'CC0', licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/' };
+  const { gateway, calls } = fixture(url => {
+    if (url.pathname === '/api/stream') {
+      assert.equal(url.searchParams.get('id'), payload.id);
+      return { status: 200, body: { ...payload, adaptiveFormats: [{ url: 'https://audio.test/stream' }] } };
+    }
+    assert.equal(url.pathname, '/api/search');
+    assert.equal(url.searchParams.get('q'), 'calm Tamil songs');
+    return { status: 200, body: [payload] };
+  }, {
+    policy: { defaultProvider: 'open-audio', metadataProviders: ['open-audio'], playbackProviders: ['open-audio'] },
+    origins: {
+      openAudio: apiOrigin('https://open.test/api'),
+      youtube: apiOrigin(`${yt}/api`),
+      jiosaavnPrimary: apiOrigin(`${primary}/api`),
+      jiosaavnWorker: apiOrigin(`${mirror}/api/jiosaavn`),
+    },
+  });
+  const discovery = createMusicDiscovery(gateway);
+  const input = { mood: 'calm', languages: ['Tamil'] };
+  const result = data(await discovery.discoverSongs(input));
+  assert.equal(result.items[0].ref.provider, 'open-audio');
+  assert.equal(result.items[0].sourceUrl, 'https://audius.co/artist/indie');
+  assert.equal(result.items[0].licenseLabel, 'CC0');
+  const fetched = data(await gateway.getSong(result.items[0].ref));
+  assert.deepEqual(fetched, result.items[0]);
+  assert.equal(Object.hasOwn(fetched, 'adaptiveFormats'), false);
+  assert.equal((await discovery.discoverPlaylists(input)).error.code, 'unsupported');
+  assert.deepEqual(calls.map(url => [url.origin, url.pathname]), [
+    ['https://open.test', '/api/search'], ['https://open.test', '/api/stream'],
+  ]);
+});
+
+test('application lyrics rejects wrong recording versions and uses the shared JioSaavn lookup', async t => {
+  const { appMusic } = await vite.ssrLoadModule('/web/src/services/music/appCollections.ts');
+  const requests = [];
+  const candidate = (trackName, artistName = 'Singer') => ({
+    trackName, artistName, duration: 180, instrumental: false, plainLyrics: 'Wrong lyrics',
+    syncedLyrics: '[0:02.00]Wrong lyrics',
+  });
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    requests.push(url.pathname);
+    if (url.hostname === 'lrclib.net') {
+      if (url.pathname === '/api/get') {
+        assert.equal(url.searchParams.get('track_name'), 'Song');
+        return Response.json(candidate('Song (Live)'));
+      }
+      assert.equal(url.pathname, '/api/search');
+      return Response.json([candidate('Song (Remix)'), candidate('Song', 'Cover artist')]);
+    }
+    assert.equal(url.pathname, '/api/songs/verified/lyrics');
+    assert.equal(url.searchParams.get('format'), 'normalized');
+    return Response.json({ success: true, data: { id: 'verified', lyrics: 'Provider lyrics', copyright: 'Copyright' } });
+  });
+  const saavn = await appMusic.lyrics('Song', 'Singer', 'Album', 180, 'jiosaavn:verified');
+  assert.deepEqual(saavn, {
+    source: 'jiosaavn', unsynced: 'Provider lyrics', synced: null, instrumental: false, copyright: 'Copyright',
+  });
+  assert.deepEqual(requests, ['/api/get', '/api/search', '/api/songs/verified/lyrics']);
+  requests.length = 0;
+  const youtube = await appMusic.lyrics('Song', 'Singer', 'Album', 180, 'aaaaaaa0001');
+  assert.equal(youtube.synced, null);
+  assert.equal(youtube.unsynced, null);
+  assert.deepEqual(requests, ['/api/get', '/api/search']);
+});
 
 test('Saavn mirrors preserve identity and a continuation stays with the origin that issued it', async () => {
   const { gateway, calls } = fixture(request => {

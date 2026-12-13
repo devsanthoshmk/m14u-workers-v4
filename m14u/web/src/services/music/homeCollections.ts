@@ -1,11 +1,11 @@
 import { resolveCatalogSearchRoute } from '@/services/catalog/policy';
-import { getAndroidRecommendations, getJioSaavnGlobalTop } from '@/services/homeDiscovery';
+import { getJioSaavnGlobalTop } from '@/services/homeDiscovery';
 import type { TrackItem } from '@/types/music';
 import { appUserPlaylists, getAppMusicCollections, getHomeBrowseCollections, type HomeBrowseCollections } from './appCollections';
-import { toPlayerTrack } from './appAdapters';
+import { appSongRef, toPlayerTrack } from './appAdapters';
 import { collectionArtwork, entityArtwork, type ArtworkDescriptor } from './artwork';
 import type { EntityRef, PresentedEntity, TrackCollectionRef, UserPlaylist } from './collections';
-import { fail, ok, refKey, validId, type MusicError, type Ref, type Result, type Song } from './domain';
+import { fail, ok, refKey, type MusicError, type Ref, type Result, type Song } from './domain';
 import { normalizeEntity } from './normalize';
 
 export interface HomeItems {
@@ -35,20 +35,10 @@ export function isBrowseSection(key: HomeSectionKey): key is BrowseSectionKey {
   return browseSectionKeys.some(section => section === key);
 }
 
-function qualifiedSongRef(track: TrackItem): Ref<'song'> | null {
-  if (typeof track?.id !== 'string') return null;
-  const prefix = 'jiosaavn:';
-  const provider = track.id.startsWith(prefix) ? 'jiosaavn' : 'youtube';
-  const id = provider === 'jiosaavn' ? track.id.slice(prefix.length) : track.id;
-  return validId(provider, 'song', id) ? { provider, kind: 'song', id } : null;
-}
-
 export function homeSongRef(track: TrackItem): Ref<'song'> | null {
-  const ref = qualifiedSongRef(track);
-  const route = resolveCatalogSearchRoute().kind;
-  if (route === 'web-open-audio') return null;
-  const expected = route === 'android-youtube' ? 'youtube' : 'jiosaavn';
-  return ref?.provider === expected ? ref : null;
+  if (typeof track?.id !== 'string') return null;
+  const ref = appSongRef(track.id);
+  return ref?.provider === getAppMusicCollections().provider ? ref : null;
 }
 
 const typedTracks = (tracks: TrackItem[], provider: Song['ref']['provider']): PresentedEntity<'song'>[] =>
@@ -68,14 +58,9 @@ export const homeSectionLoaders: {
       const rows = await getJioSaavnGlobalTop(languages[0], signal);
       return signal.aborted ? fail('cancelled', 'Home songs cancelled') : ok(typedTracks(rows, 'jiosaavn'));
     }
-    if (route === 'android-youtube') {
-      const { usePlayerStore } = await import('@/stores/playerStore');
-      const seed = usePlayerStore.getState().listeningHistory[0]?.song;
-      const result = await getAndroidRecommendations(seed, languages, signal);
-      if (signal.aborted) return fail('cancelled', 'Home songs cancelled');
-      if (result.ok) return ok(typedTracks(result.tracks, 'youtube'));
-    }
-    return searchLane('song', languages, signal);
+    const gateway = getAppMusicCollections();
+    const result = await gateway.discoverSongs({ languages }, signal);
+    return result.ok ? ok(result.data.items.map(entity => ({ entity, cover: entityArtwork(entity) })), result.warnings) : result;
   },
   artists: (languages, signal) => searchLane('artist', languages, signal),
   albums: (languages, signal) => searchLane('album', languages, signal),
@@ -97,13 +82,20 @@ export async function loadHomeBrowseSections(languages: string[], signal: AbortS
   };
   return {
     providerPlaylists: unique.size ? ok([...unique.values()].slice(0, 12))
-      : withFeatured && !signal.aborted ? await searchLane('playlist', languages, signal) : unavailable,
+      : withFeatured && !signal.aborted ? await discoverFeaturedPlaylists(languages, signal) : unavailable,
     charts: data ? ok(data.charts.slice(0, 12)) : unavailable,
     moods: data ? ok(data.moods.slice(0, 8).map(group => ({ ...group, items: group.items.slice(0, 12) })))
       : unavailable,
     genres: data ? ok(data.genres.slice(0, 8).map(group => ({ ...group, items: group.items.slice(0, 12) })))
       : unavailable,
   };
+}
+
+async function discoverFeaturedPlaylists(languages: string[], signal: AbortSignal) {
+  const result = await getAppMusicCollections().discoverPlaylists({ languages }, signal);
+  return result.ok
+    ? ok(result.data.items.map(entity => ({ entity, cover: entityArtwork(entity) })), result.warnings)
+    : result;
 }
 
 async function generateHomeMixes(signal?: AbortSignal): Promise<Result<HomeMix[]>> {
@@ -159,7 +151,13 @@ export async function playHomeTracks(songs: readonly Song[], index = 0): Promise
   const allowYouTube = route.startsWith('android-');
   // Native JioSaavn remains behind the existing active fallback path.
   const allowSaavn = route === 'web-jiosaavn' || route === 'web-open-audio' || route === 'android-jiosaavn-fallback';
-  if (songs.some(song => song.ref.provider === 'youtube' ? !allowYouTube : !allowSaavn)) {
+  if (songs.some(song => {
+    switch (song.ref.provider) {
+      case 'youtube': return !allowYouTube;
+      case 'jiosaavn': return !allowSaavn;
+      case 'open-audio': return allowYouTube;
+    }
+  })) {
     return fail('unsupported', 'This selection contains tracks unavailable on this device or catalog');
   }
   try {

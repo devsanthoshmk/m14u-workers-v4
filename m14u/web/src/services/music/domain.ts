@@ -1,4 +1,4 @@
-export type Provider = 'youtube' | 'jiosaavn';
+export type Provider = 'youtube' | 'jiosaavn' | 'open-audio';
 export type Kind = 'song' | 'album' | 'artist' | 'playlist';
 export type Ref<K extends Kind = Kind> = Readonly<{ provider: Provider; kind: K; id: string }>;
 
@@ -37,21 +37,41 @@ export interface Song extends Entity<'song'> {
   language: string | null;
   releaseDate: string | null;
   label: string | null;
+  licenseLabel?: string;
+  licenseUrl?: string;
 }
 
 export interface Album extends Entity<'album'> {
   artists: ArtistCredit[];
   description: string | null;
   tracks: Page<Song> | null;
+  year?: string;
 }
 
 export interface Artist extends Entity<'artist'> {
   description: string | null;
+  tracks?: Page<Song>;
+  albums?: Album[];
 }
 
 export interface Playlist extends Entity<'playlist'> {
   description: string | null;
+  author?: string;
   tracks: Page<Song> | null;
+}
+
+export type ChannelRef = Readonly<{ provider: 'youtube'; kind: 'channel'; id: string }>;
+export interface Channel {
+  ref: ChannelRef;
+  name: string;
+  artwork: string | null;
+  videos: Song[];
+}
+
+export interface ArtistGallery {
+  userArtists: Artist[];
+  relatedArtists: Artist[];
+  relatedPlaylists: Playlist[];
 }
 
 export interface Entities {
@@ -87,7 +107,7 @@ export type Warning = 'origin-fallback' | 'rows-omitted' | 'pagination-stalled';
 export type Result<T> = { ok: true; data: T; warnings: Warning[] } | { ok: false; error: MusicError };
 
 export function isProvider(value: unknown): value is Provider {
-  return value === 'youtube' || value === 'jiosaavn';
+  return value === 'youtube' || value === 'jiosaavn' || value === 'open-audio';
 }
 
 export function isKind(value: unknown): value is Kind {
@@ -96,7 +116,9 @@ export function isKind(value: unknown): value is Kind {
 
 export function validId(provider: Provider, kind: Kind, id: unknown): id is string {
   return typeof id === 'string' && (
-    provider === 'jiosaavn' ? /^[\w-]{1,64}$/.test(id) :
+    provider === 'open-audio' ? kind === 'song' && (/^(?:audius|openverse|freetouse|commons):[\w.-]{1,256}$/.test(id) ||
+        /^archive:[\w.-]{1,192}:(?:[\w.!~*'()-]|%[\dA-F]{2}){1,500}$/i.test(id)) :
+      provider === 'jiosaavn' ? /^[\w-]{1,64}$/.test(id) :
       kind === 'song' ? /^[\w-]{11}$/.test(id) : /^[\w-]{2,128}$/.test(id)
   );
 }

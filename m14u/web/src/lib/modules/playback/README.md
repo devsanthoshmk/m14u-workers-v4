@@ -9,7 +9,7 @@ There is no iOS app in this repository; native bridge behavior here targets Andr
 - [`queue.ts`](queue.ts) — pure queue operations (`QueueItem`, `RepeatMode`), `createQueueItem`, `buildQueueSelection` (including web JioSaavn compilation deduping via `dedupeWebQueueItems`), shuffle/restore, append, insert-next, and remove.
 - [`nativeQueue.ts`](nativeQueue.ts) — `buildNativeQueue`, `buildNativeTrackSource`, and `NATIVE_REPEAT`, mapping `QueueItem[]` to `NativeQueueItem[]` with v2 `resolverKey` + optional `source` (when `abiVersion >= 2`) or legacy `url` fields.
 - [`nativeBridge.ts`](nativeBridge.ts) — `createNativePlaybackBridge`, owning serialized native mutations (`loadQueue`, `updateQueue`, `control`, `syncTransport`), `generation` tracking, `NativePlayback` state event / `visibilitychange` handling, and [`lookahead.ts`](../resolver/lookahead.ts) scheduling.
-- [`failover.ts`](failover.ts) — `createRowFailoverTracker` and `resolveAndRecordYouTubeFallback`, managing per-`queueId` F1 Android failover to JioSaavn without mutating `song.id` or saved `favorites`.
+- [`failover.ts`](failover.ts) — `createRowFailoverTracker` and `resolveAndRecordYouTubeFallback`, managing per-`queueId` F1 Android failover to JioSaavn. Original `song.id`, saved favorites, and queue occurrence IDs retain their identity. The bridge confirms the alternate through an accepted snapshot with positive progress, then the fallback service records the [local link](../../../services/music/README.md#recording-links). A native error on a mapped alternate requests metadata revalidation before link removal.
 
 ## Legacy vs. native playback
 
