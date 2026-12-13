@@ -936,7 +936,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                         title="Catalog settings"
                     >
                         <Disc3 className="size-3.5 text-primary" aria-hidden="true" />
-                        <span>{native ? 'YouTube' : provider === 'open-audio' ? 'Open Audio' : 'JioSaavn'}</span>
+                        <span>{home.catalogKey === 'android-youtube' ? 'YouTube' : home.catalogKey === 'web-open-audio' ? 'Open Audio' : 'JioSaavn'}</span>
                     </button>
 
                     {activeLanguagesLabel && (
@@ -1050,24 +1050,24 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                                     {native
                                         ? androidData.seed
                                             ? 'Recommended for you'
-                                            : 'Trending on YouTube'
+                                            : 'Music picks'
                                         : 'For You'}
                                 </span>
                             </h2>
                             <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
                                 {native
                                     ? androidData.seed
-                                        ? `Seeded by “${androidData.seed.title}” by ${androidData.seed.author}`
+                                        ? `Inspired by “${androidData.seed.title}”`
                                         : activeLanguagesLabel
-                                            ? `Top recommendations in ${activeLanguagesLabel}`
-                                            : 'Popular music recommendations on YouTube'
+                                            ? `Picks for ${activeLanguagesLabel}`
+                                            : 'Picks from your active catalog'
                                     : provider === 'open-audio'
                                         ? 'Freely licensed open catalog from independent creators'
                                         : jioSaavnForYou.seed
                                             ? `Inspired by “${jioSaavnForYou.seed.title}”`
                                             : activeLanguagesLabel
-                                                ? `Personalized picks in ${activeLanguagesLabel}`
-                                                : 'Personalized picks from JioSaavn'}
+                                                ? `Picks for ${activeLanguagesLabel}`
+                                                : 'Picks from JioSaavn'}
                             </p>
                         </div>
 
@@ -1434,7 +1434,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                     headingId="heading-artists"
                     sectionKey="artists"
                     title="Artists"
-                    subtitle="Explore top artists and play their tracks"
+                    subtitle="Artists from catalog search"
                     shape="round"
                     status={home.sections.artists.status}
                     items={home.sections.artists.items}
@@ -1444,7 +1444,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                 />
             )}
 
-            {/* ─── 4. Your Mixes Shelf (real generated mixes from recent history) ─── */}
+            {/* ─── 4. Recent listens mix shelf (real generated mixes from recent history) ─── */}
             {!hasFilterEmptyState && (
                 <GeneratedMixesShelf
                     status={home.sections.mixes.status}
@@ -1455,13 +1455,13 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                 />
             )}
 
-            {/* ─── 5. Featured Playlists Shelf (2x2 collage cards) ─── */}
+            {/* ─── 5. Provider Playlists Shelf (2x2 collage cards) ─── */}
             {!hasFilterEmptyState && (
                 <ProviderCollectionShelf
                     headingId="heading-featured-playlists"
                     sectionKey="providerPlaylists"
-                    title="Featured playlists"
-                    subtitle="Curated collections — open tracks or import into your playlists"
+                    title="Catalog playlists"
+                    subtitle="Open playlists from catalog browse or search"
                     shape="square"
                     status={home.sections.providerPlaylists.status}
                     items={home.sections.providerPlaylists.items}
@@ -1484,13 +1484,13 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                 />
             )}
 
-            {/* ─── 7. Charts Shelf (2x2 collage cards from website browse) ─── */}
+            {/* ─── 7. Charts Shelf (2x2 collage cards from catalog browse) ─── */}
             {!hasFilterEmptyState && (
                 <ProviderCollectionShelf
                     headingId="heading-charts"
                     sectionKey="charts"
                     title="Charts"
-                    subtitle="Top regional and trending playlist charts"
+                    subtitle={home.catalogKey === 'android-youtube' ? 'Global YouTube chart playlists' : 'JioSaavn chart playlists'}
                     shape="square"
                     status={home.sections.charts.status}
                     items={home.sections.charts.items}
@@ -1537,7 +1537,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                     headingId="heading-albums"
                     sectionKey="albums"
                     title="Albums"
-                    subtitle="Full album tracklists — stream or import to a playlist"
+                    subtitle="Albums from catalog search"
                     shape="square"
                     status={home.sections.albums.status}
                     items={home.sections.albums.items}

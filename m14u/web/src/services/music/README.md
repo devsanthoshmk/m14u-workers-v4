@@ -120,10 +120,28 @@ Use [the console quick reference](../../../../../docs/CONSOLE-API.md#music-colle
 
 The desktop shell uses the same hook with `loadSections: false` to open saved details from any route. This mode loads the local playlist list for the sheet's import controls and skips discovery requests, mix updates, and lane cover hydration.
 
-- The lanes are typed songs, artists, albums, provider playlists, charts, mood and genre categories, generated mixes, and local playlists. JioSaavn playlist discovery uses the gated featured and chart feeds with typed search fallback. Chart, mood, and genre groups share the browse request. Browse errors leave the independently loaded artist, album, song, and local lanes available. Artist and album lanes are search-backed candidates. Open Audio supports the typed song lane and reports unsupported for provider collection lanes. Local playlists load independently in every mode.
+### Home capabilities
+
+| Home shelf | Web JioSaavn | Web Open Audio | Android YouTube | Android JioSaavn fallback |
+| --- | --- | --- | --- | --- |
+| For You / Music picks, Quick picks | For You tries suggestions from a recent JioSaavn track, then language picks. Quick picks uses trending, supplemented by chart playlists or language search | Featured recordings, with bundled tracks when discovery yields none | Android recommendations or catalog search, shared with Quick picks | Same Android layout using the JioSaavn recommendation and search policy |
+| Language picks | Available for configured languages | Absent | Absent | Absent |
+| Artists, Albums | Catalog search using the first listening language when set | Unsupported | Catalog search using the first listening language when set | Same JioSaavn search as web |
+| Catalog playlists | Deduplicated featured and chart playlist references, with playlist discovery when browse supplies none | Unsupported | Can repeat Global chart playlists from Charts, with playlist search when charts supply none | Same gated JioSaavn browse and playlist discovery as web |
+| Charts | JioSaavn chart playlists from gated browse | Unsupported | Official Global YouTube chart playlists | Same gated JioSaavn browse as web |
+| Moods, Genres | Playlist groups from gated JioSaavn browse | Unsupported | Empty arrays on chart success. Chart request errors can surface retry UI because the lanes share the browse result | Same gated JioSaavn browse as web |
+| Recent listens mix | One generated mix when eligible history exists | One generated mix when eligible history exists | One generated mix when eligible history exists | One generated mix when eligible history exists |
+| Your playlists, Recently played | Local playlists and catalog-filtered history | Local playlists and catalog-filtered history | Local playlists and native history across catalogs | Local playlists and native history across catalogs |
+
+Search shelves show candidates. Mood and genre labels describe playlist groups. The Android catalog badge follows the active route, including temporary JioSaavn fallback. The local playlist shelf offers creation with an empty library. Recently played and the mix are hidden without eligible rows. The mix considers the latest 100 history entries, keeps valid references from the active provider, and displays up to 25 distinct tracks in history order. It does not create a saved playlist.
+
+Empty and unsupported provider shelves are hidden. A supported lane with a request failure can show Retry. Missing JioSaavn rollout approval or unusable browse returns an unavailable result for chart, mood, and genre lanes. Independently loaded artist, album, and local lanes can still appear. Filters with no matching songs can suppress Home shelves independently of provider support.
+
+### Lane behavior
+
 - JioSaavn Quick picks uses the typed playlist track gateway for bounded chart supplementation when anonymous trending is sparse. See [Home discovery rollout](../jiosaavn/README.md#home-discovery-rollout).
 - Settled lanes and loaded covers survive a warm Home reveal for the same catalog and languages. Hide cancels in-flight lanes, details, covers, and uncommitted Home imports. Reveal resumes interrupted lanes and previously requested covers. The mounted Home keeps its legacy scroll-readiness prerequisites. Each auxiliary lane has its own empty, unsupported, and retry state.
 - Visible cards may hydrate two covers concurrently. Each cover traverses at most two track pages and stops as soon as four known positions are available. JioSaavn playlist covers request four rows per page. The provider controls album snapshot size and YouTube page size.
 - Selection uses provider detail and track routes or the local library. Failed Load more keeps existing rows and the cursor for retry. Playback uses the loaded song rows in order and retains the player store's queue policy, including web JioSaavn deduplication. Cross-provider local playlists remain readable and editable, and playback reports unsupported when their selected rows cannot be queued on the active device.
-- Generated mixes use `library.mix` on up to 100 recent history rows from the active provider and return up to 25 distinct songs in history order. The mix refreshes when history changes, stays empty without eligible tracks, and does not create a saved playlist. `homeSongRef` converts existing shelf tracks into validated references under the current catalog policy.
+- The mix refreshes when history changes. `homeSongRef` converts existing shelf tracks into validated references under the current catalog policy.
 - Playlist creation, edits, and completed imports refresh the local lane and active local detail. Existing player queues, favorites, and history keep their storage ownership.

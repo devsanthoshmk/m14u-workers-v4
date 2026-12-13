@@ -15,6 +15,7 @@
     "test:deploy": "node --test scripts/deploy-atomic.test.mjs",
     "test:backend": "node --test jiosaavn/test/*.test.mjs jiosaavn/render/web.test.mjs jiosaavn/jiosaavn-api/search.test.mjs jiosaavn/jiosaavn-api/audio.test.mjs",
     "test:live:smoke": "node --test --test-name-pattern='^Release smoke:' scripts/saavn-live.integration.mjs",
+    "test:live:youtube": "node scripts/youtube-live.mjs",
     "test:live": "node --test scripts/saavn-live.integration.mjs",
     "test:android": "cd android && ./gradlew test",
     "test:browser": "node --test scripts/home-browser.test.mjs",
@@ -22,7 +23,7 @@
     "lint": "eslint .",
     "android:build": "npm run build && cap sync android && cd android && ./gradlew assembleDebug",
     "android:update": "bash scripts/android-update.sh",
-    "test:music": "node --test scripts/music-gateway.test.mjs scripts/music-cache.test.mjs scripts/music-artists.test.mjs scripts/music-storage.test.mjs scripts/music-playlist.test.mjs"
+    "test:music": "node --test scripts/music-gateway.test.mjs scripts/music-cache.test.mjs scripts/music-artists.test.mjs scripts/music-storage.test.mjs scripts/music-playlist.test.mjs scripts/music-live-probe.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.3.0",

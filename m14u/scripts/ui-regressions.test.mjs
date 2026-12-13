@@ -1862,6 +1862,92 @@ test('CollectionArtwork preserves round artists and 2x2 row-major collage slots 
     assert.doesNotMatch(collageHtml, /metadata-leak/);
 });
 
+test('Home browse follows the active catalog and distinguishes empty, unsupported, and unavailable lanes', async (t) => {
+    const { loadHomeBrowseSections, homeSectionLoaders } = await server.ssrLoadModule('/web/src/services/music/homeCollections.ts');
+    const { useCatalogStore } = await server.ssrLoadModule('/web/src/stores/catalogStore.ts');
+    const { useSaavnFallbackStore } = await server.ssrLoadModule('/web/src/services/jiosaavn/saavnFallback.ts');
+    const {
+        setJioSaavnDiscoveryReleaseApprovalForTest,
+        resetJioSaavnDiscoveryGateForTest,
+        resetJioSaavnVersionCacheForTest,
+    } = await server.ssrLoadModule('/web/src/services/jiosaavn/jiosaavn.ts');
+    const catalog = useCatalogStore.getState().provider;
+    const fallback = useSaavnFallbackStore.getState();
+    t.after(() => {
+        useCatalogStore.setState({ provider: catalog });
+        useSaavnFallbackStore.setState({ enabled: fallback.enabled, mode: fallback.mode, cooldownUntil: fallback.cooldownUntil });
+        resetJioSaavnDiscoveryGateForTest();
+        resetJioSaavnVersionCacheForTest();
+    });
+
+    let native = false;
+    const chartRegions = [];
+    const playlist = { id: 'PLhomeChart', name: 'Global chart' };
+    const saavnPlaylist = { id: '12345', title: 'JioSaavn playlist' };
+    const category = { id: 'category', name: 'Category', items: [saavnPlaylist] };
+    t.mock.method(Capacitor, 'isNativePlatform', () => native);
+    t.mock.method(globalThis, 'fetch', async (input) => {
+        const url = new URL(input, 'https://m14u.test');
+        if (url.pathname.endsWith('/music/charts')) {
+            chartRegions.push(url.searchParams.get('region'));
+            return Response.json({ region: 'ZZ', playlists: [playlist] });
+        }
+        if (url.pathname.endsWith('/version')) {
+            return Response.json({
+                success: true,
+                data: {
+                    mode: 'redirect', commit: 'fixture', contractVersion: 1,
+                    capabilities: ['trending', 'browse', 'suggestions'],
+                },
+            });
+        }
+        assert.ok(url.pathname.endsWith('/browse'), url.href);
+        return Response.json({
+            success: true,
+            data: { charts: [saavnPlaylist], featuredPlaylists: [saavnPlaylist], moods: [category], genres: [category] },
+        });
+    });
+    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'fixture' });
+    resetJioSaavnVersionCacheForTest();
+    const signal = new AbortController().signal;
+    const load = () => loadHomeBrowseSections(['tamil'], signal, false);
+
+    useCatalogStore.setState({ provider: 'open-audio' });
+    let lanes = await load();
+    for (const key of ['charts', 'moods', 'genres']) {
+        assert.equal(lanes[key].error?.code, 'unsupported');
+    }
+    assert.equal((await homeSectionLoaders.artists(['tamil'], signal)).error?.code, 'unsupported');
+    assert.equal((await homeSectionLoaders.albums(['tamil'], signal)).error?.code, 'unsupported');
+
+    native = true;
+    useSaavnFallbackStore.setState({ enabled: false, mode: 'youtube' });
+    lanes = await load();
+    assert.deepEqual(chartRegions, ['ZZ']);
+    assert.equal(lanes.charts.data?.[0].entity.ref.provider, 'youtube');
+    assert.deepEqual(lanes.moods.data, []);
+    assert.deepEqual(lanes.genres.data, []);
+
+    useCatalogStore.setState({ provider: 'jiosaavn' });
+    native = false;
+    setJioSaavnDiscoveryReleaseApprovalForTest(null);
+    lanes = await load();
+    for (const key of ['charts', 'moods', 'genres']) {
+        assert.equal(lanes[key].error?.code, 'unavailable');
+    }
+
+    setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'fixture' });
+    for (const isNative of [false, true]) {
+        native = isNative;
+        useSaavnFallbackStore.setState({ enabled: isNative, mode: 'jiosaavn-fallback', cooldownUntil: Date.now() + 60_000 });
+        lanes = await load();
+        assert.equal(lanes.charts.data?.[0].entity.ref.provider, 'jiosaavn');
+        assert.equal(lanes.providerPlaylists.data?.length, 1);
+        assert.equal(lanes.moods.data?.[0].items.length, 1);
+        assert.equal(lanes.genres.data?.[0].items.length, 1);
+    }
+});
+
 test('GeneratedMixesShelf and HomeCollectionSheet label generated mixes honestly and omit local edit controls on mixes', async () => {
     const { GeneratedMixesShelf, BrowseCategoriesShelf } = await server.ssrLoadModule('/web/src/components/home/CollectionShelves.tsx');
     const { HomeCollectionSheet } = await server.ssrLoadModule('/web/src/components/home/HomeCollectionSheet.tsx');
@@ -1878,7 +1964,7 @@ test('GeneratedMixesShelf and HomeCollectionSheet label generated mixes honestly
         releaseDate: null,
         label: null,
     };
-    const mixHtml = renderToStaticMarkup(createElement(GeneratedMixesShelf, {
+    const mixProps = {
         status: 'ready',
         mixes: [{
             id: 'recent-history-mix',
@@ -1889,8 +1975,11 @@ test('GeneratedMixesShelf and HomeCollectionSheet label generated mixes honestly
         }],
         onRetry: () => {},
         onSelectMix: () => {},
-    }));
-    assert.match(mixHtml, /Your Mixes/);
+    };
+    const mixHtml = renderToStaticMarkup(createElement(GeneratedMixesShelf, mixProps));
+    const emptyMix = renderToStaticMarkup(createElement(GeneratedMixesShelf, { ...mixProps, status: 'empty', mixes: [] }));
+    assert.equal(emptyMix, '');
+    assert.match(mixHtml, /Recent listens mix/);
     assert.match(mixHtml, /Your Recent Mix/);
     assert.match(mixHtml, /Generated/);
 

@@ -444,7 +444,7 @@ export function GeneratedMixesShelf({
         <section aria-labelledby="heading-your-mixes" className="space-y-3">
             <ShelfHeader
                 headingId="heading-your-mixes"
-                title="Your Mixes"
+                title="Recent listens mix"
                 subtitle="Generated automatically from your recent listening history"
                 canScroll={status === 'ready' && mixes.length > 0}
                 onScrollLeft={() => scrollByDir(-1)}

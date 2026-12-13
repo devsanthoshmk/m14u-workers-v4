@@ -18,9 +18,9 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 ### 1. Music gateway tests are missing from CI gates
 
-**Status:** Workflow edits complete. Deployment validation, APK web checks, and youtubei.js update validation now require the offline music suite. GitHub Actions execution remains to be verified after publication.
+**Status:** Commit `4d99dda` added the offline music gate to all three workflows. GitHub Actions logged 44 passing music tests in [deployment validation at `67dbba7`](https://github.com/devsanthoshmk/m14u-workers-v4/actions/runs/49056814071) and the [debug APK build at `2291bd0`](https://github.com/devsanthoshmk/m14u-workers-v4/actions/runs/49054534470). The deployment run failed later in the Render job. As of 2026-12-13, the [latest visible dependency-sync run](https://github.com/devsanthoshmk/m14u-workers-v4/actions/runs/46455189720) used `ffd099c`, which predates the gate. Hosted sync verification still needs a run containing `4d99dda` with a log showing `pnpm test:music` in **Run deterministic checks and build**. Scheduled runs with no dependency update take the resolver-only path.
 
-**Problem:** `pnpm test` includes `test:music`, but the deployment, APK, and youtubei dependency-sync workflows run individual suites and omit it. Gateway regressions can therefore pass those workflows. The testing session already identified this gap, but it remained unresolved at the audited snapshot.
+**Original finding:** At the audited snapshot, `pnpm test` included `test:music` and the three workflows omitted it from their individual suite lists. Gateway regressions could pass validation.
 
 **Locate:** [package scripts](../m14u/package.json), [deployment workflow](../.github/workflows/deploy.yml), [APK workflow](../.github/workflows/build-apk.yml), [dependency-sync workflow](../.github/workflows/youtubei-sync.yml), [gateway verification requirements](MUSIC-GATEWAY.md#verification-and-adoption).
 
@@ -28,7 +28,7 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 ### 2. Live release coverage does not cover the full provider and Home feature surface
 
-**Status:** Coverage and blocking policy documented in [Verification and adoption](MUSIC-GATEWAY.md#verification-and-adoption). Repeatable live YouTube coverage for all critical changed operations remains open.
+**Status:** The [opt-in live YouTube probe](../m14u/scripts/README.md#live-youtube-release-probe) and [release evidence policy](MUSIC-GATEWAY.md#verification-and-adoption) cover changed operations. Record unavailable evidence with the affected release.
 
 **Problem:** The required pre-deployment live smoke exercises JioSaavn search and playable CDN ranges. It does not establish live YouTube search/playlist continuation, all Home collection lanes, or Android playback. Earlier live YouTube probes were reported as manual checks, not a durable required release gate.
 
@@ -38,7 +38,7 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 ### 3. UI regression checks do not enforce the browser behavior claimed
 
-**Status:** Started. Local `pnpm test` runs a Chromium scenario for playlist persistence, sidebar navigation and keyboard resizing, both themes, long multilingual playlist names, and phone/desktop width. Populated provider fixtures, placeholder artwork, and browser import assertions remain open.
+**Status:** Closed. The [offline Chromium suite](../m14u/scripts/home-browser.test.mjs) covers sparse and full Quick picks, multilingual title wrapping, both themes, phone and desktop overflow, provider artwork, paged imports into the selected local playlist, saved-item navigation after reload, and keyboard sidebar resizing. Run it with `pnpm test:browser` or as part of local `pnpm test`.
 
 **Problem:** Many UI checks use server-rendered markup, simulated services, and CSS-class assertions. These are useful but do not prove readable titles, actual element geometry, event behavior, persistent browser storage, or responsive overflow. Reported browser checks were performed during the session; that does not make them a persistent automated gate. The reported 144 responsive cases should not be assumed to mean 144 committed browser tests.
 
@@ -82,19 +82,21 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 ### 7. Home capability and content limits need explicit product acceptance
 
-**Status:** Confirmed implementation limits; not automatically bugs. **Priority:** Medium.
+**Status:** Capability matrix and factual label corrections implemented. Product acceptance of the observed scope and Android device verification are pending. **Priority:** Medium.
 
-**Problem:** “Your Mixes” currently derives one recent-listens mix from local history. Artist/album shelves use search queries rather than a dedicated personalized feed. Charts/moods/genres use website JioSaavn browse; Android does not have identical browse support. Broad statements such as “all sections work” can conceal these limits.
+**Problem:** The audit found that the shelf labeled “Your Mixes” derived one mix from local history. Artist and album shelves use catalog search. Chart, mood, and genre coverage depends on the active catalog and platform. Broad statements such as “all sections work” can conceal these limits.
 
 **Locate:** [homeCollections](../m14u/web/src/services/music/homeCollections.ts), especially `generateHomeMixes`, `searchLane`, and `loadHomeBrowseSections`; [appCollections](../m14u/web/src/services/music/appCollections.ts), especially `getHomeBrowseCollections`; [Home rendering](../m14u/web/src/pages/HomePage.tsx).
 
 **Done when:** The supported behavior and empty/unsupported states are documented and checked for each platform. Labels accurately describe the data. Expand capability only if required; this issue does not request a recommendation backend, universal mood tagging, or fabricated shelf content.
 
+See [Home capabilities](../m14u/web/src/services/music/README.md#home-capabilities) for the current behavior. Offline UI regression fixtures exercise Home browse for both web catalogs and both Android routes. The Android cases simulate native route policy and provider responses. No attached Android device was available for a WebView check.
+
 ## C. Maintainability and documentation
 
 ### 8. Home components have accumulated too many responsibilities
 
-**Status:** Confirmed maintenance risk, not proof of broken behavior. **Priority:** Medium after correctness work.
+**Status:** Addressed for the collection sheet import workflow. The [sheet import hook](../m14u/web/src/components/home/useCollectionSheetImport.ts) owns the picker, create-and-import sequence, and cancellation. The sheet still owns shared feedback and the transition to the destination playlist. The [offline Chromium suite](../m14u/scripts/home-browser.test.mjs) checks paged imports, row-based creation, failure, and cancellation.
 
 **Problem:** At audit, HomePage was about 1,900 lines, HomeCollectionSheet about 775, and CollectionShelves about 659. The accumulated Home commit touched 103 files with roughly 10,400 insertions. This increases the difficulty of understanding ownership and reviewing regressions; file size alone is not a reason to rewrite everything.
 
@@ -128,7 +130,7 @@ These items describe observed process failures. They are not assertions that the
 
 ### 11. Completion claims exceeded the available verification
 
-**Status:** Historical failure with remaining coverage gaps in issues 1–4. **Priority:** High for acceptance reporting.
+**Status:** Closed for reporting practice. The [acceptance evidence guide](MAINTENANCE.md#acceptance-evidence) defines what to record and shows how to report the limits of earlier evidence. See issues 1–4 for current coverage and verification status.
 
 **Problem:** “Ready” reports preceded discovery-configuration failures, provider-placeholder artwork fixes, and sparse production Quick picks fixes. Populated fixtures did not expose all live-data conditions. High reviewer scores also did not prove completion; the backend session made a further artist-credit fix after its final scoring round.
 

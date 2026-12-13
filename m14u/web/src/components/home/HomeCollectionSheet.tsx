@@ -33,6 +33,7 @@ import type { useHomeCollections } from '@/hooks/useHomeCollections';
 import { useSavedLibrary } from '@/hooks/useSavedLibrary';
 import { appSavedLibrary } from '@/services/music/appCollections';
 import { CollectionArtwork } from './CollectionArtwork';
+import { useCollectionSheetImport, type CollectionSheetFeedback } from './useCollectionSheetImport';
 
 type HomeSelection = NonNullable<ReturnType<typeof useHomeCollections>['selection']>;
 
@@ -104,24 +105,14 @@ function HomeCollectionSheetBody({
     onImportInto,
     onOpenLocalPlaylist,
 }: Omit<HomeCollectionSheetProps, 'selection'> & { selection: HomeSelection }) {
-    const importControllerRef = useRef<AbortController | null>(null);
     const savedLibrary = useSavedLibrary();
     const [savingCollection, setSavingCollection] = useState(false);
 
-    const [feedback, setFeedback] = useState<{ kind: 'error' | 'success'; text: string; playlistId?: string } | null>(null);
-    const [showImportPanel, setShowImportPanel] = useState(false);
-    const [pendingImportLabel, setPendingImportLabel] = useState<string | null>(null);
-    const [pendingSource, setPendingSource] = useState<ImportSource | null>(null);
-    const [newPlaylistName, setNewPlaylistName] = useState('');
-    const [creatingAndImporting, setCreatingAndImporting] = useState(false);
+    const [feedback, setFeedback] = useState<CollectionSheetFeedback | null>(null);
     const [editingName, setEditingName] = useState(false);
     const [renameDraft, setRenameDraft] = useState('');
     const [savingEdit, setSavingEdit] = useState(false);
     const [startingPlay, setStartingPlay] = useState(false);
-
-    useEffect(() => () => {
-        importControllerRef.current?.abort();
-    }, []);
 
     const isLocal = selection.target.kind === 'local';
     const isMix = selection.target.kind === 'mix';
@@ -185,57 +176,6 @@ function HomeCollectionSheetBody({
         }
     };
 
-    const startImport = async (playlistId: string, source: ImportSource, playlistName: string) => {
-        importControllerRef.current?.abort();
-        const controller = new AbortController();
-        importControllerRef.current = controller;
-        setPendingImportLabel(`Importing into “${playlistName}”…`);
-        setFeedback(null);
-        try {
-            const result = await onImportInto(playlistId, source, { signal: controller.signal });
-            if (controller.signal.aborted) {
-                setFeedback({ kind: 'error', text: 'Import cancelled.' });
-                return;
-            }
-            if (!result.ok) {
-                showError(result.error);
-                return;
-            }
-            const { added, skipped } = result.data;
-            const summary = skipped > 0
-                ? `Added ${added} track${added === 1 ? '' : 's'} to “${result.data.playlist.name}” (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped).`
-                : `Added ${added} track${added === 1 ? '' : 's'} to “${result.data.playlist.name}”.`;
-            setFeedback({ kind: 'success', text: summary, playlistId: result.data.playlist.id });
-            setShowImportPanel(false);
-            setPendingSource(null);
-        } finally {
-            if (importControllerRef.current === controller) {
-                importControllerRef.current = null;
-                setPendingImportLabel(null);
-            }
-        }
-    };
-
-    const handleCreateAndImport = async (event: FormEvent) => {
-        event.preventDefault();
-        const sourceToImport = pendingSource ?? collectionImportSource;
-        const trimmed = newPlaylistName.trim();
-        if (!trimmed || !sourceToImport) return;
-        setCreatingAndImporting(true);
-        setFeedback(null);
-        try {
-            const created = await onCreatePlaylist(trimmed);
-            if (!created.ok) {
-                showError(created.error);
-                return;
-            }
-            setNewPlaylistName('');
-            await startImport(created.data.id, sourceToImport, created.data.name);
-        } finally {
-            setCreatingAndImporting(false);
-        }
-    };
-
     const handleRenameSubmit = async (event: FormEvent) => {
         event.preventDefault();
         if (!localId) return;
@@ -294,7 +234,21 @@ function HomeCollectionSheetBody({
         }
     };
 
-    const activeSourceForModal = pendingSource ?? collectionImportSource;
+    const {
+        activeSource,
+        cancelImport,
+        closeImportPanel,
+        creatingAndImporting,
+        handleCreateAndImport,
+        newPlaylistName,
+        openSongImport,
+        pendingImportLabel,
+        pendingSource,
+        setNewPlaylistName,
+        showImportPanel,
+        startImport,
+        toggleCollectionImport,
+    } = useCollectionSheetImport({ collectionImportSource, onCreatePlaylist, onImportInto, setFeedback, showError });
 
     return (
         <>
@@ -416,10 +370,7 @@ function HomeCollectionSheetBody({
                         {collectionImportSource && (
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setPendingSource(null);
-                                    setShowImportPanel((prev) => !prev);
-                                }}
+                                onClick={toggleCollectionImport}
                                 aria-expanded={showImportPanel && !pendingSource}
                                 className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-surface px-3.5 text-xs sm:text-[13px] font-semibold text-foreground hover:bg-surface-hover transition-colors"
                             >
@@ -453,7 +404,7 @@ function HomeCollectionSheetBody({
                         </span>
                         <button
                             type="button"
-                            onClick={() => importControllerRef.current?.abort()}
+                            onClick={cancelImport}
                             className="shrink-0 rounded-lg border border-current/25 px-2.5 py-1 text-[11px] font-semibold hover:bg-card/40 transition-colors"
                         >
                             Cancel import
@@ -495,7 +446,7 @@ function HomeCollectionSheetBody({
                 )}
 
                 {/* Import Picker Panel */}
-                {showImportPanel && activeSourceForModal && (
+                {showImportPanel && activeSource && (
                     <div className="rounded-xl border border-[var(--border-strong)] bg-surface/80 p-3.5 space-y-3">
                         <div className="flex items-center justify-between gap-2">
                             <p className="text-xs font-semibold text-foreground">
@@ -503,10 +454,7 @@ function HomeCollectionSheetBody({
                             </p>
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setShowImportPanel(false);
-                                    setPendingSource(null);
-                                }}
+                                onClick={closeImportPanel}
                                 aria-label="Close import panel"
                                 className="rounded-md p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
                             >
@@ -521,7 +469,7 @@ function HomeCollectionSheetBody({
                                         key={playlist.id}
                                         type="button"
                                         disabled={Boolean(pendingImportLabel) || creatingAndImporting}
-                                        onClick={() => void startImport(playlist.id, activeSourceForModal, playlist.name)}
+                                        onClick={() => void startImport(playlist.id, activeSource, playlist.name)}
                                         className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-card px-3 text-xs font-medium text-foreground hover:bg-surface-hover transition-colors disabled:opacity-60"
                                     >
                                         <Plus className="size-3 text-primary" aria-hidden="true" />
@@ -532,7 +480,10 @@ function HomeCollectionSheetBody({
                             </div>
                         )}
 
-                        <form onSubmit={(e) => void handleCreateAndImport(e)} className="flex items-center gap-2">
+                        <form onSubmit={(event) => {
+                            event.preventDefault();
+                            void handleCreateAndImport();
+                        }} className="flex items-center gap-2">
                             <input
                                 type="text"
                                 value={newPlaylistName}
@@ -627,10 +578,7 @@ function HomeCollectionSheetBody({
                                 }
                                 onImportSong={
                                     !isLocal
-                                        ? () => {
-                                            setPendingSource(song.ref);
-                                            setShowImportPanel(true);
-                                        }
+                                        ? () => openSongImport(song.ref)
                                         : undefined
                                 }
                             />

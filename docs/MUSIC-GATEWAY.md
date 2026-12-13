@@ -30,7 +30,11 @@ JioSaavn retains its existing independent metadata origins and paged routes. Pla
 
 Mood discovery initially uses provider searches with language/mood terms. Such searches provide candidates rather than verified track-level mood or language labels. Local membership and history filters operate over supplied/loaded candidates; they do not imply exhaustive catalog search. Optional fields and incomplete pages remain explicit in the typed contract.
 
+Home uses different song and collection sources depending on the platform and catalog. See [Home capabilities](../m14u/web/src/services/music/README.md#home-capabilities) for the shelf labels and empty, unsupported, and retry states.
+
 ## Verification and adoption
+
+Use the [acceptance evidence guide](MAINTENANCE.md#acceptance-evidence) when reporting the results of these checks.
 
 The optional metadata cache bounds entry count and in-flight work. Shared requests retain independent cancellation for each subscriber; abandoning all subscribers aborts their transport and prevents late results entering the cache. Cache keys include locale and page parameters. The selected-artist helper interleaves one source page per artist with independent cursors, bounded concurrency and explicit partial failures.
 
@@ -39,9 +43,13 @@ Run `pnpm test:music`, `pnpm typecheck` and `pnpm lint` from `m14u/` for the cli
 | Stage | Required checks and follow-up |
 | --- | --- |
 | Offline validation | Deployment, APK, and youtubei.js update workflows run `pnpm test:music` before proceeding. Catalog fixtures exercise YouTube search and playlist continuations and charts. Local `pnpm test` runs [Home browser checks](../m14u/scripts/README.md#checks) with provider requests intercepted. |
-| Before production deployment | `pnpm test:live:smoke` blocks deployment if JioSaavn search or playable ranges fail. Use `pnpm test:live` when changing JioSaavn discovery and metadata behavior. Run the [gateway provider and UI checks](MUSIC-GATEWAY-PLAN.md#verification-by-operation) for changed YouTube and Home flows. Keep live YouTube and Home browse checks manual so upstream browse variability cannot block unrelated releases. |
-| After deployment | The [deployment verification](SETUP.md#hosting-and-android-tooling) checks the deployed bundle and provider origins. Smoke-test affected Home lanes on the deployed website after discovery changes. |
-| Android device | Use the [device checklist](CAPACITOR.md#build-and-verify) for playback, queue ordering, background controls, and catalog fallback and recovery. |
+| Before production deployment | `pnpm test:live:smoke` blocks deployment if JioSaavn search or playable ranges fail. Use `pnpm test:live` when changing JioSaavn discovery and metadata behavior. Run the [live YouTube probe](../m14u/scripts/README.md#live-youtube-release-probe) manually on the clean candidate for critical changed YouTube operations, including affected paths after a youtubei.js update. The release owner holds the affected release on a confirmed regression or missing critical evidence until a repeat from a clean vantage or a supported control establishes the result. Optional browse variants are advisory. |
+| After deployment | The [deployment verification](SETUP.md#hosting-and-android-tooling) checks the deployed bundle and provider origins. After revision verification, repeat the affected YouTube probes against the hosted Worker and smoke-test changed Home lanes. Confirmed regressions require release-owner triage and a rollback or forward-fix decision. Optional browse and inconclusive manual results stay outside automated rollback. |
+| Android device | Require candidate evidence from the [device checklist](CAPACITOR.md#build-and-verify) when native playback, resolver delivery, or collection queue handoff changes. Record the APK build, served web revision, OS/device and resolver capabilities alongside playback, queue order, background controls and affected fallback/recovery results. |
+
+For changed YouTube stream resolution, run the [resolver live smoke](LIVE-RESOLVER-SETUP.md#smoke-testing-and-automated-ci-syncsigning) alongside the applicable metadata probes. Use the device checklist for native playback evidence.
+
+For a changed Home flow, record the catalog and expectations for each affected lane. On JioSaavn web, exercise For You, Quick picks, language picks, artist and album search shelves, and affected featured, chart, mood and genre collections. On Android YouTube, check search-backed shelves and chart-fed collections, including the expected empty mood and genre lanes. Check Open Audio's supported empty states when affected. Seed a local playlist and listening history for Your playlists, Recently played and Your Mixes. Open a representative card and check provider identity and the changed details, load-more, play or import action. For import, verify the selected local destination reopens with the expected source order. Keep sparse states, duplicate occurrences and import atomicity covered offline. Use the [JioSaavn repair runbook](../m14u/jiosaavn/docs/REPAIR.md) for upstream, CDN or origin failures.
 
 The app composition shares one lazy IndexedDB repository across catalog modes. Use the [Home and playlist contracts](../m14u/web/src/services/music/README.md#home-and-user-playlists) for application and future rendering work. The data boundary leaves playback and the Android native service with their existing owners.
 

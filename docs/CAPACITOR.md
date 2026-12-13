@@ -34,6 +34,8 @@ Install the prerequisites in [setup](SETUP.md), then run `pnpm android:build`. T
 
 On a device, check search from the WebView, `NativePlayback.getCapabilities()`, audible playback and seeking, queue edits preserving active playback, background/screen-off auto-advance and lock-screen controls, offline cold-start fallback/reconnect, F1/F3 fallback behavior via `m14u.fallback.*`, and resume sync. Search failures point first to the built-in API URL or API reachability. If search succeeds but audio fails, distinguish stream resolution, media URL loading, and native service errors. A browser smoke test does not exercise the Android bridge.
 
+For Home, check the active catalog badge, Global charts and absent mood and genre shelves on successful YouTube browse, then check the JioSaavn browse shelves with F3 fallback active and discovery approved. Record unavailable lanes separately from empty ones. See [Home capabilities](../m14u/web/src/services/music/README.md#home-capabilities).
+
 ### Local debug lane
 
 Run Vite on the host loopback, then build and install the debug APK from another terminal (replace the serial with yours):

@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { chromium } from '../jiosaavn/scripts/node_modules/playwright/index.mjs';
 
-test('Home persists local playlists and fits phone and desktop layouts in both themes', { timeout: 45_000 }, async t => {
+async function startHomeBrowser(t) {
   const vite = spawn(process.execPath, [
     'node_modules/vite/bin/vite.js', '--config', 'web/vite.dev.config.ts', '--host', '127.0.0.1', '--port', '0',
   ]);
@@ -29,23 +29,54 @@ test('Home persists local playlists and fits phone and desktop layouts in both t
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'light' });
-  page.setDefaultTimeout(8000);
-  await page.route('**/*', route => {
-    const url = new URL(route.request().url());
-    if (url.origin !== origin || url.pathname.startsWith('/api/')) {
-      return route.fulfill({ status: 503, body: 'Fixture: catalog unavailable' });
-    }
-    return route.continue();
+  return { browser, origin };
+}
+
+async function openHome(t, { browser, origin }, width, fixture) {
+  const context = await browser.newContext({
+    viewport: { width, height: 900 },
+    colorScheme: 'light',
+    serviceWorkers: 'block',
   });
+  const misses = new Set();
+  t.after(async () => {
+    await context.close();
+    assert.deepEqual([...misses], [], 'Unexpected requests in populated Home fixture');
+  });
+  await context.route('**/*', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin === origin && !/^\/(api|__local)(\/|$)/.test(url.pathname)) {
+      return route.continue();
+    }
+    if (url.origin === 'https://fonts.googleapis.com' && url.pathname === '/css2') {
+      return route.fulfill({ contentType: 'text/css', body: '' });
+    }
+    const response = request.method() === 'GET' && fixture?.(url, origin);
+    if (response) return route.fulfill(response);
+    if (fixture) misses.add(`${request.method()} ${url.href}`);
+    return route.fulfill({ status: 503, body: 'Fixture: catalog unavailable' });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
   await page.goto(origin);
   await page.getByRole('button', { name: 'Continue to M14U' }).click();
-  await page.getByRole('heading', { name: 'Quick picks' }).waitFor();
+  await page.getByRole('heading', { name: /^Quick picks/ }).waitFor();
+  return page;
+}
+
+async function createPlaylist(page, name) {
   await page.getByRole('button', { name: 'New playlist' }).click();
-  const name = 'தமிழ் • 日本語 • A long playlist title for a narrow screen';
-  await page.getByRole('textbox', { name: 'New playlist name' }).fill(name);
-  await page.getByRole('textbox', { name: 'New playlist name' }).press('Enter');
+  const input = page.getByRole('textbox', { name: 'New playlist name' });
+  await input.fill(name);
+  await input.press('Enter');
   await page.getByRole('button', { name: `Open playlist ${name}`, exact: true }).waitFor();
+}
+
+test('Home persists local playlists and fits phone and desktop layouts in both themes', { timeout: 45_000 }, async t => {
+  const page = await openHome(t, await startHomeBrowser(t), 390);
+  const name = 'தமிழ் • 日本語 • A long playlist title for a narrow screen';
+  await createPlaylist(page, name);
 
   for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
     await page.setViewportSize(viewport);
@@ -69,9 +100,324 @@ test('Home persists local playlists and fits phone and desktop layouts in both t
 
   const handle = page.getByRole('separator', { name: 'Resize navigation sidebar' });
   const width = Number(await handle.getAttribute('aria-valuenow'));
+  const before = await sidebar.boundingBox();
   await handle.press('ArrowRight');
   await page.waitForFunction(previous => {
     const handle = document.querySelector('[aria-label="Resize navigation sidebar"]');
     return Number(handle?.getAttribute('aria-valuenow')) > previous;
   }, width);
+  assert.ok((await sidebar.boundingBox()).width > before.width);
+  await assertFitsViewport(page, 1440);
+});
+
+const longTitle = 'தமிழ் இசை • 日本語のメロディー • An evening song for the whole city';
+const playlistName = 'Fixture featured playlist';
+const coverUrl = 'https://covers.example.test/artist.png';
+const placeholderUrl = 'https://www.jiosaavn.com/_i/3.0/artist-default-music.png';
+const coverBytes = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=',
+  'base64',
+);
+
+function song(id, name) {
+  return { id, name, primaryArtists: 'Fixture singer', duration: 180, language: 'tamil' };
+}
+
+function populatedFixture(trackCount) {
+  const songs = Array.from({ length: trackCount }, (_, index) =>
+    song(`quick-${index}`, index === 0 ? longTitle : `Fixture Quick pick ${index + 1}`));
+  const imported = [song('import-first', 'Fixture import first'), song('import-second', 'Fixture import second')];
+  const featured = { id: 'featured', name: playlistName, image: coverUrl };
+  const chart = { id: 'chart', name: 'Fixture chart', image: coverUrl };
+  const category = { id: 'tamil', name: 'Tamil', items: [chart] };
+  const playlistPages = new Set();
+  const success = (data, pagination) => ({ json: { success: true, data, meta: { entitiesDecoded: true, pagination } } });
+
+  const artworkRequests = new Set();
+  function respond(url, origin) {
+    if ([coverUrl, placeholderUrl].includes(url.href)) {
+      artworkRequests.add(url.href);
+      return { contentType: 'image/png', body: coverBytes };
+    }
+    if (url.origin === origin && url.pathname.startsWith('/__local/vercel/api/')) {
+      switch (url.pathname.slice('/__local/vercel/api/'.length)) {
+        case 'version':
+          return success({
+            commit: 'vite-local', contractVersion: 1, mode: 'redirect',
+            capabilities: ['trending', 'browse', 'suggestions'],
+          });
+        case 'trending':
+          return success({ songs, playlists: [], albums: [], languages: ['tamil'] });
+        case 'browse':
+          return success({ charts: [chart], featuredPlaylists: [featured], moods: [category], genres: [category] });
+        case 'search/artists':
+          return success({ results: [
+            { id: 'placeholder-artist', name: 'Fixture placeholder artist', image: placeholderUrl },
+            { id: 'covered-artist', name: 'Fixture covered artist', image: coverUrl },
+          ] }, { hasMore: false });
+        case 'search/albums':
+        case 'search/songs':
+          return success({ results: [] }, { hasMore: false });
+        case 'songs/import-first':
+          return success(imported[0]);
+        case 'playlists': {
+          const id = url.searchParams.get('id');
+          const page = url.searchParams.get('page');
+          if (id === chart.id && page === '0') {
+            return success({ ...chart, songs }, { hasMore: false, total: songs.length });
+          }
+          if (id === featured.id && ['0', '1'].includes(page)) {
+            playlistPages.add(page);
+            const hasMore = page === '0';
+            return success({ ...featured, songs: [imported[Number(page)]] }, {
+              hasMore, nextPage: hasMore ? 1 : null, total: imported.length,
+            });
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  return { respond, songs, imported, playlistPages, artworkRequests };
+}
+
+async function assertFitsViewport(page, width) {
+  const geometry = await page.evaluate(() => {
+    const main = document.querySelector('main');
+    const bounds = main.getBoundingClientRect();
+    return {
+      documentWidth: document.documentElement.scrollWidth,
+      mainWidth: main.clientWidth,
+      mainScrollWidth: main.scrollWidth,
+      left: bounds.left,
+      right: bounds.right,
+    };
+  });
+  assert.equal(geometry.documentWidth, width);
+  assert.ok(geometry.left >= 0 && geometry.right <= width, JSON.stringify(geometry));
+  assert.ok(geometry.mainScrollWidth <= geometry.mainWidth + 1, JSON.stringify(geometry));
+}
+
+async function assertQuickPicks(page, songs) {
+  const shelf = page.getByRole('region', { name: /^Quick picks/ }).last();
+  const tracks = shelf.getByRole('button', { name: /^Play .* by Fixture singer$/ });
+  await tracks.first().waitFor();
+  assert.deepEqual(await tracks.evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))),
+    songs.map(track => `Play ${track.name} by Fixture singer`));
+  return shelf;
+}
+
+async function assertWrappedTitle(title) {
+  const geometry = await title.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const lines = Array.from(range.getClientRects());
+    const visible = lines.filter(line => line.bottom <= bounds.bottom + 1);
+    return {
+      visibleLines: new Set(visible.map(line => Math.round(line.top))).size,
+      fitsHorizontally: visible.every(line => line.left >= bounds.left - 1 && line.right <= bounds.right + 1),
+      metadataTop: element.nextElementSibling.getBoundingClientRect().top,
+      titleBottom: bounds.bottom,
+    };
+  });
+  assert.equal(geometry.visibleLines, 2, JSON.stringify(geometry));
+  assert.ok(geometry.fitsHorizontally && geometry.titleBottom <= geometry.metadataTop, JSON.stringify(geometry));
+}
+
+test('Populated Home fits sparse Quick picks and scrolls full Quick picks without page overflow', { timeout: 60_000 }, async t => {
+  const app = await startHomeBrowser(t);
+  const sparse = populatedFixture(2);
+  const sparsePage = await openHome(t, app, 1440, sparse.respond);
+  const grid = await assertQuickPicks(sparsePage, sparse.songs);
+  assert.ok(await grid.evaluate(element => element.scrollWidth <= element.clientWidth &&
+    Array.from(element.children).every(card => {
+      const bounds = card.getBoundingClientRect();
+      const gridBounds = element.getBoundingClientRect();
+      return bounds.left >= gridBounds.left - 1 && bounds.right <= gridBounds.right + 1;
+    })));
+  assert.equal(await sparsePage.getByRole('button', { name: /^Scroll Quick picks/ }).count(), 0);
+
+  const full = populatedFixture(16);
+  const page = await openHome(t, app, 1440, full.respond);
+  const shelf = await assertQuickPicks(page, full.songs);
+  const left = page.getByRole('button', { name: 'Scroll Quick picks left' });
+  const right = page.getByRole('button', { name: 'Scroll Quick picks right' });
+  await right.waitFor();
+  assert.ok(await left.isDisabled());
+  assert.ok(await right.isEnabled());
+  for (let click = 0; click < full.songs.length && await right.isEnabled(); click++) {
+    const previous = await shelf.evaluate(element => {
+      element.removeAttribute('data-test-scroll-ended');
+      element.addEventListener('scrollend', () => element.setAttribute('data-test-scroll-ended', ''), { once: true });
+      return element.scrollLeft;
+    });
+    await right.click();
+    await page.locator('[data-test-scroll-ended]').waitFor();
+    assert.ok(await shelf.evaluate((element, previous) => element.scrollLeft > previous + 2, previous));
+  }
+  assert.ok(await right.isDisabled());
+  assert.ok(await left.isEnabled());
+  assert.ok(await shelf.evaluate(element => element.scrollLeft + element.clientWidth >= element.scrollWidth - 2));
+  await shelf.evaluate(element => element.scrollTo({ left: 0, behavior: 'instant' }));
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.waitForFunction(dark => document.documentElement.classList.contains('dark') === dark, scheme === 'dark');
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      await assertFitsViewport(page, width);
+      assert.ok(await shelf.evaluate(element => element.scrollWidth > element.clientWidth + 2));
+      const title = shelf.getByText(longTitle, { exact: true });
+      await assertWrappedTitle(title);
+    }
+  }
+  assert.equal(await right.isVisible(), false);
+  await shelf.evaluate(element => element.scrollTo({ left: element.scrollWidth, behavior: 'instant' }));
+  assert.ok(await shelf.evaluate(element => element.scrollLeft + element.clientWidth >= element.scrollWidth - 2));
+  await assertFitsViewport(page, 390);
+});
+
+test('Home renders provider artwork and persists imports in the selected local playlist', { timeout: 60_000 }, async t => {
+  const fixture = populatedFixture(16);
+  const page = await openHome(t, await startHomeBrowser(t), 390, fixture.respond);
+  for (const [name, source] of [
+    ['Fixture placeholder artist', '/branding/mark.svg'],
+    ['Fixture covered artist', coverUrl],
+  ]) {
+    const card = page.getByRole('region', { name: 'Artists', exact: true })
+      .getByRole('button', { name: `Open artist ${name}`, exact: true });
+    await card.scrollIntoViewIfNeeded();
+    const image = card.locator(`img[src="${source}"]`);
+    await image.waitFor();
+    assert.ok(await image.evaluate(async element => {
+      await element.decode();
+      return element.naturalWidth > 0 && element.getBoundingClientRect().width > 0;
+    }));
+  }
+  assert.ok(fixture.artworkRequests.has(coverUrl));
+  assert.equal(fixture.artworkRequests.has(placeholderUrl), false);
+
+  const target = 'Import destination';
+  const sibling = 'Other local playlist';
+  for (const name of [target, sibling]) {
+    await createPlaylist(page, name);
+    await page.getByRole('dialog', { name, exact: true })
+      .getByRole('button', { name: 'Close collection details' }).click();
+  }
+  await page.getByRole('region', { name: 'Catalog playlists', exact: true })
+    .getByRole('button', { name: `Open playlist ${playlistName}`, exact: true }).click();
+  const provider = page.getByRole('dialog', { name: playlistName, exact: true });
+  await provider.getByText(fixture.imported[0].name, { exact: true }).waitFor();
+  const dialogBounds = await provider.boundingBox();
+  assert.ok(dialogBounds.x >= 0 && dialogBounds.x + dialogBounds.width <= 390);
+  await assertFitsViewport(page, 390);
+  await provider.getByRole('button', { name: 'Save to library' }).click();
+  await provider.getByRole('button', { name: 'Remove from library' }).waitFor();
+  await provider.getByRole('button', { name: 'Import to playlist' }).click();
+  await provider.getByRole('button', { name: `${target} (0)`, exact: true }).click();
+  await provider.getByText(`Added 2 tracks to “${target}”.`, { exact: true }).waitFor();
+  assert.deepEqual([...fixture.playlistPages].sort(), ['0', '1']);
+  await provider.getByRole('button', { name: 'View playlist' }).click();
+
+  const importedDialog = page.getByRole('dialog', { name: target, exact: true });
+  const expectedTitles = fixture.imported.map(track => track.name);
+  const removeButtons = importedDialog.getByRole('button', { name: /^Remove .* from playlist$/ });
+  const expectedRows = expectedTitles.map(title => `Remove ${title} from playlist`);
+  const rowNames = () => removeButtons.evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')));
+  await importedDialog.getByRole('button', { name: expectedRows.at(-1), exact: true }).waitFor();
+  assert.deepEqual(await rowNames(), expectedRows);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  const sidebar = page.getByRole('complementary').first();
+  await sidebar.getByRole('button', { name: new RegExp(target) }).click();
+  await importedDialog.getByRole('button', { name: expectedRows.at(-1), exact: true }).waitFor();
+  assert.deepEqual(await rowNames(), expectedRows);
+  await importedDialog.getByRole('button', { name: 'Close collection details' }).click();
+  await sidebar.getByRole('button', { name: new RegExp(sibling) }).click();
+  const empty = page.getByRole('dialog', { name: sibling, exact: true });
+  await empty.getByText(/Import an album or featured playlist/).waitFor();
+  assert.equal(await empty.getByText(/^Fixture import/).count(), 0);
+  await empty.getByRole('button', { name: 'Close collection details' }).click();
+  await sidebar.getByRole('button', { name: new RegExp(playlistName) }).click();
+  await provider.getByText(expectedTitles[0], { exact: true }).waitFor();
+  assert.equal(await provider.getByRole('button', { name: 'Remove from library' }).getAttribute('aria-pressed'), 'true');
+});
+
+test('Collection sheet creates from a row and leaves the destination intact on failure or cancellation', { timeout: 60_000 }, async t => {
+  const fixture = populatedFixture(16);
+  const page = await openHome(t, await startHomeBrowser(t), 390, fixture.respond);
+  const provider = page.getByRole('dialog', { name: playlistName, exact: true });
+  const openProvider = () => page.getByRole('region', { name: 'Catalog playlists', exact: true })
+    .getByRole('button', { name: `Open playlist ${playlistName}`, exact: true }).click();
+  const closeDetails = dialog => dialog.getByRole('button', { name: 'Close collection details' }).click();
+  const firstTrack = fixture.imported[0].name;
+  const destination = 'Playlist from one row';
+
+  await openProvider();
+  await provider.getByRole('button', { name: `Add ${firstTrack} to playlist`, exact: true }).click();
+  await provider.getByRole('textbox', { name: 'New playlist name' }).fill(`  ${destination}  `);
+  await provider.getByRole('button', { name: 'Create & import' }).click();
+  await provider.getByRole('status').getByText(`Added 1 track to “${destination}”.`, { exact: true }).waitFor();
+  await provider.getByRole('button', { name: 'View playlist' }).click();
+  const local = page.getByRole('dialog', { name: destination, exact: true });
+  const removeRow = local.getByRole('button', { name: /^Remove .* from playlist$/ });
+  await removeRow.waitFor();
+  assert.equal(await removeRow.getAttribute('aria-label'), `Remove ${firstTrack} from playlist`);
+  await closeDetails(local);
+
+  await openProvider();
+  const continuation = url => url.pathname === '/__local/vercel/api/playlists'
+    && url.searchParams.get('id') === 'featured' && url.searchParams.get('page') === '1';
+  await provider.getByRole('button', { name: 'Import to playlist' }).click();
+  const pickerDestination = provider.getByRole('button', { name: `${destination} (1)`, exact: true });
+  for (const closeSheet of [false, true]) {
+    const releaseContinuation = Promise.withResolvers();
+    await page.route(continuation, async route => {
+      await releaseContinuation.promise;
+      await route.abort();
+    }, { times: 1 });
+    try {
+      await Promise.all([
+        page.waitForRequest(request => continuation(new URL(request.url()))),
+        pickerDestination.click(),
+      ]);
+      if (closeSheet) {
+        await Promise.all([
+          page.waitForEvent('requestfailed', request => continuation(new URL(request.url()))),
+          closeDetails(provider),
+        ]);
+        await provider.waitFor({ state: 'hidden' });
+      } else {
+        await provider.getByRole('button', { name: 'Cancel import' }).click();
+        await provider.getByRole('status').getByText('Import cancelled.', { exact: true }).waitFor();
+        assert.equal(await pickerDestination.isEnabled(), true);
+      }
+    } finally {
+      releaseContinuation.resolve();
+    }
+  }
+
+  await openProvider();
+  await provider.getByRole('button', { name: 'Import to playlist' }).click();
+  await pickerDestination.waitFor();
+  assert.equal(await pickerDestination.isEnabled(), true);
+  assert.equal(await provider.getByRole('button', { name: 'Cancel import' }).count(), 0);
+
+  // Return the invalid continuation last because the provider caches decoded pages.
+  await page.route(continuation, route => {
+    const response = fixture.respond(new URL(route.request().url()), new URL(page.url()).origin);
+    response.json.meta.pagination.total += 1;
+    return route.fulfill(response);
+  }, { times: 1 });
+  await pickerDestination.click();
+  await provider.getByRole('status').getByText('Provider collection count changed during import', { exact: true }).waitFor();
+  assert.equal(await provider.getByRole('button', { name: 'View playlist' }).count(), 0);
+  await closeDetails(provider);
+  await page.getByRole('button', { name: `Open playlist ${destination}`, exact: true }).click();
+  await removeRow.waitFor();
+  assert.equal(await removeRow.getAttribute('aria-label'), `Remove ${firstTrack} from playlist`);
 });

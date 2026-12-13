@@ -18,7 +18,8 @@
   - Reuses [`ci/verify-live.mjs`](ci/verify-live.mjs) (`verifyJioSaavnLive` / `probeOriginProfile`) and [`../jiosaavn/scripts/diagnose-saavn.mjs`](../jiosaavn/scripts/diagnose-saavn.mjs) (`--live`) to assert discovery categories, CDN `206` strong `ETag` ranges, regional/`urdu` language controls, `channel.getDetails` enrichment, and catalog routes.
   - Separates `[LIVE_EVIDENCE_UNAVAILABLE]` (blocked network vantage, Akamai `403`, or `429` rate limits) from genuine contract failures, and guarantees deterministic cleanup of the Vite SSR instance and both loopback HTTP servers so the Node test runner exits cleanly.
 - Deployment, APK, and youtubei.js dependency-update workflows run `pnpm test:music` in offline validation.
-- The local `pnpm test` command includes [Home browser checks](home-browser.test.mjs) in Chromium with provider requests intercepted. Run `pnpm test:browser` for browser-only verification before merging Home changes. Set up Chromium from `m14u/`:
+- The UI regression suite uses controlled responses to check Home browse across both web catalogs and both Android catalog routes. It checks successful, empty, unsupported, and unavailable lanes. The Android fixture simulates the native route policy. See the [Android guide](../../docs/CAPACITOR.md#build-and-verify) for the WebView check.
+- The local `pnpm test` command includes [Home browser checks](home-browser.test.mjs) in Chromium. Offline fixtures cover catalog unavailability, sparse and full Quick picks, multilingual title wrapping and overflow at phone and desktop widths in both themes, provider artwork, paged imports and persistence in the selected playlist, saved-library navigation, and keyboard sidebar resizing. Import checks also exercise row-based create-and-import, failure, and cancellation. Run `pnpm test:browser` for browser-only verification before merging Home changes. Set up Chromium from `m14u/`:
 
   ```sh
   npm --prefix jiosaavn/scripts ci --ignore-scripts
@@ -28,6 +29,29 @@
 
 - [Manual console smoke check](manual/console-api-smoke.js) runs in `dev-browser`, not Node or CI. With the app already running at `http://localhost:5173`, run `dev-browser --browser m14u-test < scripts/manual/console-api-smoke.js` from `m14u/`.
 - [`local-dev-routing.test.mjs`](local-dev-routing.test.mjs) uses the Vite dev config and loopback HTTP to verify local profile capabilities, Home discovery failover, and audio redirect and byte-range behavior with offline upstream fixtures. It runs in `pnpm test:ui`.
+
+## Live YouTube release probe
+
+Run from `m14u/` with project dependencies installed. Select the operations affected by the release. Candidate mode runs the production gateway and the in-process Vite SSR Worker with real anonymous YouTube requests. Hosted mode uses the same gateway against the deployed Worker over HTTPS. Both verify the Worker revision. Candidate records identify a dirty checkout as a working-tree rehearsal. Use a clean release checkout for release approval.
+
+```sh
+pnpm test:live:youtube --candidate --revision "$(git rev-parse HEAD)" \
+  --op search-playlist --op page-playlist --op playlist --op playlist-page --op chart
+pnpm test:live:youtube --origin https://m14u-api.sanpro.workers.dev \
+  --revision "$RELEASE_SHA" --op page-playlist --op playlist-page --op chart
+```
+
+| Changed operation | Selectors |
+| --- | --- |
+| Filtered search | `search-song`, `search-artist`, `search-album`, `search-playlist` |
+| Search continuation | `page-song`, `page-artist`, `page-album`, `page-playlist` |
+| Playlist discovery and traversal | `playlist` opens a search result, `playlist-page` samples a real continuation, and `playlist-full` verifies exhaustion within 20 pages for import changes |
+| Global chart and artist tracks | `chart` opens a Global chart playlist, and `artist-page` follows an all-songs continuation |
+| Detail and Android search/recommendation paths | `album`, `song`, `suggest`, `legacy-search`, `up-next` |
+
+Playlist paging accepts up to two repeatable `--playlist-id` public controls. Choose public playlists known to return multiple pages if the default playlist controls no longer page. The probe uses en/US and can try one backup control on sparse results. It bounds each request via the gateway and runs selected operations within two minutes. A visible challenge or rate limit stops further requests. Exit `0` means all selected checks passed, `1` means a contract or setup failure, and `2` means evidence is unavailable. A Worker 5xx can hide the upstream cause, so triage it against another clean vantage or known-good revision before classifying it. Retain the redacted JSON records with the release review. They include the revision, mode, locale, status when available, outcome, and returned row counts.
+
+For release decisions and UI/device evidence, follow [gateway verification](../../docs/MUSIC-GATEWAY.md#verification-and-adoption). Keep this command outside `pnpm test`, PR gates, and the JioSaavn live suites.
 
 ## Build, resolver, and release
 - [`build-resolver.mjs`](build-resolver.mjs) builds both the legacy v1 worker ([`resolver-worker.ts`](resolver-worker.ts)) and the v2 headless QuickJS bundle ([`resolver-headless.ts`](resolver-headless.ts) + [`resolver-headless-runtime.ts`](resolver-headless-runtime.ts), with `--v2`). [`stage-resolver-assets.mjs`](stage-resolver-assets.mjs) copies the published signed v2 files into `dist-worker-assets/` for the Worker's static assets. See [Live resolver setup](../../docs/LIVE-RESOLVER-SETUP.md).

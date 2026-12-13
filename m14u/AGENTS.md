@@ -33,6 +33,10 @@ Keep `pnpm test:live` (`node --test scripts/saavn-live.integration.mjs`) separat
 
 Run `pnpm test:live:smoke` for deployment-gate changes. It exercises real JioSaavn search and playable byte ranges for locally started Vercel and Worker adapters and the Render audio-only relay. Keep pull-request verification offline with respect to JioSaavn upstream and the CDN. Production deploys and manual dry runs require the live smoke gate.
 
+Run the [opt-in live YouTube probe](scripts/README.md#live-youtube-release-probe) for critical changed YouTube operations before release. Keep it outside offline checks. Follow the [gateway release policy](../docs/MUSIC-GATEWAY.md#verification-and-adoption) for evidence and release decisions.
+
 Run the [local Chromium suite](scripts/README.md#checks) with `pnpm test:browser` or as part of `pnpm test` before merging Home changes.
 
 Report checks you could not run.
+
+Use the [acceptance evidence guide](../docs/MAINTENANCE.md#acceptance-evidence) when reporting Home or music gateway verification.
