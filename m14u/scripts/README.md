@@ -3,7 +3,7 @@
 ## Checks
 
 - Automated Node tests are wired into the project [`package.json`](../package.json) (`pnpm test:*` commands run from `m14u/`):
-  - `pnpm test:ui` — [`ui-regressions.test.mjs`](ui-regressions.test.mjs), [`catalog-list.test.mjs`](catalog-list.test.mjs), [`resolver-core.test.mjs`](resolver-core.test.mjs), [`player-orchestration.test.mjs`](player-orchestration.test.mjs), and [`saavn-fallback.test.mjs`](saavn-fallback.test.mjs)
+  - `pnpm test:ui` runs the Vite SSR regression file directly with `node:test` to avoid test-runner worker deserialization failures seen on GitHub Actions. It covers [`ui-regressions.test.mjs`](ui-regressions.test.mjs), [`catalog-list.test.mjs`](catalog-list.test.mjs), [`resolver-core.test.mjs`](resolver-core.test.mjs), [`player-orchestration.test.mjs`](player-orchestration.test.mjs), and [`saavn-fallback.test.mjs`](saavn-fallback.test.mjs)
   - `pnpm test:music` — [`music-gateway.test.mjs`](music-gateway.test.mjs), [`music-cache.test.mjs`](music-cache.test.mjs), [`music-artists.test.mjs`](music-artists.test.mjs), [`music-storage.test.mjs`](music-storage.test.mjs), and [`music-playlist.test.mjs`](music-playlist.test.mjs) exercise the typed gateway, multi-page imports, occurrence edits, duplicate and cancellation rules, repository transactions, post-commit library notifications, bounded saved metadata hydration, provider error/cursor contracts, and discovery against controlled local HTTP responses.
   - `pnpm test:catalog` — [`catalog-worker.test.mjs`](catalog-worker.test.mjs), including fixture-backed YouTube search, playlist and artist-song paging, and official chart parsing through the pinned Innertube client
   - `pnpm test:resolver` — [`resolver-signing.test.mjs`](resolver-signing.test.mjs)
