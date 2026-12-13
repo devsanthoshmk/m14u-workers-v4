@@ -38,7 +38,7 @@ Run `pnpm test:music`, `pnpm typecheck` and `pnpm lint` from `m14u/` for the cli
 
 | Stage | Required checks and follow-up |
 | --- | --- |
-| Offline validation | Deployment, APK, and youtubei.js update workflows run `pnpm test:music` before proceeding. Catalog fixtures exercise YouTube search and playlist continuations and charts. Deployment runs [Home browser checks](../m14u/scripts/README.md#checks) with provider requests intercepted. |
+| Offline validation | Deployment, APK, and youtubei.js update workflows run `pnpm test:music` before proceeding. Catalog fixtures exercise YouTube search and playlist continuations and charts. Local `pnpm test` runs [Home browser checks](../m14u/scripts/README.md#checks) with provider requests intercepted. |
 | Before production deployment | `pnpm test:live:smoke` blocks deployment if JioSaavn search or playable ranges fail. Use `pnpm test:live` when changing JioSaavn discovery and metadata behavior. Run the [gateway provider and UI checks](MUSIC-GATEWAY-PLAN.md#verification-by-operation) for changed YouTube and Home flows. Keep live YouTube and Home browse checks manual so upstream browse variability cannot block unrelated releases. |
 | After deployment | The [deployment verification](SETUP.md#hosting-and-android-tooling) checks the deployed bundle and provider origins. Smoke-test affected Home lanes on the deployed website after discovery changes. |
 | Android device | Use the [device checklist](CAPACITOR.md#build-and-verify) for playback, queue ordering, background controls, and catalog fallback and recovery. |

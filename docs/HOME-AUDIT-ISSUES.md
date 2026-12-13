@@ -38,7 +38,7 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 ### 3. UI regression checks do not enforce the browser behavior claimed
 
-**Status:** Started. Deployment validation runs a Chromium scenario for playlist persistence, sidebar navigation and keyboard resizing, both themes, long multilingual playlist names, and phone/desktop width. Populated provider fixtures, placeholder artwork, and browser import assertions remain open.
+**Status:** Started. Local `pnpm test` runs a Chromium scenario for playlist persistence, sidebar navigation and keyboard resizing, both themes, long multilingual playlist names, and phone/desktop width. Populated provider fixtures, placeholder artwork, and browser import assertions remain open.
 
 **Problem:** Many UI checks use server-rendered markup, simulated services, and CSS-class assertions. These are useful but do not prove readable titles, actual element geometry, event behavior, persistent browser storage, or responsive overflow. Reported browser checks were performed during the session; that does not make them a persistent automated gate. The reported 144 responsive cases should not be assumed to mean 144 committed browser tests.
 

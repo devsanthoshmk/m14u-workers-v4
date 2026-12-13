@@ -162,12 +162,6 @@ jobs:
           pnpm test:deploy
           pnpm test:backend
 
-      - name: Test Home in Chromium
-        run: |
-          npm --prefix jiosaavn/scripts ci --ignore-scripts
-          npm --prefix jiosaavn/scripts exec -- playwright install --with-deps chromium
-          node --test scripts/home-browser.test.mjs
-
       - name: Verify live JioSaavn search and playback before deployment
         if: needs.plan.outputs.should_deploy == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)
         timeout-minutes: 3

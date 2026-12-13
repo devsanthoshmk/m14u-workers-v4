@@ -18,12 +18,12 @@
   - Reuses [`ci/verify-live.mjs`](ci/verify-live.mjs) (`verifyJioSaavnLive` / `probeOriginProfile`) and [`../jiosaavn/scripts/diagnose-saavn.mjs`](../jiosaavn/scripts/diagnose-saavn.mjs) (`--live`) to assert discovery categories, CDN `206` strong `ETag` ranges, regional/`urdu` language controls, `channel.getDetails` enrichment, and catalog routes.
   - Separates `[LIVE_EVIDENCE_UNAVAILABLE]` (blocked network vantage, Akamai `403`, or `429` rate limits) from genuine contract failures, and guarantees deterministic cleanup of the Vite SSR instance and both loopback HTTP servers so the Node test runner exits cleanly.
 - Deployment, APK, and youtubei.js dependency-update workflows run `pnpm test:music` in offline validation.
-- Deployment validation also runs [Home browser checks](home-browser.test.mjs) in Chromium with provider requests intercepted. Run from `m14u/`:
+- The local `pnpm test` command includes [Home browser checks](home-browser.test.mjs) in Chromium with provider requests intercepted. Run `pnpm test:browser` for browser-only verification before merging Home changes. Set up Chromium from `m14u/`:
 
   ```sh
   npm --prefix jiosaavn/scripts ci --ignore-scripts
   npm --prefix jiosaavn/scripts exec -- playwright install chromium
-  node --test scripts/home-browser.test.mjs
+  pnpm test:browser
   ```
 
 - [Manual console smoke check](manual/console-api-smoke.js) runs in `dev-browser`, not Node or CI. With the app already running at `http://localhost:5173`, run `dev-browser --browser m14u-test < scripts/manual/console-api-smoke.js` from `m14u/`.

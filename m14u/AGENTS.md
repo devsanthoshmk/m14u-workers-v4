@@ -33,4 +33,6 @@ Keep `pnpm test:live` (`node --test scripts/saavn-live.integration.mjs`) separat
 
 Run `pnpm test:live:smoke` for deployment-gate changes. It exercises real JioSaavn search and playable byte ranges for locally started Vercel and Worker adapters and the Render audio-only relay. Keep pull-request verification offline with respect to JioSaavn upstream and the CDN. Production deploys and manual dry runs require the live smoke gate.
 
+Run the [local Chromium suite](scripts/README.md#checks) with `pnpm test:browser` or as part of `pnpm test` before merging Home changes.
+
 Report checks you could not run.
