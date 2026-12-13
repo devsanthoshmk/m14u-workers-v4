@@ -82,7 +82,7 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 ### 7. Home capability and content limits need explicit product acceptance
 
-**Status:** Capability matrix and factual label corrections implemented. Product acceptance of the observed scope and Android device verification are pending. **Priority:** Medium.
+**Status:** Capability matrix and factual label corrections implemented. The production website and Android YouTube route passed the smoke checks recorded below. Product acceptance and a WebView check of the JioSaavn fallback remain pending. **Priority:** Medium.
 
 **Problem:** The audit found that the shelf labeled “Your Mixes” derived one mix from local history. Artist and album shelves use catalog search. Chart, mood, and genre coverage depends on the active catalog and platform. Broad statements such as “all sections work” can conceal these limits.
 
@@ -90,7 +90,7 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 **Done when:** The supported behavior and empty/unsupported states are documented and checked for each platform. Labels accurately describe the data. Expand capability only if required; this issue does not request a recommendation backend, universal mood tagging, or fabricated shelf content.
 
-See [Home capabilities](../m14u/web/src/services/music/README.md#home-capabilities) for the current behavior. Offline UI regression fixtures exercise Home browse for both web catalogs and both Android routes. The Android cases simulate native route policy and provider responses. No attached Android device was available for a WebView check.
+See [Home capabilities](../m14u/web/src/services/music/README.md#home-capabilities) for the current behavior. Offline UI regression fixtures exercise Home browse for both web catalogs and both Android routes. The Android cases simulate native route policy and provider responses. Production Pages served `index-Bi9FvL1l.js`, the earlier deployed UI. Desktop and 390 px Chromium checks found populated JioSaavn shelves and no document overflow. The romance collection opened with 20 tracks, a load-more state, and an import action. The production-backed M14U 1.3.2 APK (version code 6) on Android 13 Waydroid reported ABI 2 and headless/native YouTube capability. Home showed Global charts with mood and genre shelves absent. Daily Top Music Videos - Global opened with 99 tracks, and Play all reached native playing state with position advancing. JioSaavn fallback and the new labels were not verified in that WebView.
 
 ## C. Maintainability and documentation
 
@@ -120,7 +120,7 @@ These items describe observed process failures. They are not assertions that the
 
 ### 10. Delegated work was distracted by obsolete artifacts and changing contracts
 
-**Status:** Historical failure confirmed in the session; replacement agent used afterward. **Priority:** Medium for future delegated work.
+**Status:** Closed for delegation practice. In the audit follow-up, issue #3 supplied the Chromium import fixture contract to issue #8 before import-specific tests were added. Issue #7 owned the Home labels and issued the updated accessible shelf name for the test consumer. The integration reused the fixture and applied the accepted name. All four Chromium scenarios passed on the integrated changes. The original coordination failure remains recorded below.
 
 **Problem:** The session acknowledged that a broad brief sent Gemini through old prototype styles, handoffs, and resolved screenshots. Separately, new lanes and target variants were added during parallel implementation, followed by duplicate exports and type mismatches. These are evidence of context/coordination problems, not proof that repository instructions required the wrong implementation.
 
