@@ -215,6 +215,12 @@ if (created.ok && source) {
 
 Import failures return their typed errors and, for source traversal failures, cursor and loaded-row context. The playlist changes in a single transaction after successful source traversal. See the [client contracts](../m14u/web/src/services/music/README.md#home-and-user-playlists).
 
+## Android app updates
+
+| Command | Description | Example |
+|---------|-------------|---------|
+| `androidUpdate.dismiss()` | Dismiss the Android APK update notice for the current WebView session | `m14u.androidUpdate.dismiss()` |
+
 ## Android Fallback
 | Function | Description | Example |
 |---|---|---|
