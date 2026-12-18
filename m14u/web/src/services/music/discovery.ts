@@ -1,14 +1,17 @@
 import { normalizeMusicLanguage } from '@/lib/utils/musicLanguage';
 import { withDeadline } from './deadline';
 import {
-  fail, ok, refKey, type Entities, type MusicError, type Page, type Playlist, type Ref, type Result, type Song, type Warning,
+  fail, isProvider, ok, refKey, validId, type Entities, type MusicError, type Page, type Playlist, type Ref, type Result, type Song, type Warning,
 } from './domain';
 import type { createMusicGateway } from './gateway';
 
 type Gateway = ReturnType<typeof createMusicGateway>;
 type DiscoveryKind = 'song' | 'playlist';
+export type OpaqueCursor = string;
+export type DiscoveryStatus = 'ok' | 'partial' | 'empty' | 'unsupported' | 'failed';
 
 export interface DiscoveryIntent {
+  cursor?: OpaqueCursor;
   mood?: string;
   genre?: string;
   languages?: readonly string[];
@@ -34,6 +37,9 @@ type Browse = (languages: string[], signal: AbortSignal) => Promise<Result<{
 
 export interface DiscoveryResult<T extends Song | Playlist> {
   items: T[];
+  status: DiscoveryStatus;
+  completeness: Page<T>['completeness'];
+  nextCursor: OpaqueCursor | null;
   strategies: ('browse' | 'search' | 'related')[];
   errors: MusicError[];
 }
@@ -89,87 +95,204 @@ function browseMatches(groups: readonly BrowseGroup[], value: string) {
     [group.id, group.name, entity.name].some(label => comparable(label) === expected) ? [entity] : []));
 }
 
+type Branch = (
+  | { source: 'search'; query: string }
+  | { source: 'tracks'; ref: Ref<'playlist'> }
+  | { source: 'browse' }
+) & { cursor?: string; offset: number };
+
+interface Continuation {
+  key: string;
+  branches: Branch[];
+  uncertain: boolean;
+}
+
+const CURSOR_VERSION = 'discovery-v1';
+const MAX_CURSOR_LENGTH = 250_000;
+
+function readContinuation(cursor: OpaqueCursor, key: string, kind: DiscoveryKind, queries: string[], canBrowse: boolean) {
+  if (typeof cursor !== 'string' || cursor.length > MAX_CURSOR_LENGTH) return null;
+  try {
+    const state = JSON.parse(cursor) as Continuation & { version: string };
+    if (state.version !== CURSOR_VERSION || state.key !== key || typeof state.uncertain !== 'boolean' ||
+        !Array.isArray(state.branches) || !state.branches.length || state.branches.length > 6) return null;
+    const positions = new Set<string>();
+    for (const branch of state.branches) {
+      if (!branch || !Number.isSafeInteger(branch.offset) || branch.offset < 0 ||
+          (branch.cursor !== undefined && (typeof branch.cursor !== 'string' || !branch.cursor || branch.cursor.length > 20_000))) return null;
+      let position: string;
+      if (branch.source === 'search' && queries.includes(branch.query)) {
+        position = branch.query;
+      } else if (canBrowse && kind === 'song' && branch.source === 'tracks' &&
+        branch.ref?.kind === 'playlist' && isProvider(branch.ref.provider) && validId(branch.ref.provider, 'playlist', branch.ref.id)) {
+        position = refKey(branch.ref);
+      } else if (canBrowse && kind === 'playlist' && branch.source === 'browse' && branch.cursor === undefined) {
+        position = 'browse';
+      } else {
+        return null;
+      }
+      if (positions.has(position)) return null;
+      positions.add(position);
+    }
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+function discoveryStatus(itemCount: number, succeeded: boolean, errors: MusicError[]): DiscoveryStatus {
+  if (errors.some(error => error.code !== 'unsupported')) return succeeded ? 'partial' : 'failed';
+  if (!succeeded && errors.length) return 'unsupported';
+  return itemCount ? 'ok' : 'empty';
+}
+
 export function createMusicDiscovery(gateway: Pick<Gateway, 'search' | 'getPlaylist' | 'recommend'>, browse?: Browse) {
   async function discover<K extends DiscoveryKind>(
     kind: K,
-    { mood, genre, languages, limit = 12 }: DiscoveryIntent,
+    { mood, genre, languages, limit = 12, cursor }: DiscoveryIntent,
     signal?: AbortSignal,
   ): Promise<Result<DiscoveryResult<Entities[K]>>> {
-    mood = mood?.trim();
-    genre = genre?.trim();
+    mood = mood?.trim() || undefined;
+    genre = genre?.trim() || undefined;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
         [mood, genre].some(value => value && value.length > SAFE_INTENT_TEXT)) {
       return fail('invalid-input', 'Invalid discovery intent');
     }
 
-    return withDeadline(signal, DISCOVERY_TIMEOUT_MS, async requestSignal => {
-      const selected = getLanguages(languages);
-      const result: DiscoveryResult<Entities[K]> = { items: [], strategies: [], errors: [] };
-      const warnings = new Set<Warning>();
-      let successful = false;
+    const selected = getLanguages(languages);
+    const terms = [mood, genre];
+    const queries = selected.length ? selected.map(language => queryFor([...terms, language], kind))
+      : [queryFor(terms.some(Boolean) ? terms : ['top music'], kind)];
+    const combined = selected.length > 1 ? queryFor([...terms, selected.join(' ')], kind) : undefined;
+    const canBrowse = Boolean(browse) && Boolean(mood) !== Boolean(genre);
+    const key = JSON.stringify([kind, mood, genre, selected, limit, canBrowse]);
+    const state = cursor === undefined ? null : readContinuation(cursor, key, kind, combined ? [...queries, combined] : queries, canBrowse);
+    if (cursor !== undefined && !state) return fail('invalid-input', 'Cursor does not match this discovery intent');
 
-      if (browse && Boolean(mood) !== Boolean(genre)) {
-        const direct = await withDeadline(requestSignal, STRATEGY_TIMEOUT_MS, scopedSignal => browse(selected, scopedSignal));
-        if (direct.ok) {
-          const playlists = mood ? browseMatches(direct.data.moods, mood) : browseMatches(direct.data.genres, genre!);
-          if (kind === 'playlist') {
-            result.items = unique(playlists, limit) as Entities[K][];
-          } else if (playlists.length) {
-            const pages = await Promise.all(playlists.slice(0, 2).map(item =>
-              withDeadline(requestSignal, STRATEGY_TIMEOUT_MS, scopedSignal => gateway.getPlaylist(item.ref, {
-                limit: Math.min(20, limit),
-              }, { signal: scopedSignal }))));
-            const groups = pages.flatMap(page => {
-              if (!page.ok) {
-                result.errors.push(page.error);
-                return [];
-              }
-              page.warnings.forEach(warning => warnings.add(warning));
-              return [page.data.tracks?.items ?? []];
-            });
-            result.items = unique(interleave(groups), limit) as Entities[K][];
-          }
-          if (result.items.length) {
-            successful = true;
-            result.strategies.push('browse');
-          }
-        } else if (direct.error.code !== 'unsupported') {
-          result.errors.push(direct.error);
-        }
+    return withDeadline(signal, DISCOVERY_TIMEOUT_MS, async requestSignal => {
+      const errors: MusicError[] = [];
+      const warnings = new Set<Warning>();
+      const strategies: DiscoveryResult<Entities[K]>['strategies'] = [];
+      const batches: { branch: Branch; page: Page<Song | Playlist> }[] = [];
+      const active: Branch[] = [];
+      const retries = new Set<Branch>();
+      let uncertain = state?.uncertain ?? false;
+      let succeeded = false;
+
+      async function matchingPlaylists() {
+        const direct = await withDeadline(requestSignal, STRATEGY_TIMEOUT_MS, scopedSignal => browse!(selected, scopedSignal));
+        return direct.ok
+          ? ok(unique(browseMatches(mood ? direct.data.moods : direct.data.genres, (mood ?? genre)!), Infinity), direct.warnings)
+          : direct;
       }
 
-      if (result.items.length < limit) {
-        const terms = [mood, genre];
-        const queries = selected.length ? selected.map(language => queryFor([...terms, language], kind))
-          : [queryFor(terms.some(Boolean) ? terms : ['top music'], kind)];
-        const groups: Entities[K][][] = [];
-        async function searchWave(wave: string[]) {
-          const pages = await Promise.all(wave.map(query =>
-            withDeadline(requestSignal, STRATEGY_TIMEOUT_MS, scopedSignal =>
-              gateway.search({ kind, query, limit }, { signal: scopedSignal }))));
-          for (const page of pages) {
-            if (!page.ok) {
-              result.errors.push(page.error);
+      async function load(branch: Branch): Promise<Result<Page<Song | Playlist>>> {
+        if (branch.source === 'browse') {
+          const matching = await matchingPlaylists();
+          return matching.ok ? ok({
+            items: matching.data, pageCount: matching.data.length, total: null, completeness: 'complete', nextCursor: null,
+          }, matching.warnings) : matching;
+        }
+        return withDeadline<Page<Song | Playlist>>(requestSignal, STRATEGY_TIMEOUT_MS, async scopedSignal => {
+          if (branch.source === 'search') {
+            return gateway.search({ kind, query: branch.query, limit, cursor: branch.cursor }, { signal: scopedSignal });
+          }
+          const result = await gateway.getPlaylist(branch.ref, {
+            limit: Math.min(20, limit), cursor: branch.cursor,
+          }, { signal: scopedSignal });
+          if (!result.ok) return result;
+          return ok(result.data.tracks ?? {
+            items: [], pageCount: 0, total: null, completeness: 'unknown', nextCursor: null,
+          }, result.warnings);
+        });
+      }
+
+      async function fetchBranches(branches: Branch[]) {
+        for (let index = 0; index < branches.length && !requestSignal.aborted; index += 2) {
+          const wave = branches.slice(index, index + 2);
+          const pages = await Promise.all(wave.map(load));
+          for (const [index, result] of pages.entries()) {
+            const branch = wave[index];
+            if (!result.ok) {
+              errors.push(result.error);
+              if (result.error.code !== 'unsupported' && result.error.code !== 'invalid-input') retries.add(branch);
+              else if (branch.cursor || branch.offset || result.error.code !== 'unsupported') uncertain = true;
+              if (retries.has(branch)) active.push(branch);
               continue;
             }
-            successful = true;
-            page.warnings.forEach(warning => warnings.add(warning));
-            groups.push(page.data.items);
+            active.push(branch);
+            succeeded = true;
+            result.warnings.forEach(warning => warnings.add(warning));
+            batches.push({ branch, page: result.data });
+            const strategy = branch.source === 'search' ? 'search' : 'browse';
+            if ((strategy === 'search' || result.data.items.length) && !strategies.includes(strategy)) strategies.push(strategy);
           }
         }
-        const directItems = result.items;
-        for (let index = 0; index < queries.length && !requestSignal.aborted; index += 2) {
-          await searchWave(queries.slice(index, index + 2));
-        }
-        result.items = unique([...directItems, ...interleave(groups)], limit);
-        if (selected.length > 1 && result.items.length < limit && !requestSignal.aborted) {
-          await searchWave([queryFor([...terms, selected.join(' ')], kind)]);
-          result.items = unique([...directItems, ...interleave(groups)], limit);
-        }
-        if (groups.length) result.strategies.push('search');
       }
 
-      return successful ? ok(result, [...warnings]) : { ok: false, error: preferredError(result.errors) };
+      function collect() {
+        const consumed = new Map<Branch, number>();
+        const seen = new Set<string>();
+        const items: (Song | Playlist)[] = [];
+        // Keep browse rows ahead of search, and interleave pages within each strategy.
+        for (const search of [false, true]) {
+          const rows = interleave(batches.filter(({ branch }) => (branch.source === 'search') === search)
+            .map(({ branch, page }) => page.items.slice(branch.offset).map(item => ({ branch, item }))));
+          for (const { branch, item } of rows) {
+            const key = refKey(item.ref);
+            if (seen.size === limit && !seen.has(key)) break;
+            consumed.set(branch, (consumed.get(branch) ?? branch.offset) + 1);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            items.push(item);
+          }
+        }
+        return { items: items as Entities[K][], consumed };
+      }
+
+      if (state) {
+        await fetchBranches(state.branches);
+      } else {
+        if (canBrowse && kind === 'playlist') await fetchBranches([{ source: 'browse', offset: 0 }]);
+        if (canBrowse && kind === 'song') {
+          const matching = await matchingPlaylists();
+          if (matching.ok) {
+            if (!matching.data.length) succeeded = true;
+            matching.warnings.forEach(warning => warnings.add(warning));
+            await fetchBranches(matching.data.slice(0, 2).map(({ ref }) => ({ source: 'tracks', ref, offset: 0 })));
+          } else {
+            errors.push(matching.error);
+            if (matching.error.code !== 'unsupported') uncertain = true;
+          }
+        }
+        if (collect().items.length < limit) {
+          await fetchBranches(queries.map(query => ({ source: 'search', query, offset: 0 })));
+          if (combined && collect().items.length < limit) {
+            await fetchBranches([{ source: 'search', query: combined, offset: 0 }]);
+          }
+        }
+      }
+
+      const { items, consumed } = collect();
+      const pages = new Map(batches.map(({ branch, page }) => [branch, page]));
+      const branches = active.flatMap(branch => {
+        if (retries.has(branch)) return [branch];
+        const page = pages.get(branch)!;
+        const offset = consumed.get(branch) ?? branch.offset;
+        if (offset < page.items.length) return [{ ...branch, offset }];
+        if (page.nextCursor && page.nextCursor !== branch.cursor) {
+          return [{ ...branch, cursor: page.nextCursor, offset: 0 }];
+        }
+        if (page.nextCursor) warnings.add('pagination-stalled');
+        if (page.nextCursor || page.completeness !== 'complete' || offset > page.items.length) uncertain = true;
+        return [];
+      });
+      const nextCursor = branches.length ? JSON.stringify({ version: CURSOR_VERSION, key, branches, uncertain }) : null;
+      if (nextCursor && nextCursor.length > MAX_CURSOR_LENGTH) return fail('invalid-response', 'Discovery cursor exceeds supported size');
+      const status = discoveryStatus(items.length, succeeded, errors);
+      const completeness = nextCursor ? 'partial' : uncertain || status === 'unsupported' || status === 'failed' || status === 'partial'
+        ? 'unknown' : 'complete';
+      return ok({ items, strategies, errors, status, completeness, nextCursor }, [...warnings]);
     });
   }
 
@@ -180,24 +303,52 @@ export function createMusicDiscovery(gateway: Pick<Gateway, 'search' | 'getPlayl
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return fail('invalid-input', 'Invalid recommendation limit');
     return withDeadline<DiscoveryResult<Song>>(signal, DISCOVERY_TIMEOUT_MS, async requestSignal => {
       const errors: MusicError[] = [];
-      const usable = (page: Page<Song>) => unique(page.items.filter(song => !seed?.ref || refKey(song.ref) !== refKey(seed.ref)), limit);
-      let relatedEmpty = false;
-      if (seed?.ref) {
-        const related = await gateway.recommend(seed.ref, { signal: requestSignal });
-        if (related.ok) {
-          const items = usable(related.data);
-          if (items.length) return ok({ items, strategies: ['related'], errors }, related.warnings);
-          relatedEmpty = true;
-        } else if (related.error.code !== 'unsupported') {
-          errors.push(related.error);
+      const warnings = new Set<Warning>();
+      let incomplete = false;
+      function candidates(result: Result<Page<Song>>) {
+        if (!result.ok) {
+          errors.push(result.error);
+          return [];
         }
+        result.warnings.forEach(warning => warnings.add(warning));
+        if (result.data.completeness !== 'complete' || result.data.nextCursor) incomplete = true;
+        return result.data.items.filter(song => !seed?.ref || refKey(song.ref) !== refKey(seed.ref));
       }
-      const seedQuery = seed?.artist?.trim() || seed?.title?.trim();
-      const query = (seedQuery || [getLanguages(languages).join(' '), 'top music'].filter(Boolean).join(' ')).slice(0, 160).trim();
-      const search = await gateway.search({ kind: 'song', query, limit }, { signal: requestSignal });
-      if (search.ok) return ok({ items: usable(search.data), strategies: ['search'], errors }, search.warnings);
-      errors.push(search.error);
-      return relatedEmpty ? ok({ items: [], strategies: ['related'], errors }) : { ok: false, error: preferredError(errors) };
+      function finish(rows: Song[], strategy: 'related' | 'search') {
+        const items = unique(rows, limit);
+        const status = discoveryStatus(items.length, true, errors);
+        const completeness = status === 'partial' ? 'unknown' : incomplete || rows.length > limit ? 'partial' : 'complete';
+        return ok<DiscoveryResult<Song>>({ items, strategies: [strategy], errors, status, completeness, nextCursor: null }, [...warnings]);
+      }
+      const search = (query: string) => withDeadline(requestSignal, STRATEGY_TIMEOUT_MS, scopedSignal =>
+        gateway.search({ kind: 'song', query, limit }, { signal: scopedSignal }));
+
+      if (seed?.ref) {
+        const related = await withDeadline(requestSignal, STRATEGY_TIMEOUT_MS, scopedSignal =>
+          gateway.recommend(seed.ref!, { signal: scopedSignal }));
+        const rows = candidates(related);
+        if (rows.length) return finish(rows, 'related');
+      }
+      const relatedErrors = errors.length;
+      const seedQueries = new Set([seed?.artist, seed?.title].flatMap(value => {
+        const query = value?.trim().slice(0, 160).trim();
+        return query ? [query] : [];
+      }));
+      for (const query of seedQueries) {
+        if (requestSignal.aborted) break;
+        const rows = candidates(await search(query));
+        if (rows.length) return finish(rows, 'search');
+      }
+      const selected = getLanguages(languages);
+      const queries = selected.length ? selected.map(language => `${language} top music`) : ['top music'];
+      const groups: Song[][] = [];
+      for (let index = 0; index < queries.length && !requestSignal.aborted; index += 2) {
+        const pages = await Promise.all(queries.slice(index, index + 2).map(search));
+        groups.push(...pages.map(candidates));
+      }
+      const rows = interleave(groups);
+      if (rows.length || errors.length === relatedErrors) return finish(rows, 'search');
+      return { ok: false, error: preferredError(errors) };
     });
   }
 

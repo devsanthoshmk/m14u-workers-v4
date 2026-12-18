@@ -28,7 +28,7 @@ The catalog Worker’s additive YouTube routes expose single-song lookup, chart 
 
 JioSaavn retains its existing independent metadata origins and paged routes. Playlist responses preserve the provider-reported count independently from returned rows; see the [service route contracts](../m14u/jiosaavn/README.md). Unknown totals remain unknown, and provider counts do not establish the number of playable songs.
 
-Mood discovery initially uses provider searches with language/mood terms. Such searches provide candidates rather than verified track-level mood or language labels. Local membership and history filters operate over supplied/loaded candidates; they do not imply exhaustive catalog search. Optional fields and incomplete pages remain explicit in the typed contract.
+Mood discovery uses matching browse groups when available and searches with language and mood terms. Search terms provide candidate tracks. Track-level labels require supporting metadata. Song and playlist discovery expose explicit result states and continue active branches through an intent cursor. The [application discovery contract](../m14u/web/src/services/music/README.md#application-discovery) defines continuation and recommendation fallback. Local membership and history filters operate over supplied/loaded candidates; they do not imply exhaustive catalog search. Optional fields and incomplete pages remain explicit in the typed contract.
 
 Home uses different song and collection sources depending on the platform and catalog. See [Home capabilities](../m14u/web/src/services/music/README.md#home-capabilities) for the shelf labels and empty, unsupported, and retry states.
 

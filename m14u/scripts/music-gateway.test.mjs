@@ -104,6 +104,9 @@ test('mood discovery interleaves languages and keeps partial songs when a live H
   }));
   assert.deepEqual(result.items.map(item => item.ref.id), ['aaaaaaa0001', 'aaaaaaa0002', 'aaaaaaa0003']);
   assert.deepEqual(result.strategies, ['search']);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.completeness, 'partial');
+  assert.ok(result.nextCursor);
   assert.deepEqual(result.errors.map(error => [error.code, error.status]), [['unavailable', 503]]);
   assert.deepEqual(new Set(queries), new Set([
     'sad Tamil songs', 'sad English songs', 'sad Hindi songs', 'sad Tamil English Hindi songs',
@@ -129,7 +132,8 @@ test('JioSaavn mood browse supplies real playlists and supplements sparse playli
     return { ok: true, data: { moods: [{ id: 'sad', name: 'Sad', items: [{ entity: playlist }] }], genres: [] }, warnings: [] };
   });
   const playlists = data(await discovery.discoverPlaylists({ mood: 'sad', languages: ['Tamil'], limit: 1 }));
-  assert.deepEqual(playlists, { items: [playlist], strategies: ['browse'], errors: [] });
+  assert.deepEqual(playlists, { items: [playlist], strategies: ['browse'], errors: [],
+    status: 'ok', completeness: 'complete', nextCursor: null });
   assert.equal(calls.length, 0);
   const songs = data(await discovery.discoverSongs({ mood: 'sad', languages: ['Tamil'], limit: 2 }));
   assert.deepEqual(songs.items.map(item => item.name), ['Browse track', 'Search track']);
@@ -166,10 +170,147 @@ test('Open Audio uses the same discovery intent and preserves source rights whil
   const fetched = data(await gateway.getSong(result.items[0].ref));
   assert.deepEqual(fetched, result.items[0]);
   assert.equal(Object.hasOwn(fetched, 'adaptiveFormats'), false);
-  assert.equal((await discovery.discoverPlaylists(input)).error.code, 'unsupported');
+  const unsupported = data(await discovery.discoverPlaylists(input));
+  assert.equal(unsupported.status, 'unsupported');
+  assert.equal(unsupported.errors[0].code, 'unsupported');
+  assert.equal(unsupported.nextCursor, null);
   assert.deepEqual(calls.map(url => [url.origin, url.pathname]), [
     ['https://open.test', '/api/search'], ['https://open.test', '/api/stream'],
   ]);
+});
+
+test('discovery resumes active searches without dropping rows beyond the merged limit', async () => {
+  const { gateway, calls } = fixture(url => {
+    const query = url.searchParams.get('q');
+    const cursor = url.searchParams.get('cursor');
+    const ids = query === 'Tamil songs' ? (cursor ? ['aaaaaaa0005'] : ['aaaaaaa0001', 'aaaaaaa0002'])
+      : ['aaaaaaa0003', 'aaaaaaa0004'];
+    return { status: 200, body: {
+      items: ids.map(id => ({ id, title: id })),
+      nextCursor: query === 'Tamil songs' && !cursor ? 'tamil-next' : null,
+      completeness: query === 'Tamil songs' && !cursor ? 'partial' : 'complete',
+    } };
+  }, { policy: androidMusicPolicy });
+  const { discoverSongs, discoverPlaylists } = createMusicDiscovery(gateway);
+  const input = { languages: ['Tamil', 'Hindi'], limit: 2 };
+  const first = data(await discoverSongs(input));
+  assert.deepEqual(first.items.map(item => item.ref.id), ['aaaaaaa0001', 'aaaaaaa0003']);
+  assert.equal(first.status, 'ok');
+  assert.equal(first.completeness, 'partial');
+  const second = data(await discoverSongs({ ...input, cursor: first.nextCursor }));
+  assert.deepEqual(second.items.map(item => item.ref.id), ['aaaaaaa0002', 'aaaaaaa0004']);
+  const last = data(await discoverSongs({ ...input, cursor: second.nextCursor }));
+  assert.deepEqual(last.items.map(item => item.ref.id), ['aaaaaaa0005']);
+  assert.equal(last.nextCursor, null);
+  assert.equal(last.completeness, 'complete');
+  assert.equal((await discoverPlaylists({ ...input, cursor: first.nextCursor })).error.code, 'invalid-input');
+  assert.equal((await discoverSongs({ ...input, limit: 3, cursor: first.nextCursor })).error.code, 'invalid-input');
+  assert.equal((await discoverSongs({ ...input, cursor: '{' })).error.code, 'invalid-input');
+  assert.deepEqual(calls.map(url => [url.searchParams.get('q'), url.searchParams.get('cursor')]), [
+    ['Tamil songs', null], ['Hindi songs', null], ['Tamil songs', null], ['Hindi songs', null], ['Tamil songs', 'tamil-next'],
+  ]);
+});
+
+const page = (items = [], nextCursor = null) => ({
+  ok: true, data: { items, nextCursor, completeness: nextCursor ? 'partial' : 'complete' }, warnings: [],
+});
+const unavailable = { ok: false, error: { code: 'unavailable', message: 'Test failure' } };
+
+test('song discovery continues the original browse playlist without reading the browse feed again', async () => {
+  const ref = { provider: 'jiosaavn', kind: 'playlist', id: 'mood-pl' };
+  const first = { ref: song };
+  const second = { ref: { ...song, id: 'song-b' } };
+  const calls = [];
+  const browse = async () => {
+    calls.push('browse');
+    return { ok: true, data: { moods: [{ id: 'sad', name: 'Sad', items: [{ entity: { ref, name: 'Sad' } }] }] }, warnings: [] };
+  };
+  const { discoverSongs } = createMusicDiscovery({
+    getPlaylist: async (requested, { cursor }) => {
+      assert.deepEqual(requested, ref);
+      calls.push(cursor);
+      return { ok: true, data: { tracks: cursor ? page([second]).data : page([first], 'track-next').data }, warnings: [] };
+    },
+  }, browse);
+  const input = { mood: 'sad', limit: 1 };
+  const initial = data(await discoverSongs(input));
+  assert.deepEqual(initial.items, [first]);
+  const next = data(await discoverSongs({ ...input, cursor: initial.nextCursor }));
+  assert.deepEqual(next.items, [second]);
+  assert.equal(next.completeness, 'complete');
+  assert.equal(next.nextCursor, null);
+  assert.deepEqual(calls, ['browse', undefined, 'track-next']);
+});
+
+test('playlist discovery reports a partial empty page and retries only its failed branch', async () => {
+  let failHindi = true;
+  const calls = [];
+  const { discoverPlaylists } = createMusicDiscovery({
+    search: async ({ query }) => {
+      calls.push(query);
+      return query === 'Hindi playlists' && failHindi ? unavailable : page();
+    },
+  });
+  const input = { languages: ['Tamil', 'Hindi'] };
+  const partial = data(await discoverPlaylists(input));
+  assert.equal(partial.status, 'partial');
+  assert.deepEqual(partial.items, []);
+  assert.deepEqual(partial.errors, [unavailable.error]);
+  failHindi = false;
+  const clean = data(await discoverPlaylists({ ...input, cursor: partial.nextCursor }));
+  assert.equal(clean.status, 'empty');
+  assert.equal(clean.completeness, 'complete');
+  assert.equal(clean.nextCursor, null);
+  assert.deepEqual(calls, ['Tamil playlists', 'Hindi playlists', 'Tamil Hindi playlists', 'Hindi playlists']);
+  failHindi = true;
+  const failed = data(await discoverPlaylists({ languages: ['Hindi'] }));
+  assert.equal(failed.status, 'failed');
+  assert.deepEqual(failed.items, []);
+  assert.deepEqual(failed.errors, [unavailable.error]);
+});
+
+test('recommendations search the artist then title after empty or failed related results', async () => {
+  for (const related of [page([{ ref: song }]), unavailable]) {
+    const calls = [];
+    const candidate = { ref: { ...song, id: 'candidate' } };
+    const { discoverRecommendations } = createMusicDiscovery({
+      recommend: async () => related,
+      search: async ({ query }) => {
+        calls.push(query);
+        return query === 'Artist' ? unavailable : page([candidate]);
+      },
+    });
+    const result = data(await discoverRecommendations({ seed: { ref: song, artist: 'Artist', title: 'Title' } }));
+    assert.deepEqual(result.items, [candidate]);
+    assert.equal(result.status, 'partial');
+    assert.deepEqual(calls, ['Artist', 'Title']);
+  }
+});
+
+test('recommendations interleave up to three languages after empty seed searches or without a seed', async () => {
+  for (const seed of [undefined, { ref: song, artist: 'Artist', title: 'Title' }]) {
+    const calls = [];
+    const { discoverRecommendations } = createMusicDiscovery({
+      recommend: async () => page(),
+      search: async ({ query }) => {
+        calls.push(query);
+        return query.endsWith('top music') ? page([{ ref: { ...song, id: query } }]) : page();
+      },
+    });
+    const result = data(await discoverRecommendations({ seed, languages: ['Tamil', 'Hindi', 'English', 'Bengali'] }));
+    const queries = ['Tamil top music', 'Hindi top music', 'English top music'];
+    assert.deepEqual(calls, seed ? ['Artist', 'Title', ...queries] : queries);
+    assert.deepEqual(result.items.map(item => item.ref.id), queries);
+    assert.equal(result.status, 'ok');
+  }
+});
+
+test('recommendations return the search error when related is empty and fallback yields no rows', async () => {
+  const { discoverRecommendations } = createMusicDiscovery({
+    recommend: async () => page(),
+    search: async ({ query }) => query === 'Tamil top music' ? page() : unavailable,
+  });
+  assert.deepEqual(await discoverRecommendations({ seed: { ref: song }, languages: ['Tamil', 'Hindi'] }), unavailable);
 });
 
 test('application lyrics rejects wrong recording versions and uses the shared JioSaavn lookup', async t => {

@@ -13,4 +13,4 @@ export type { BlendedSearchFilter, MusicLocale, MusicOrigin, MusicProvider, Musi
   RequestContext, SearchRequest } from './ports';
 export { collectionArtwork, entityArtwork, type ArtworkDescriptor } from './artwork';
 export { createMusicCollections, type EntityRef, type ImportSource, type PlaylistEdit, type PlaylistImportResult, type PresentedEntity, type SavedLibraryEntry, type TrackCollectionRef, type UserPlaylist } from './collections';
-export { createMusicDiscovery, type DiscoveryIntent, type DiscoveryResult, type RecommendationIntent } from './discovery';
+export { createMusicDiscovery, type DiscoveryIntent, type DiscoveryResult, type DiscoveryStatus, type OpaqueCursor, type RecommendationIntent } from './discovery';
