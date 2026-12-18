@@ -1,7 +1,7 @@
 import type { TrackItem } from '@/types/music';
 import { rankSongsByLanguage } from '@/lib/utils/musicLanguage';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
-import { findMoreByArtist, findSaavnAlternatives, findSaavnMatch, findYouTubeSong } from '@/services/jiosaavn/saavnDiscovery';
+import type * as SaavnDiscovery from '@/services/music/saavnDiscovery';
 import type { CatalogSearchRoute } from './policy';
 import { toPlayerTrack } from '@/services/music/appAdapters';
 import { isKind, type Entities, type Kind, type Page } from '@/services/music/domain';
@@ -14,8 +14,11 @@ import type {
   CatalogSearchItem,
 } from './types';
 
+type Enrichment = Pick<typeof SaavnDiscovery, 'findYouTubeSong' | 'findSaavnMatch' | 'findSaavnAlternatives' | 'findMoreByArtist'>;
+
 async function enrichSaavnSearch(
-  seedLookup: ReturnType<typeof findYouTubeSong>,
+  enrichment: Enrichment,
+  seedLookup: ReturnType<typeof SaavnDiscovery.findYouTubeSong>,
   results: TrackItem[],
   signal: AbortSignal,
   hooks?: Pick<CatalogSearchInput, 'onMatch' | 'onDiscovery' | 'onEnrichmentStateChange'>,
@@ -29,7 +32,7 @@ async function enrichSaavnSearch(
     const seed = await seedLookup;
     if (!seed || enrichSignal.aborted) return;
 
-    const match = await findSaavnMatch(seed, results, enrichSignal);
+    const match = await enrichment.findSaavnMatch(seed, results, enrichSignal);
     if (enrichSignal.aborted) return;
 
     if (match) {
@@ -46,7 +49,7 @@ async function enrichSaavnSearch(
     const recCombined = anyAbortSignal([signal, recTimeout.signal]);
     let alternatives: TrackItem[] = [];
     try {
-      alternatives = await findSaavnAlternatives(seed, results, recCombined.signal).catch(() => []);
+      alternatives = await enrichment.findSaavnAlternatives(seed, results, recCombined.signal).catch(() => []);
     } finally {
       recCombined.cleanup();
       recTimeout.cleanup();
@@ -60,7 +63,7 @@ async function enrichSaavnSearch(
       const artistTimeout = timeoutAbortSignal(5000);
       const artistCombined = anyAbortSignal([signal, artistTimeout.signal]);
       try {
-        const tracks = await findMoreByArtist(seed, results, artistCombined.signal);
+        const tracks = await enrichment.findMoreByArtist(seed, results, artistCombined.signal);
         if (!artistCombined.signal.aborted) {
           discovery = { ...discovery, alternatives: tracks, sameArtist: true };
         }
@@ -117,6 +120,7 @@ export interface ExploreSearchPage extends Pick<Page<CatalogSearchItem>, 'items'
 
 export function createCatalogSearchClient(
   capture: () => { route: CatalogSearchRoute['kind']; gateway: ExploreGateway },
+  enrichment?: Enrichment,
 ) {
   async function search(input: ExploreSearchInput): Promise<ExploreSearchPage> {
     const { query, filter = 'all', languages = '', locale, cursor, signal, onMatch, onDiscovery, onEnrichmentStateChange } = input;
@@ -150,13 +154,13 @@ export function createCatalogSearchClient(
     }
 
     const primary = readPage(signal, cursor);
-    let seed: ReturnType<typeof findYouTubeSong> | undefined;
+    let seed: ReturnType<typeof SaavnDiscovery.findYouTubeSong> | undefined;
     let seedRequest: AbortController | undefined;
-    if (cursor === undefined && route === 'web-jiosaavn' && kind === 'song') {
+    if (enrichment && cursor === undefined && route === 'web-jiosaavn' && kind === 'song') {
       const seedTimeout = timeoutAbortSignal(8000);
       seedRequest = new AbortController();
       const seedCombined = anyAbortSignal([signal, seedTimeout.signal, seedRequest.signal]);
-      seed = findYouTubeSong(query, seedCombined.signal)
+      seed = enrichment.findYouTubeSong(query, seedCombined.signal)
         .catch(() => undefined)
         .finally(() => {
           seedCombined.cleanup();
@@ -169,10 +173,10 @@ export function createCatalogSearchClient(
       throw error;
     });
     signal.throwIfAborted();
-    if (seed) {
+    if (enrichment && seed) {
       const tracks = page.items.filter((item): item is TrackItem => item.type === 'song');
       onEnrichmentStateChange?.(true);
-      void enrichSaavnSearch(seed, tracks, signal, { onMatch, onDiscovery, onEnrichmentStateChange });
+      void enrichSaavnSearch(enrichment, seed, tracks, signal, { onMatch, onDiscovery, onEnrichmentStateChange });
     }
     return page;
   }

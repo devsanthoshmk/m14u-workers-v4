@@ -4,7 +4,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import type { TrackItem } from '@/types/music';
 import { saavnId, startSaavnQueue } from './jiosaavn/saavnQueue';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
-import { catalogApi } from '@/services/catalog/apiClient';
+import { appMusic } from './music/appCollections';
 
 const supportedSeed = /^(?:audius:[A-Za-z0-9]{1,24}|openverse:[a-f0-9-]{36})$/i;
 
@@ -35,7 +35,7 @@ export async function playCatalogSelection(songs: TrackItem[], index: number) {
         const combined = anyAbortSignal([request.signal, timeout.signal]);
         try {
             const signal = combined.signal;
-            tracks = await catalogApi.openRecommendations(seed.id, signal);
+            tracks = await appMusic.recommendOpen(seed.id, signal);
         } catch { /* The current list is still available if recommendations fail. */ }
         finally {
             combined.cleanup();

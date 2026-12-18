@@ -84,6 +84,7 @@ export function normalizeEntity<K extends Kind>(
         releaseDate: text(item.releaseDate),
         label: display(item.label, decode),
         ...(provider === 'open-audio' && {
+          ...(Array.isArray(item.tags) && { tags: item.tags.flatMap(tag => text(tag) ?? []).slice(0, 8) }),
           licenseLabel: text(item.licenseLabel) ?? undefined,
           licenseUrl: https(item.licenseUrl) ?? undefined,
         }),

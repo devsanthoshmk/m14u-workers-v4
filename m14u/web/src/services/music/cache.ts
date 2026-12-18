@@ -99,6 +99,9 @@ export function createCachedMusicProvider(provider: MusicProvider, options: Cach
       chartPlaylists: (region, signal) => load(JSON.stringify(['chartPlaylists', region]), signal,
         shared => chartPlaylists(region, shared)),
     }),
+    ...(provider.featured && {
+      featured: (signal: AbortSignal) => load('featured', signal, provider.featured!),
+    }),
     recommend: (ref, signal) => load(JSON.stringify(['recommend', refKey(ref)]), signal, shared => provider.recommend(ref, shared)),
     lyrics: (ref, signal) => load(JSON.stringify(['lyrics', refKey(ref)]), signal, shared => provider.lyrics(ref, shared)),
   };

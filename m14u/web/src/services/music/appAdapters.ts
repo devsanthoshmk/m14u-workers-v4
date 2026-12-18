@@ -32,6 +32,7 @@ export function toPlayerTrack(song: Song): TrackItem {
     img: song.artwork ?? undefined,
     sourceUrl: song.sourceUrl ?? undefined,
     language: song.language ?? undefined,
+    ...(song.tags && { tags: [...song.tags] }),
     licenseLabel: song.licenseLabel,
     licenseUrl: song.licenseUrl,
   };

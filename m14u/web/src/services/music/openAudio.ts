@@ -1,11 +1,30 @@
-import { fail, ok, type Entities, type Kind, type Ref, type Result } from './domain';
+import { fail, ok, type Page, type Song, type Entities, type Kind, type Ref, type Result } from './domain';
 import { createHttpProvider, normalizePage, parseSuggestions, unpaged, type HttpProviderOptions } from './http';
-import { normalizeEntity } from './normalize';
+import { normalizeEntity, row } from './normalize';
+import { catalogApi } from '@/services/catalog/apiClient';
+import type { TrackItem } from '@/types/music';
 import type { MusicProvider, PageRequest } from './ports';
 
-export function createOpenAudioMusicProvider(options: HttpProviderOptions): MusicProvider {
+export function createOpenAudioMusicProvider(options: HttpProviderOptions) {
   const get = createHttpProvider(options);
+  const featuredTracks = (signal: AbortSignal) => get('search-discovery', {}, signal, payload => {
+    const data = row(payload);
+    if (typeof data.openCatalog !== 'boolean' || !Array.isArray(data.tracks)) {
+      return fail<TrackItem[]>('invalid-response', 'Invalid Open Audio discovery response');
+    }
+    const tracks = data.tracks.filter((track): track is TrackItem =>
+      row(track).type === 'song' && normalizeEntity('open-audio', 'song', track) !== null);
+    return ok(data.openCatalog ? tracks : []);
+  });
   return {
+    featuredTracks,
+    async featured(signal) {
+      const result = await featuredTracks(signal);
+      return result.ok ? ok<Page<Song>>({
+        items: result.data.flatMap(track => normalizeEntity('open-audio', 'song', track) ?? []),
+        nextCursor: null, total: null, completeness: 'complete', pageCount: result.data.length,
+      }) : result;
+    },
     async search({ kind, query, cursor, limit }, signal) {
       if (kind !== 'song') return fail('unsupported', 'Open Audio search provides songs');
       if (cursor !== undefined) return fail('invalid-input', 'Open Audio results have no continuation');
@@ -34,5 +53,8 @@ export function createOpenAudioMusicProvider(options: HttpProviderOptions): Musi
     async lyrics() {
       return fail('unsupported', 'Open Audio does not supply lyrics');
     },
-  };
+  } satisfies MusicProvider & { featuredTracks: typeof featuredTracks };
 }
+
+// The queue owns this request's lifetime and keeps the current list on a miss.
+export const requestOpenQueueRecommendations = catalogApi.openRecommendations;

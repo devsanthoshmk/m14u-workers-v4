@@ -5,8 +5,8 @@ import { getLyrics } from '@/services/lyrics';
 import { resolveCatalogSearchRoute } from '@/services/catalog/policy';
 import {
   getAndroidRecommendations, getJioSaavnBrowseDiscovery, getJioSaavnForYou, getJioSaavnGlobalTop,
-  getJioSaavnShelves, getOpenAudioFeatured,
-} from '@/services/homeDiscovery';
+  FALLBACK_OPEN_TRACKS, getJioSaavnShelves,
+} from './homeSongShelves';
 import { generateId } from '@/utils/format';
 import { useListeningPreferences } from '@/stores/listeningPreferences';
 import { appMusicOrigins, appSongRef } from './appAdapters';
@@ -18,6 +18,9 @@ import { fail, ok, type MusicError, type Result } from './domain';
 import { createIndexedDbLibrary } from './indexedDb';
 import { createMusicGateway } from './gateway';
 import { createMusicDiscovery } from './discovery';
+import * as saavnDiscovery from './saavnDiscovery';
+import { requestOpenQueueRecommendations } from './openAudio';
+import { withDeadline } from './deadline';
 import { normalizeEntity } from './normalize';
 
 const repository = createIndexedDbLibrary({ open: (name, version) => globalThis.indexedDB.open(name, version) });
@@ -55,7 +58,11 @@ const openAudioPolicy = {
 function musicFor(policy: typeof webMusicPolicy) {
   const gateway = createMusicGateway({ policy, providers, repository });
   const collections = createMusicCollections(gateway, generateId);
-  const discovery = createMusicDiscovery(gateway, policy.defaultProvider === 'jiosaavn' ? loadBrowse : undefined);
+  const discovery = createMusicDiscovery(
+    gateway,
+    policy.defaultProvider === 'jiosaavn' ? loadBrowse : undefined,
+    policy.defaultProvider === 'open-audio' ? gateway.featured : undefined,
+  );
   return {
     ...gateway,
     ...collections,
@@ -119,12 +126,14 @@ export const getAppMusicCollections = getAppMusicGateway;
 const explore = createCatalogSearchClient(() => {
   const { route, music } = captureCatalog();
   return { route, gateway: { search: music.searchEntities, searchBlended: music.searchBlended, suggest: music.suggest } };
-});
+}, saavnDiscovery);
 
 /** Application entry points for current screens and the typed collection API. */
 export const appMusic = {
   collections: getAppMusicGateway,
   explore: explore.search,
+  recommendSaavn: saavnDiscovery.recommendSaavnTracks,
+  recommendOpen: requestOpenQueueRecommendations,
   suggest: explore.suggest,
   lists: createAppMusicLists(youtube, jiosaavn),
   lyrics: (
@@ -137,7 +146,12 @@ export const appMusic = {
   }),
   home: {
     recommendations: getAndroidRecommendations,
-    featuredAudio: getOpenAudioFeatured,
+    async featuredAudio(signal?: AbortSignal) {
+      const result = await withDeadline(signal, 7_000, providers['open-audio']!.featuredTracks);
+      return result.ok && result.data.length > 0
+        ? { tracks: result.data, ok: true }
+        : { tracks: FALLBACK_OPEN_TRACKS, ok: false };
+    },
     languageShelves: getJioSaavnShelves,
     topTracks: getJioSaavnGlobalTop,
     personalized: getJioSaavnForYou,

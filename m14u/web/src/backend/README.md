@@ -20,7 +20,7 @@ Both `/api/<route>` and `/<route>` map to `CATALOG_ROUTES`:
 - **Search, discovery, and stream resolution:**
   - `search` (`?q=...`, optional `f`, `catalog=youtube`) -> [`openCatalog.ts`](open/openCatalog.ts) (`MUSIC_CATALOG=open`) or [`archiveCatalog.ts`](open/archiveCatalog.ts) (`MUSIC_CATALOG=archive`) for unfiltered/song queries; [`getSearch.ts`](youtube/getSearch.ts) (YouTube/Innertube) for `catalog=youtube` or non-song filters.
   - `search-suggestions` (`?q=...`, `music=true`, `catalog=youtube`) -> Open/Archive suggestions or [`getSearchSuggestions.ts`](youtube/getSearchSuggestions.ts).
-  - `search-discovery` (`?catalog=youtube`) -> featured Open Audio tracks in `open` mode (empty for `catalog=youtube`).
+  - `search-discovery` (`?catalog=youtube`) -> featured Open Audio tracks in `open` mode (empty for `catalog=youtube`). Open Audio song rows carry source tags when available.
   - `open-recommendations` (`?id=...`) -> Audius / Openverse–Jamendo queue recommendations. Other valid Open Audio references, including long Internet Archive IDs, return an empty list.
   - `stream` (`?id=...`) -> `resolveOpen` for `audius:`, `openverse:`, `freetouse:`, `archive:`, and `commons:` track IDs (`Cache-Control: no-store`).
   - `up-next` (`?id=<11-char YouTube ID>`) calls [`getUpNext.ts`](youtube/getUpNext.ts). Results carry their original YouTube IDs. Web JioSaavn [discovery and queue recommendations](../services/jiosaavn/saavnDiscovery.ts) use it.

@@ -1,7 +1,6 @@
 import { resolveCatalogSearchRoute } from '@/services/catalog/policy';
-import { getJioSaavnGlobalTop } from '@/services/homeDiscovery';
 import type { TrackItem } from '@/types/music';
-import { appUserPlaylists, getAppMusicCollections, getHomeBrowseCollections, type HomeBrowseCollections } from './appCollections';
+import { appMusic, appUserPlaylists, getAppMusicCollections, getHomeBrowseCollections, type HomeBrowseCollections } from './appCollections';
 import { appSongRef, toPlayerTrack } from './appAdapters';
 import { collectionArtwork, entityArtwork, type ArtworkDescriptor } from './artwork';
 import type { EntityRef, PresentedEntity, TrackCollectionRef, UserPlaylist } from './collections';
@@ -55,7 +54,7 @@ export const homeSectionLoaders: {
   async songs(languages, signal) {
     const route = resolveCatalogSearchRoute().kind;
     if (route === 'web-jiosaavn') {
-      const rows = await getJioSaavnGlobalTop(languages[0], signal);
+      const rows = await appMusic.home.topTracks(languages[0], signal);
       return signal.aborted ? fail('cancelled', 'Home songs cancelled') : ok(typedTracks(rows, 'jiosaavn'));
     }
     const gateway = getAppMusicCollections();

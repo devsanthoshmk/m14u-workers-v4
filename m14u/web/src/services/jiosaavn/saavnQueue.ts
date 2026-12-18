@@ -3,7 +3,7 @@ import { useCatalogStore } from '@/stores/catalogStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import type { TrackItem } from '@/types/music';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
-import { recommendSaavnTracks } from './saavnDiscovery';
+import { appMusic } from '../music/appCollections';
 
 export const saavnId = /^jiosaavn:([\w-]{1,64})$/;
 const refillAt = 3;
@@ -55,7 +55,7 @@ export function startSaavnQueue(seed: TrackItem) {
                 ...seenIds,
                 ...currentQueue.map(row => row.song.id),
             ]);
-            const tracks = await recommendSaavnTracks(
+            const tracks = await appMusic.recommendSaavn(
                 { id, title: track.title, artist: track.author, exclude: [...exclude], excludeIds: [...excludeIds] },
                 signal,
             );

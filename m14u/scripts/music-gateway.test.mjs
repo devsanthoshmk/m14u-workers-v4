@@ -764,3 +764,29 @@ test('Android lyrics opt-out blocks JioSaavn lyrics even after a cached lookup',
   assert.equal((await appMusic.lyrics('Song', 'Singer', '', 180, 'jiosaavn:opt-out')).unsynced, null);
   assert.deepEqual(providerCalls, ['/api/songs/opt-out/lyrics']);
 });
+
+test('Open Audio unseeded recommendations read the featured feed and tag intent uses song search', async t => {
+  const { appMusic } = await vite.ssrLoadModule('/web/src/services/music/appCollections.ts');
+  const { useCatalogStore } = await vite.ssrLoadModule('/web/src/stores/catalogStore.ts');
+  const previous = useCatalogStore.getState().provider;
+  t.after(() => useCatalogStore.setState({ provider: previous }));
+  useCatalogStore.setState({ provider: 'open-audio' });
+  const track = { id: 'audius:featured', title: 'Still', author: 'Indie', type: 'song', tags: ['ambient'] };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input, 'https://catalog.test');
+    requests.push(url.pathname);
+    if (url.pathname === '/api/search-discovery') return Response.json({ openCatalog: true, tracks: [track] });
+    assert.equal(url.pathname, '/api/search');
+    assert.equal(url.searchParams.get('q'), 'ambient');
+    assert.equal(url.searchParams.get('f'), 'song');
+    return Response.json([{ ...track, id: 'audius:other' }]);
+  });
+  const gateway = appMusic.collections();
+  const feed = data(await gateway.discoverRecommendations({}));
+  assert.deepEqual(feed.strategies, ['featured']);
+  assert.deepEqual(feed.items.map(it => it.tags), [['ambient']]);
+  const tagged = data(await gateway.discoverRecommendations({ seed: { tags: feed.items[0].tags } }));
+  assert.deepEqual(tagged.items.map(it => it.ref.id), ['audius:other']);
+  assert.deepEqual(requests, ['/api/search-discovery', '/api/search']);
+});

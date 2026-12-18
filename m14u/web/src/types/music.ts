@@ -94,6 +94,7 @@ export interface TrackItem {
     language?: string;
     sourceUrl?: string;
     licenseUrl?: string;
+    tags?: string[];
     licenseLabel?: string;
     // ytify style
     id: string;

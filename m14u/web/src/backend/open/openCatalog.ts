@@ -28,7 +28,7 @@ type FreeTrack = { id: string; title: string; genre?: string; status: number; is
   artists?: [number, { name: string }][]; files?: { mp3?: string }; thumbnails?: { md?: string } };
 
 function mp3(id: string, title: string, author: string, duration: number, url: string, sourceUrl: string,
-  attribution: { licenseUrl?: string; licenseLabel?: string; img?: string }): Recording | null {
+  attribution: { licenseUrl?: string; licenseLabel?: string; img?: string; tags?: string[] }): Recording | null {
   if (!title?.trim() || !author?.trim() || !Number.isFinite(duration) || duration < 60 || nonSong.test(`${title} ${author}`)) return null;
   const seconds = Math.floor(duration);
   return { id, title, author, authorId: '', type: 'song', durationSec: seconds,
@@ -43,7 +43,10 @@ function indexedTrack(track: IndexedAudio): Recording | null {
       !/^https:\/\/prod-\d+\.storage\.jamendo\.com\/\?trackid=\d+&format=mp32$/.test(track.url)) return null;
   const sourceUrl = track.foreign_landing_url;
   if (!sourceUrl || !/^https:\/\/(?:www\.)?jamendo\.com\/track\/\d+(?:\/[^?#]*)?$/.test(sourceUrl)) return null;
-  return mp3(`openverse:${track.id}`, track.title, track.creator, track.duration / 1000, track.url, sourceUrl, { licenseUrl: license });
+  return mp3(`openverse:${track.id}`, track.title, track.creator, track.duration / 1000, track.url, sourceUrl, {
+    licenseUrl: license,
+    tags: tags(Array.isArray(track.tags) ? track.tags.slice(0, 16).map(tag => tag?.name) : []),
+  });
 }
 
 function freeTrack(track: FreeTrack): Recording | null {
@@ -52,7 +55,7 @@ function freeTrack(track: FreeTrack): Recording | null {
       !url?.startsWith('https://eu.data.freetouse.com/music/tracks/')) return null;
   return mp3(`freetouse:${track.id}`, track.title, track.artists?.map(([, artist]) => artist.name).join(', ') ?? '',
     track.duration, url, 'https://freetouse.com/music', {
-      licenseUrl: 'https://freetouse.com/license', licenseLabel: 'Free To Use (noncommercial)',
+      licenseUrl: 'https://freetouse.com/license', licenseLabel: 'Free To Use (noncommercial)', tags: tags([track.genre]),
       img: track.thumbnails?.md?.startsWith('https://eu.data.freetouse.com/') ? track.thumbnails.md : undefined,
     });
 }
@@ -108,6 +111,7 @@ function audiusTrack(track: AudiusTrack): Recording | null {
   return { id: `audius:${track.id}`, type: 'song', title: track.title, author: track.user?.name || 'Audius', authorId: '',
     duration: seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '', durationSec: seconds,
     img: art?.startsWith('https://') ? art : undefined, sourceUrl, licenseLabel: track.license,
+    tags: tags([...(typeof track.tags === 'string' ? track.tags.split(',').slice(0, 16) : []), track.genre, track.mood]),
     url: `${audius}/${track.id}/stream`, mime: 'audio/mpeg', encoding: 'mp3' };
 }
 
@@ -132,14 +136,12 @@ const tags = (values: unknown[]) => [...new Set(values.flatMap(value => {
 type Candidate = { track: Recording; tags: string[]; artistId?: string; relation?: boolean };
 function audiusCandidate(raw: AudiusTrack): Candidate[] {
   const track = audiusTrack(raw);
-  return track ? [{ track, artistId: raw.user?.id, tags: tags([
-    ...(typeof raw.tags === 'string' ? raw.tags.split(',').slice(0, 16) : []), raw.genre, raw.mood,
-  ]) }] : [];
+  return track ? [{ track, artistId: raw.user?.id, tags: track.tags ?? [] }] : [];
 }
 
 function indexedCandidate(raw: IndexedAudio): Candidate[] {
   const track = indexedTrack(raw);
-  return track ? [{ track, tags: tags(Array.isArray(raw.tags) ? raw.tags.slice(0, 16).map(tag => tag?.name) : []) }] : [];
+  return track ? [{ track, tags: track.tags ?? [] }] : [];
 }
 
 export async function recommendOpen(budget: ProviderBudget, id: string): Promise<TrackItem[]> {

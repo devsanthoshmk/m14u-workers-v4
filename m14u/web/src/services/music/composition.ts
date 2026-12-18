@@ -54,7 +54,7 @@ interface HttpGatewayOptions extends Omit<GatewayOptions, 'providers'> {
 
 export function createHttpMusicProviders({ transport, origins, attemptTimeoutMs, cache, canReadJioSaavnLyrics }: Pick<
   HttpGatewayOptions, 'transport' | 'origins' | 'attemptTimeoutMs' | 'cache' | 'canReadJioSaavnLyrics'
->): GatewayOptions['providers'] {
+>) {
   const http = { transport, attemptTimeoutMs };
   const youtube = createYouTubeMusicProvider({ ...http, origins: [origins.youtube] });
   const jiosaavn = createJioSaavnMusicProvider({ ...http, origins: [origins.jiosaavnPrimary, origins.jiosaavnWorker] }, canReadJioSaavnLyrics);
@@ -62,7 +62,9 @@ export function createHttpMusicProviders({ transport, origins, attemptTimeoutMs,
   return {
     youtube: cache ? createCachedMusicProvider(youtube, cache) : youtube,
     jiosaavn: cache ? createCachedMusicProvider(jiosaavn, cache) : jiosaavn,
-    ...(openAudio ? { 'open-audio': cache ? createCachedMusicProvider(openAudio, cache) : openAudio } : {}),
+    ...(openAudio ? { 'open-audio': cache
+      ? { ...createCachedMusicProvider(openAudio, cache), featuredTracks: openAudio.featuredTracks }
+      : openAudio } : {}),
   };
 }
 

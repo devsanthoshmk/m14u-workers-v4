@@ -19,7 +19,8 @@ export interface DiscoveryIntent {
 }
 
 export interface RecommendationIntent {
-  seed?: { ref?: Ref<'song'>; title?: string; artist?: string };
+  seed?: { ref?: Ref<'song'>; title?: string; artist?: string; tags?: readonly string[] };
+  tags?: readonly string[];
   languages?: readonly string[];
   limit?: number;
 }
@@ -40,7 +41,7 @@ export interface DiscoveryResult<T extends Song | Playlist> {
   status: DiscoveryStatus;
   completeness: Page<T>['completeness'];
   nextCursor: OpaqueCursor | null;
-  strategies: ('browse' | 'search' | 'related')[];
+  strategies: ('browse' | 'search' | 'related' | 'featured')[];
   errors: MusicError[];
 }
 
@@ -146,7 +147,11 @@ function discoveryStatus(itemCount: number, succeeded: boolean, errors: MusicErr
   return itemCount ? 'ok' : 'empty';
 }
 
-export function createMusicDiscovery(gateway: Pick<Gateway, 'search' | 'getPlaylist' | 'recommend'>, browse?: Browse) {
+export function createMusicDiscovery(
+  gateway: Pick<Gateway, 'search' | 'getPlaylist' | 'recommend'>,
+  browse?: Browse,
+  featured?: Gateway['featured'],
+) {
   async function discover<K extends DiscoveryKind>(
     kind: K,
     { mood, genre, languages, limit = 12, cursor }: DiscoveryIntent,
@@ -297,7 +302,7 @@ export function createMusicDiscovery(gateway: Pick<Gateway, 'search' | 'getPlayl
   }
 
   async function discoverRecommendations(
-    { seed, languages, limit = 12 }: RecommendationIntent,
+    { seed, languages, tags, limit = 12 }: RecommendationIntent,
     signal?: AbortSignal,
   ): Promise<Result<DiscoveryResult<Song>>> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return fail('invalid-input', 'Invalid recommendation limit');
@@ -314,7 +319,7 @@ export function createMusicDiscovery(gateway: Pick<Gateway, 'search' | 'getPlayl
         if (result.data.completeness !== 'complete' || result.data.nextCursor) incomplete = true;
         return result.data.items.filter(song => !seed?.ref || refKey(song.ref) !== refKey(seed.ref));
       }
-      function finish(rows: Song[], strategy: 'related' | 'search') {
+      function finish(rows: Song[], strategy: 'related' | 'search' | 'featured') {
         const items = unique(rows, limit);
         const status = discoveryStatus(items.length, true, errors);
         const completeness = status === 'partial' ? 'unknown' : incomplete || rows.length > limit ? 'partial' : 'complete';
@@ -330,7 +335,13 @@ export function createMusicDiscovery(gateway: Pick<Gateway, 'search' | 'getPlayl
         if (rows.length) return finish(rows, 'related');
       }
       const relatedErrors = errors.length;
-      const seedQueries = new Set([seed?.artist, seed?.title].flatMap(value => {
+      const tagQueries = featured ? [...new Set([...(tags ?? []), ...(seed?.tags ?? [])]
+        .map(tag => tag.trim().slice(0, 40).trim()).filter(Boolean))].slice(0, 2) : [];
+      if (featured && !seed && !tagQueries.length) {
+        const rows = candidates(await featured({ signal: requestSignal }));
+        if (rows.length) return finish(rows, 'featured');
+      }
+      const seedQueries = new Set([...tagQueries, seed?.artist, seed?.title].flatMap(value => {
         const query = value?.trim().slice(0, 160).trim();
         return query ? [query] : [];
       }));

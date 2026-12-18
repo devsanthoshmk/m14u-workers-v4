@@ -45,6 +45,7 @@ export interface MusicProvider {
   details<K extends Kind>(ref: Ref<K>, page: PageRequest, signal: AbortSignal): Promise<Result<Entities[K]>>;
   artistSongs(ref: Ref<'artist'>, page: PageRequest, signal: AbortSignal): Promise<Result<Page<Song>>>;
   chartPlaylists?(region: string, signal: AbortSignal): Promise<Result<Page<Entities['playlist']>>>;
+  featured?(signal: AbortSignal): Promise<Result<Page<Song>>>;
   recommend(ref: Ref<'song'>, signal: AbortSignal): Promise<Result<Page<Song>>>;
   lyrics(ref: Ref<'song'>, signal: AbortSignal): Promise<Result<Lyrics>>;
 }

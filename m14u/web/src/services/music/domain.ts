@@ -37,6 +37,7 @@ export interface Song extends Entity<'song'> {
   language: string | null;
   releaseDate: string | null;
   label: string | null;
+  tags?: readonly string[];
   licenseLabel?: string;
   licenseUrl?: string;
 }

@@ -138,6 +138,11 @@ export function createMusicGateway({ providers, policy, playback, repository, ti
         adapter.chartPlaylists?.(region, signal) ?? Promise.resolve(fail('unsupported', 'Provider charts are unavailable')));
     },
 
+    featured(context?: RequestContext): Promise<Result<Page<Song>>> {
+      return request(context?.provider ?? policy.defaultProvider, context, (adapter, signal) =>
+        adapter.featured?.(signal) ?? Promise.resolve(fail('unsupported', 'Provider featured tracks are unavailable')));
+    },
+
     async recommend(ref: Ref<'song'>, context?: RequestContext): Promise<Result<Page<Song>>> {
       if (!validate(ref, 'song', context)) return fail('invalid-input', 'Invalid recommendation seed');
       return request(ref.provider, context, (adapter, signal) => adapter.recommend(ref, signal));
