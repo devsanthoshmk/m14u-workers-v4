@@ -2,6 +2,8 @@ import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
 export interface NativeCapabilities {
     abiVersion: number;
+    versionCode?: number;
+    versionName?: string;
     sourceRefresh: boolean;
     localMedia: boolean;
     headlessResolver: boolean;

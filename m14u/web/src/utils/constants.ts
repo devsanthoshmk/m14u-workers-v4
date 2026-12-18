@@ -9,6 +9,9 @@ export const API_BASE_URL = import.meta.env.M14U_LOCAL_SERVICES && !isNative()
     ? '' : import.meta.env.VITE_API_URL || '';
 export const LRCLIB_BASE_URL = 'https://lrclib.net';
 export const MOBILE_APP_URL = 'https://github.com/devsanthoshmk/m14u-workers-v4/releases/latest';
+export const MIN_ANDROID_BRIDGE_VERSION_CODE = 7;
+export const ANDROID_APK_DOWNLOAD_URL = `${MOBILE_APP_URL}/download/m14u.apk`;
+export const ANDROID_OBTAINIUM_URL = 'https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/devsanthoshmk/m14u-workers-v4';
 export const MOBILE_APP_WHY_URL = 'https://github.com/devsanthoshmk/m14u-workers-v4/blob/main/docs/WHY-MOBILE-APP.md';
 
 /** LocalStorage keys — centralized to prevent collisions */

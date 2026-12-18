@@ -27,8 +27,12 @@ function normalizeCapabilities(raw: unknown): NativeCapabilities {
             ? candidate.abiVersion
             : 2;
 
+    const { versionCode, versionName } = candidate;
     return {
         abiVersion,
+        ...(typeof versionCode === 'number' && Number.isSafeInteger(versionCode) && versionCode > 0
+            ? { versionCode } : {}),
+        ...(typeof versionName === 'string' && versionName.trim() ? { versionName: versionName.trim() } : {}),
         sourceRefresh: candidate.sourceRefresh === true,
         localMedia: candidate.localMedia === true,
         headlessResolver: candidate.headlessResolver === true,

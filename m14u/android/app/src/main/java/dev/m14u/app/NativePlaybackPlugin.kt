@@ -175,6 +175,8 @@ class NativePlaybackPlugin : Plugin() {
         val resolverConfigured = PlaybackService.hasHeadlessResolverConfig()
         call.resolve(JSObject().apply {
             put("abiVersion", 2)
+            put("versionCode", BuildConfig.VERSION_CODE)
+            put("versionName", BuildConfig.VERSION_NAME)
             put("sourceRefresh", true)
             put("localMedia", false)
             put("headlessResolver", sandboxSupported && resolverConfigured)

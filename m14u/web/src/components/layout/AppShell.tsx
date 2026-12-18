@@ -22,7 +22,8 @@ import { MobileNav } from './MobileNav';
 import { HelpDialog } from './HelpDialog';
 import { MobileAppPromo } from '@/components/MobileAppPromo';
 import { useCatalogStore } from '@/stores/catalogStore';
-import { isNative } from '@/lib/utils/platform';
+import { getCachedNativeCapabilities, getNativeCapabilities, isAndroid, isNative } from '@/lib/utils/platform';
+import { AndroidAppUpdateNotice } from './AndroidAppUpdateNotice';
 import { getBrowserAudioCompatibility } from '@/lib/utils/browserAudioSupport';
 import { BrowserCompatibilityNotice } from '@/components/player/BrowserCompatibilityNotice';
 import { PlayerBar } from '@/components/player/PlayerBar';
@@ -109,6 +110,17 @@ export function AppShell({ children }: { children?: ReactNode }) {
     const setSidebarWidth = useUIStore(s => s.setSidebarWidth);
     const setRightPanelWidth = useUIStore(s => s.setRightPanelWidth);
     const currentSong = usePlayerStore(s => s.currentSong);
+    const androidApp = isNative() && isAndroid();
+    const [androidCapabilities, setAndroidCapabilities] = useState(getCachedNativeCapabilities);
+    useEffect(() => {
+        if (!androidApp) return;
+        let active = true;
+        void getNativeCapabilities().then(capabilities => {
+            if (active) setAndroidCapabilities(capabilities);
+        });
+        return () => { active = false; };
+    }, [androidApp]);
+
     const [browserCompatibility] = useState(() => getBrowserAudioCompatibility());
 
     const [viewportWidth, setViewportWidth] = useState(() =>
@@ -279,7 +291,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
         <>
             {isCatalogDialogOpen && (
                 <Suspense fallback={null}>
-                    <CatalogDialog />
+                    <CatalogDialog androidCapabilities={androidCapabilities} />
                 </Suspense>
             )}
             <HelpDialog />
@@ -305,6 +317,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
                 style={{ ['--mobile-bottom-clearance' as string]: mobileBottomClearance }}
                 className="flex h-dvh w-full flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
             >
+                {androidApp && <AndroidAppUpdateNotice capabilities={androidCapabilities} />}
                 {!isNative() && (
                     <div className="shrink-0 z-20">
                         {browserCompatibility.supported ? (

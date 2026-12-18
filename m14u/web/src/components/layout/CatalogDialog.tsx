@@ -3,7 +3,9 @@ import { useCatalogStore } from '@/stores/catalogStore';
 import { useListeningPreferences } from '@/stores/listeningPreferences';
 import { LanguageMultiSelect } from '@/components/ui/LanguageMultiSelect';
 import { useUIStore, type ThemePreference } from '@/stores/uiStore';
-import { isNative } from '@/lib/utils/platform';
+import { isAndroid, isNative } from '@/lib/utils/platform';
+import type { NativeCapabilities } from '@/plugins/NativePlayback';
+import { AndroidAppUpdateLinks } from './AndroidAppUpdateNotice';
 import { getDiagnostics } from '@/services/homeDiscovery';
 import { Languages, Activity, Disc3, X, ChevronDown, Palette } from 'lucide-react';
 import { MobileAppPromo } from '@/components/MobileAppPromo';
@@ -25,7 +27,7 @@ const catalogOptions = [
     },
 ] as const;
 
-export function CatalogDialog() {
+export function CatalogDialog({ androidCapabilities }: { androidCapabilities: NativeCapabilities | null }) {
     const dialog = useCatalogStore(s => s.dialog);
     const provider = useCatalogStore(s => s.provider);
     const choose = useCatalogStore(s => s.choose);
@@ -206,7 +208,7 @@ export function CatalogDialog() {
                 ) : (
                     <div className="rounded-xl border border-border bg-surface/50 p-3 text-xs text-muted-foreground leading-relaxed">
                         <span className="font-semibold text-foreground block mb-0.5">YouTube Music (Native)</span>
-                        Android connects directly to YouTube Music with native stream extraction and Media3 audio playback.
+                        Android resolves YouTube Music streams on the device and plays them through Media3.
                     </div>
                 )}
             </section>
@@ -256,6 +258,18 @@ export function CatalogDialog() {
                 </div>
             )}
 
+            {dialog === 'settings' && native && isAndroid() && (
+                <section aria-labelledby="android-app-updates" className="mt-4 space-y-2">
+                    <h3 id="android-app-updates" className="text-xs font-semibold sm:text-sm">Android App Updates</h3>
+                    <p className="text-xs text-muted-foreground">
+                        {androidCapabilities === null
+                            ? 'Checking installed version…'
+                            : `Installed version: ${androidCapabilities.versionName ?? 'Unknown'}${androidCapabilities.versionCode ? ` (build ${androidCapabilities.versionCode})` : ''}`}
+                    </p>
+                    <AndroidAppUpdateLinks />
+                </section>
+            )}
+
             {/* Collapsible Diagnostics (shown in Settings dialog without forcing scroll) */}
             {dialog === 'settings' && (
                 <details className="group mt-3 rounded-xl border border-border/70 bg-surface/30">
@@ -278,7 +292,7 @@ export function CatalogDialog() {
                         </div>
                         <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-border/60 pb-1.5">
                             <span className="text-muted-foreground sm:shrink-0">Primary stream resolver</span>
-                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right wrap-break-word wrap-anywhere">{diagnostics.streamPrimary}</span>
+                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right wrap-break-word wrap-anywhere">{native ? (androidCapabilities?.nativeYouTube ? 'Native signed resolver' : 'Foreground JavaScript resolver') : diagnostics.streamPrimary}</span>
                         </div>
                         {native && (
                             <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-border/60 pb-1.5">

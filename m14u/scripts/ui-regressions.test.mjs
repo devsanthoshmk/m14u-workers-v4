@@ -1370,6 +1370,62 @@ test('web JioSaavn playback fails over from Vercel through Cloudflare to Render 
     assert.doesNotMatch(nativeErrHtml, />Why\?</);
 });
 
+test('Android APK update notice handles missing and outdated versions and remembers dismissal', async (t) => {
+    const { AndroidAppUpdateNotice } = await server.ssrLoadModule('/web/src/components/layout/AndroidAppUpdateNotice.tsx');
+    const { CatalogDialog } = await server.ssrLoadModule('/web/src/components/layout/CatalogDialog.tsx');
+    const { useAndroidAppUpdateStore } = await server.ssrLoadModule('/web/src/stores/androidAppUpdateStore.ts');
+    const { DEFAULT_V2_CAPABILITIES } = await server.ssrLoadModule('/web/src/lib/utils/platform.ts');
+    const previousWindow = globalThis.window;
+    const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    const previousDialog = useCatalogStore.getState().dialog;
+    const storage = new Map();
+    globalThis.window = {};
+    Object.defineProperty(globalThis, 'sessionStorage', {
+        configurable: true,
+        value: { setItem: (key, value) => storage.set(key, value) },
+    });
+    t.after(() => {
+        globalThis.window = previousWindow;
+        if (previousStorage) Object.defineProperty(globalThis, 'sessionStorage', previousStorage);
+        else delete globalThis.sessionStorage;
+        useAndroidAppUpdateStore.setState({ dismissed: false });
+        useCatalogStore.setState({ dialog: previousDialog });
+    });
+
+    let native = false;
+    t.mock.method(Capacitor, 'isNativePlatform', () => native);
+    t.mock.method(Capacitor, 'getPlatform', () => native ? 'android' : 'web');
+    const originalSubscribe = React.useSyncExternalStore;
+    t.mock.method(React, 'useSyncExternalStore', (sub, snapshot) => originalSubscribe(sub, snapshot, snapshot));
+
+    const current = { ...DEFAULT_V2_CAPABILITIES, versionCode: 7, versionName: '1.4.0' };
+    const old = { ...DEFAULT_V2_CAPABILITIES, versionCode: 6 };
+    const notice = capabilities => renderToStaticMarkup(createElement(AndroidAppUpdateNotice, { capabilities }));
+    const assertLinks = html => {
+        assert.match(html, /href="https:\/\/apps\.obtainium\.imranr\.dev\/redirect\?r=obtainium:\/\/add\/https:\/\/github\.com\/devsanthoshmk\/m14u-workers-v4" target="_blank" rel="noopener noreferrer"/);
+        assert.match(html, /href="https:\/\/github\.com\/devsanthoshmk\/m14u-workers-v4\/releases\/latest\/download\/m14u\.apk" target="_blank" rel="noopener noreferrer"/);
+    };
+
+    assert.equal(notice(old), '');
+    native = true;
+    assert.equal(notice(null), '');
+    assert.equal(notice(current), '');
+    assertLinks(notice(DEFAULT_V2_CAPABILITIES));
+    assertLinks(notice(old));
+    assert.match(notice(old), /aria-label="Dismiss Android app update"/);
+
+    registerConsoleAPI();
+    window.m14u.androidUpdate.dismiss();
+    assert.equal(notice(old), '');
+    assert.equal(storage.get('m14u-android-update-dismissed-7'), '1');
+
+    useCatalogStore.setState({ dialog: 'settings' });
+    const settings = renderToStaticMarkup(createElement(CatalogDialog, { androidCapabilities: current }));
+    assert.match(settings, /Android App Updates/);
+    assert.match(settings, /Installed version: 1\.4\.0 \(build 7\)/);
+    assertLinks(settings);
+});
+
 test('browser audio compatibility check warns on incompatible web browsers, blocks unplayable formats cleanly, and never misclassifies other errors', async (t) => {
     const {
         BROWSER_UNSUPPORTED_PLAYBACK_ERROR,
