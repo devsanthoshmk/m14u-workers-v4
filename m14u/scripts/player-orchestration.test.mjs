@@ -123,7 +123,7 @@ const {
 } = await server.ssrLoadModule('/web/src/lib/modules/resolver/lookahead.ts');
 
 const {
-    DEFAULT_V1_CAPABILITIES,
+    DEFAULT_V2_CAPABILITIES,
     getNativeCapabilities,
     getCachedNativeCapabilities,
     resetNativeCapabilitiesCacheForTest,
@@ -312,31 +312,32 @@ test('lookahead helpers compute resolverKeys, expiry TTLs, and repeat-aware targ
     assert.deepEqual(selectLookaheadQueueItems(rows.slice(0, 1), 0, 'all').map(r => r.queueId), []);
 });
 
-test('v1 capability fallback caches rejection/missing getCapabilities and does not downgrade on playback errors', async () => {
+test('v2 defaults cover rejection/missing getCapabilities and does not downgrade on playback errors', async () => {
     setupMockBridge({
         getCapabilities: async () => {
             throw new Error('UNIMPLEMENTED');
         },
     });
     const caps1 = await getNativeCapabilities();
-    assert.deepEqual(caps1, DEFAULT_V1_CAPABILITIES);
+    assert.deepEqual(caps1, DEFAULT_V2_CAPABILITIES);
     const caps2 = await getNativeCapabilities();
-    assert.deepEqual(caps2, DEFAULT_V1_CAPABILITIES);
+    assert.deepEqual(caps2, DEFAULT_V2_CAPABILITIES);
     assert.equal(nativeCalls.filter(c => c.method === 'getCapabilities').length, 1);
 
     await usePlayerStore.getState().setQueue(ytTracks, 0);
     await flush();
     const loadCall = nativeCalls.find(c => c.method === 'loadQueue');
     assert.ok(loadCall);
-    assert.equal(loadCall.args[0].generation, undefined);
-    assert.equal(loadCall.args[0].queue[0].url?.startsWith('https://'), true);
-    assert.equal(loadCall.args[0].queue[0].resolverKey, undefined);
+    assert.ok(loadCall.args[0].generation > 0);
+    assert.match(loadCall.args[0].queue[0].source.url, /^https:/);
+    assert.equal('url' in loadCall.args[0].queue[0], false);
+    assert.deepEqual(loadCall.args[0].queue[0].resolverKey, { provider: 'youtube', trackId: ytTracks[0].id });
     assert.equal(nativeCalls.some(c => c.method === 'setResolvedSources'), false);
 
-    // Missing getCapabilities property also falls back to v1 cleanly.
+    // Missing getCapabilities property also uses v2 defaults.
     resetNativeCapabilitiesCacheForTest();
     globalThis.__testNativePlayback.getCapabilities = undefined;
-    assert.deepEqual(await getNativeCapabilities(), DEFAULT_V1_CAPABILITIES);
+    assert.deepEqual(await getNativeCapabilities(), DEFAULT_V2_CAPABILITIES);
 
     // Negotiated v2 capabilities must NOT downgrade when normal playback control errors occur.
     resetNativeCapabilitiesCacheForTest();
@@ -406,7 +407,7 @@ test('v2 loadQueue + setResolvedSources primes next 2 tracks including repeatMod
     );
     assert.ok(loadOpts.queue[0].source?.url.startsWith('https://'));
     assert.ok(loadOpts.queue[0].source?.expiresAtMs > Date.now());
-    assert.equal(loadOpts.queue[0].url, loadOpts.queue[0].source.url);
+    assert.equal('url' in loadOpts.queue[0], false);
 
     const pushCalls = nativeCalls.filter(c => c.method === 'setResolvedSources');
     assert.equal(pushCalls.length, 1);
@@ -1283,7 +1284,7 @@ test('F3 jiosaavn-fallback mode routes search.ts to JioSaavn and restores catalo
     await assertYouTubeRouting();
 });
 
-test('getStreamData allows jiosaavn: on Android when fallback is enabled and rejects when disabled, and lookahead primes jiosaavn: when saavnUnprimed is false', async () => {
+test('getStreamData allows jiosaavn: on Android when fallback is enabled and rejects when disabled, and native lookahead can prime jiosaavn:', async () => {
     const streamServer = await createServer({
         configFile: false,
         optimizeDeps: { noDiscovery: true },
@@ -1308,7 +1309,6 @@ test('getStreamData allows jiosaavn: on Android when fallback is enabled and rej
         const disabledResult = await getStreamDataReal('jiosaavn:abc123');
         assert.equal('error' in disabledResult, true);
 
-        // Older APK (saavnUnprimed: false) still receives pre-resolved source.url for jiosaavn: rows via lookahead.
         fallbackMod.useSaavnFallbackStore.getState().setEnabled(true);
         resetNativeCapabilitiesCacheForTest();
         setupMockBridge({
@@ -1318,7 +1318,6 @@ test('getStreamData allows jiosaavn: on Android when fallback is enabled and rej
                 localMedia: false,
                 headlessResolver: false,
                 resolverAbi: 'androidx-js-1',
-                saavnUnprimed: false,
             }),
         });
         globalThis.__testResolveStream = async (id, prefetch, signal) => {

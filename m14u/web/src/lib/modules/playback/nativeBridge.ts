@@ -309,13 +309,9 @@ export function createNativePlaybackBridge(
             if (requiresFallback && (!activeRow || !failover.getActiveMatch(activeRow.queueId))) {
                 throw new Error('JioSaavn fallback is no longer active');
             }
-            const nativeItems = buildNativeQueue(current.queue, capabilities, {
-                active: activeRow && streamUrl
-                    ? {
-                        queueId: activeRow.queueId,
-                        legacyUrl: streamUrl,
-                        source,
-                    }
+            const nativeItems = buildNativeQueue(current.queue, {
+                active: activeRow && source
+                    ? { queueId: activeRow.queueId, source }
                     : undefined,
                 resolveTrackId: (row) => failover.resolveEffectiveTrackId(row),
             });
@@ -326,7 +322,7 @@ export function createNativePlaybackBridge(
                 repeat: NATIVE_REPEAT[current.repeatMode],
                 volume: current.isMuted ? 0 : current.volume * getFade(),
                 play: sentPlay,
-                ...(capabilities.abiVersion >= 2 ? { generation } : {}),
+                generation,
             });
         });
         if (!snapshot || attempt.signal.aborted || generation !== queueGeneration) return false;
@@ -360,10 +356,10 @@ export function createNativePlaybackBridge(
                     return;
                 }
                 await NativePlayback.updateQueue({
-                    queue: buildNativeQueue(getPlayerState().queue, capabilities, {
+                    queue: buildNativeQueue(getPlayerState().queue, {
                         resolveTrackId: (row) => failover.resolveEffectiveTrackId(row),
                     }),
-                    ...(capabilities.abiVersion >= 2 ? { generation } : {}),
+                    generation,
                 });
                 if (generation === queueGeneration) scheduleLookahead();
             }).catch(reportNativeError);
@@ -381,15 +377,14 @@ export function createNativePlaybackBridge(
             if (!nativeLoaded || nativeLoading || !getPlayerState().queue.length) return;
             const gen = queueGeneration;
             void enqueueNativeMutation(async () => {
-                const capabilities = await getNativeCapabilities();
                 if (gen !== queueGeneration || !nativeLoaded || nativeLoading) return;
                 const { queue } = getPlayerState();
                 if (!queue.length) return;
                 await NativePlayback.updateQueue({
-                    queue: buildNativeQueue(queue, capabilities, {
+                    queue: buildNativeQueue(queue, {
                         resolveTrackId: (row) => failover.resolveEffectiveTrackId(row),
                     }),
-                    ...(capabilities.abiVersion >= 2 ? { generation: gen } : {}),
+                    generation: gen,
                 });
                 if (gen === queueGeneration) scheduleLookahead();
             }).catch(reportNativeError);

@@ -42,7 +42,7 @@ class NativePlaybackPlugin : Plugin() {
     }
 
     private data class ParsedQueue(
-        val generation: Long?,
+        val generation: Long,
         val mediaItems: List<MediaItem>,
         val descriptors: List<QueueEntryDescriptor>,
     )
@@ -110,9 +110,8 @@ class NativePlaybackPlugin : Plugin() {
     }
 
     private fun parseQueue(call: PluginCall): ParsedQueue {
-        val hasGen = call.data.has("generation") && !call.data.isNull("generation")
         val generation = optFiniteLong(call.data, "generation")
-        if (hasGen && generation == null) throw IllegalArgumentException("Invalid generation")
+            ?: throw IllegalArgumentException("Invalid generation")
 
         val rows = call.getArray("queue") ?: JSONArray()
         require(rows.length() <= PlaybackSourceRegistry.DEFAULT_MAX_QUEUE_ITEMS) { "Queue exceeds maximum size" }
@@ -127,33 +126,17 @@ class NativePlaybackPlugin : Plugin() {
             require(PlaybackSourceRegistry.isValidQueueId(queueId)) { "Invalid queueId" }
             require(seenQueueIds.add(queueId)) { "Duplicate queueId: $queueId" }
 
-            val id = row.optString("id", "")
             val resolverKey = parseResolverKeyStrict(row, "resolverKey")
-            val explicitSource = parseTrackSourceStrict(row, "source")
-            val legacyUrl = row.optString("url", "").trim()
-            if (legacyUrl.isNotEmpty()) {
-                require(PlaybackSourceRegistry.validateHttpsUrl(legacyUrl) != null) { "Invalid stream URL" }
+                ?: throw IllegalArgumentException("Missing resolverKey")
+            when (resolverKey.provider) {
+                "youtube" -> require(PlaybackSourceRegistry.YOUTUBE_ID_REGEX.matches(resolverKey.trackId)) { "Invalid YouTube track ID" }
+                "jiosaavn" -> require(PlaybackSourceRegistry.extractSaavnRawId(resolverKey.trackId) != null) { "Invalid JioSaavn track ID" }
             }
-
-            if (resolverKey != null) {
-                when (resolverKey.provider) {
-                    "youtube" -> require(PlaybackSourceRegistry.YOUTUBE_ID_REGEX.matches(resolverKey.trackId)) { "Invalid YouTube track ID" }
-                    "jiosaavn" -> require(PlaybackSourceRegistry.extractSaavnRawId(resolverKey.trackId) != null) { "Invalid JioSaavn track ID" }
-                }
-            } else if (explicitSource == null && legacyUrl.isEmpty()) {
-                require(PlaybackSourceRegistry.YOUTUBE_ID_REGEX.matches(id)) { "Invalid track ID" }
-            }
-
-            val isV2Item = generation != null || explicitSource != null || resolverKey != null
-            val effectiveResolverKey = resolverKey
-                ?: id.takeIf { PlaybackSourceRegistry.YOUTUBE_ID_REGEX.matches(it) }?.let { ResolverKey("youtube", it) }
-            val effectiveSource = explicitSource
-                ?: legacyUrl.takeIf { it.isNotEmpty() && isV2Item }?.let { TrackSource(url = it) }
 
             descriptors.add(QueueEntryDescriptor(
                 queueId = queueId,
-                resolverKey = effectiveResolverKey,
-                source = effectiveSource,
+                resolverKey = resolverKey,
+                source = parseTrackSourceStrict(row, "source"),
             ))
 
             val artwork = row.optJSONArray("artwork") ?: JSONArray()
@@ -168,23 +151,11 @@ class NativePlaybackPlugin : Plugin() {
                 metadata.setArtworkUri(uri.build())
             }
 
-            val mediaUri = if (isV2Item) {
-                Uri.Builder()
-                    .scheme(PlaybackSourceRegistry.RESOLVE_SCHEME)
-                    .authority(PlaybackSourceRegistry.RESOLVE_AUTHORITY)
-                    .appendPath(queueId)
-                    .build()
-                    .toString()
-            } else {
-                legacyUrl.ifEmpty {
-                    Uri.Builder()
-                        .scheme(PlaybackSourceRegistry.LEGACY_TRACK_SCHEME)
-                        .authority("youtube")
-                        .appendPath(id)
-                        .build()
-                        .toString()
-                }
-            }
+            val mediaUri = Uri.Builder()
+                .scheme(PlaybackSourceRegistry.RESOLVE_SCHEME)
+                .authority(PlaybackSourceRegistry.RESOLVE_AUTHORITY)
+                .appendPath(queueId)
+                .build()
 
             mediaItems.add(
                 MediaItem.Builder()
@@ -209,7 +180,6 @@ class NativePlaybackPlugin : Plugin() {
             put("headlessResolver", sandboxSupported && resolverConfigured)
             put("nativeYouTube", sandboxSupported && resolverConfigured)
             put("sandboxSupported", sandboxSupported)
-            put("saavnUnprimed", PlaybackService.isSaavnUnprimedSupported())
             put("resolverAbi", "androidx-js-1")
         })
     }

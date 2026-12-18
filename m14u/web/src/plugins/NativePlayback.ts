@@ -7,7 +7,6 @@ export interface NativeCapabilities {
     headlessResolver: boolean;
     resolverAbi: string;
     sandboxSupported?: boolean;
-    saavnUnprimed?: boolean;
     nativeYouTube?: boolean;
 }
 
@@ -40,9 +39,8 @@ export interface NativeQueueItem {
     title: string;
     artist: string;
     artwork: string[];
-    url?: string;
     source?: NativeTrackSource;
-    resolverKey?: NativeResolverKey;
+    resolverKey: NativeResolverKey;
 }
 
 export interface NativeResolvedSourceEntry {
@@ -58,8 +56,8 @@ export interface NativeSetResolvedSourcesResult {
 
 export default registerPlugin<{
     getCapabilities(): Promise<NativeCapabilities>;
-    loadQueue(options: { queue: NativeQueueItem[]; index: number; repeat: number; volume: number; play: boolean; generation?: number }): Promise<NativePlaybackState>;
-    updateQueue(options: { queue: NativeQueueItem[]; generation?: number }): Promise<void>;
+    loadQueue(options: { queue: NativeQueueItem[]; index: number; repeat: number; volume: number; play: boolean; generation: number }): Promise<NativePlaybackState>;
+    updateQueue(options: { queue: NativeQueueItem[]; generation: number }): Promise<void>;
     setResolvedSources(options: { generation: number; entries: NativeResolvedSourceEntry[] }): Promise<NativeSetResolvedSourcesResult>;
     control(options: { action: string; value?: number }): Promise<NativePlaybackState>;
     getState(): Promise<NativePlaybackState>;

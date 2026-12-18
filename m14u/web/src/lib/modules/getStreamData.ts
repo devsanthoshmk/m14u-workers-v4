@@ -139,20 +139,6 @@ export default async function getStreamData(
       if (prefetch) {
         return { error: 'Prefetch failed', message: error instanceof Error ? error.message : 'Android JS resolver unavailable' };
       }
-      console.warn('Android JS resolver unavailable, falling back to NewPipe');
-    }
-    try {
-      const { default: StreamExtractor } = await import('@/plugins/StreamExtractor');
-      const data = await withDeadline(6500, signal, () => StreamExtractor.getStreamData({ videoId: id }));
-      signal?.throwIfAborted();
-      if (!data.adaptiveFormats?.some(stream => stream.type.startsWith('audio/') && stream.url)) {
-        throw new Error('Native extractor returned no audio streams');
-      }
-      streamCache.set(id, { data, timestamp: Date.now() });
-      console.info('Android resolver succeeded: NewPipe');
-      return data;
-    } catch {
-      signal?.throwIfAborted();
       return { error: 'Playback unavailable', message: 'Android could not resolve this YouTube track' };
     }
   }

@@ -4,13 +4,12 @@ import NativePlayback, { type NativeCapabilities } from '@/plugins/NativePlaybac
 export const isNative = () => Capacitor.isNativePlatform();
 export const isAndroid = () => Capacitor.getPlatform() === 'android';
 
-export const DEFAULT_V1_CAPABILITIES: NativeCapabilities = {
-    abiVersion: 1,
+export const DEFAULT_V2_CAPABILITIES: NativeCapabilities = {
+    abiVersion: 2,
     sourceRefresh: false,
     localMedia: false,
     headlessResolver: false,
     resolverAbi: '',
-    saavnUnprimed: false,
 };
 
 let cachedCapabilities: NativeCapabilities | null = null;
@@ -18,22 +17,15 @@ let pendingCapabilities: Promise<NativeCapabilities> | null = null;
 
 function normalizeCapabilities(raw: unknown): NativeCapabilities {
     if (!raw || typeof raw !== 'object') {
-        return { ...DEFAULT_V1_CAPABILITIES };
+        return { ...DEFAULT_V2_CAPABILITIES };
     }
     const candidate = raw as Record<string, unknown>;
     const abiVersion =
         typeof candidate.abiVersion === 'number' &&
         Number.isInteger(candidate.abiVersion) &&
-        candidate.abiVersion >= 1
+        candidate.abiVersion >= 2
             ? candidate.abiVersion
-            : 1;
-
-    if (abiVersion < 2) {
-        return {
-            ...DEFAULT_V1_CAPABILITIES,
-            resolverAbi: typeof candidate.resolverAbi === 'string' ? candidate.resolverAbi : '',
-        };
-    }
+            : 2;
 
     return {
         abiVersion,
@@ -44,9 +36,6 @@ function normalizeCapabilities(raw: unknown): NativeCapabilities {
         resolverAbi: typeof candidate.resolverAbi === 'string' ? candidate.resolverAbi : '',
         ...(typeof candidate.sandboxSupported === 'boolean'
             ? { sandboxSupported: candidate.sandboxSupported }
-            : {}),
-        ...(typeof candidate.saavnUnprimed === 'boolean'
-            ? { saavnUnprimed: candidate.saavnUnprimed }
             : {}),
     };
 }
@@ -62,7 +51,7 @@ export function resetNativeCapabilitiesCacheForTest(): void {
 
 export async function getNativeCapabilities(): Promise<NativeCapabilities> {
     if (!isNative() || !isAndroid() || !Capacitor.isPluginAvailable('NativePlayback')) {
-        return { ...DEFAULT_V1_CAPABILITIES };
+        return { ...DEFAULT_V2_CAPABILITIES };
     }
 
     if (cachedCapabilities) {
@@ -76,14 +65,14 @@ export async function getNativeCapabilities(): Promise<NativeCapabilities> {
     pendingCapabilities = (async () => {
         try {
             if (typeof NativePlayback?.getCapabilities !== 'function') {
-                cachedCapabilities = { ...DEFAULT_V1_CAPABILITIES };
+                cachedCapabilities = { ...DEFAULT_V2_CAPABILITIES };
                 return cachedCapabilities;
             }
             const raw = await NativePlayback.getCapabilities();
             cachedCapabilities = normalizeCapabilities(raw);
             return cachedCapabilities;
         } catch {
-            cachedCapabilities = { ...DEFAULT_V1_CAPABILITIES };
+            cachedCapabilities = { ...DEFAULT_V2_CAPABILITIES };
             return cachedCapabilities;
         } finally {
             pendingCapabilities = null;
