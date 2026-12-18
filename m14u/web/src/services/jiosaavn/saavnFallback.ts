@@ -6,6 +6,7 @@ import type { TrackItem } from '@/types/music';
 import { isJioSaavnTrack, jioSaavnAudioUrl, type searchJioSaavn as legacySearchJioSaavn } from './jiosaavn';
 import { cleanArtistName } from './saavnDiscovery';
 import { normalizeSongText } from '@/lib/utils/songIdentity';
+import { extractQualifiers, sameQualifierSet } from '@/lib/utils/trackQualifiers';
 import { appSongRef, toPlayerTrack } from '@/services/music/appAdapters';
 import { normalizeEntity } from '@/services/music/normalize';
 import { withDeadline } from '@/services/music/deadline';
@@ -65,41 +66,10 @@ export interface SaavnFallbackDeps {
     probeYouTubeHealth: (signal: AbortSignal) => Promise<void>;
 }
 
-const QUALIFIER_PATTERNS: Array<[string, RegExp]> = [
-    ['live', /\blive\b/i],
-    ['remix', /\bremix(?:es|ed)?\b/i],
-    ['cover', /\bcover(?:ed|s)?\b/i],
-    ['instrumental', /\binstrumental\b/i],
-    ['sped-up', /\b(?:sped[\s-]*up|speed[\s-]*up|nightcore)\b/i],
-    ['reverb', /\b(?:reverb|slowed)\b/i],
-    ['karaoke', /\bkaraoke\b/i],
-    ['acoustic', /\bacoustic\b/i],
-    ['lofi', /\b(?:lo[\s-]*fi|lofi)\b/i],
-    ['mashup', /\bmashup\b/i],
-    ['8d', /\b8d\b/i],
-];
-
 const BENIGN_TITLE_TAGS =
     /\s*[([](?:\s*(?:official\s+(?:music\s+)?(?:video|audio|lyric\s+video|lyrics)|lyric\s+video|lyrics|audio\s+only|full\s+(?:song|audio|video)|video\s+song|hd|4k|hq)\s*)[)\]]/gi;
 
 const GENERIC_ARTISTS = new Set(['unknown', 'various artists', 'va']);
-
-function extractQualifiers(title: string): Set<string> {
-    const normalized = title.normalize('NFKC').toLowerCase();
-    const found = new Set<string>();
-    for (const [label, pattern] of QUALIFIER_PATTERNS) {
-        if (pattern.test(normalized)) found.add(label);
-    }
-    return found;
-}
-
-function sameQualifierSet(a: Set<string>, b: Set<string>): boolean {
-    if (a.size !== b.size) return false;
-    for (const item of a) {
-        if (!b.has(item)) return false;
-    }
-    return true;
-}
 
 function stripBenignTitleTags(title: string): string {
     return title.replace(BENIGN_TITLE_TAGS, ' ').trim();

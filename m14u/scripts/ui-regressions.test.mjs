@@ -95,6 +95,53 @@ const { registerConsoleAPI } = await server.ssrLoadModule('/web/src/lib/testing/
 const { trackArtworkUrls } = await server.ssrLoadModule('/web/src/utils/trackArtwork.ts');
 const { toTrackItem, trackDurationSeconds } = await server.ssrLoadModule('/web/src/utils/trackMetadata.ts');
 
+test('LRCLIB rejects version mismatches from exact lookup and search', async (t) => {
+    const { getLyrics } = await server.ssrLoadModule('/web/src/services/lyrics.ts');
+    const studio = {
+        trackName: 'Blue Skies', artistName: 'The Echoes', albumName: 'Daybreak', duration: 180,
+        instrumental: false, syncedLyrics: null, plainLyrics: 'Studio lyrics',
+    };
+    const cover = { ...studio, albumName: 'Acoustic Covers', instrumental: true };
+    const wrongVersions = [
+        { ...studio, trackName: 'Blue Skies (From "Remix Sessions")' },
+        ...['Karaoke', 'Lo-Fi', 'Live', 'Slowed & Reverb', 'Mashup'].map(albumName => ({ ...studio, albumName })),
+    ].map(row => ({ ...row, syncedLyrics: '[00:10.00] Wrong version' }));
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async input => {
+        const path = new URL(input).pathname;
+        requests.push(path);
+        return Response.json(path === '/api/get' ? cover : [...wrongVersions, studio]);
+    });
+
+    const lyrics = await getLyrics(studio.trackName, studio.artistName, studio.albumName, studio.duration);
+
+    assert.deepEqual(requests, ['/api/get', '/api/search']);
+    assert.deepEqual(lyrics, { synced: null, unsynced: 'Studio lyrics', instrumental: false, source: 'lrclib' });
+});
+
+test('LRCLIB accepts matching qualifiers during exact lookup and search', async (t) => {
+    const { getLyrics } = await server.ssrLoadModule('/web/src/services/lyrics.ts');
+    const remix = {
+        trackName: 'Blue Skies - Acoustic Remix', artistName: 'The Echoes', albumName: 'Daybreak Remixes',
+        duration: 180, instrumental: false, syncedLyrics: '[00:10.00] Remix lyrics', plainLyrics: null,
+    };
+    const requests = [];
+    let exact = remix;
+    t.mock.method(globalThis, 'fetch', async input => {
+        const path = new URL(input).pathname;
+        requests.push(path);
+        return Response.json(path === '/api/get' ? exact : [remix]);
+    });
+    const lookup = () => getLyrics('Blue Skies (Acoustic Remix)', remix.artistName, remix.albumName, remix.duration);
+
+    assert.deepEqual((await lookup()).synced, [{ time: 10, text: 'Remix lyrics' }]);
+    assert.deepEqual(requests, ['/api/get']);
+
+    exact = { ...remix, albumName: 'Daybreak Remixes (Live)' };
+    assert.deepEqual((await lookup()).synced, [{ time: 10, text: 'Remix lyrics' }]);
+    assert.deepEqual(requests, ['/api/get', '/api/get', '/api/search']);
+});
+
 test('track metadata normalizes legacy IDs and preserves catalog duration labels', () => {
     const legacy = { type: 'SONG', videoId: 'legacy', name: 'Track', artist: { name: 'Artist', artistId: 'artist' }, duration: 63 };
     const track = toTrackItem(legacy);

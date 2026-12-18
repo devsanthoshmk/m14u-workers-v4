@@ -6,6 +6,7 @@
 
 import { isJioSaavnTrack } from './jiosaavn/jiosaavn';
 import { songIdentityKeys } from '@/lib/utils/songIdentity';
+import { extractQualifiers, sameQualifierSet } from '@/lib/utils/trackQualifiers';
 import type { Lyrics, Result } from './music/domain';
 import { LRCLIB_BASE_URL } from '@/utils/constants';
 import type { LyricLine, LRCLibResponse, LyricsData } from '@/types/lyrics';
@@ -71,6 +72,7 @@ async function getLRCLibLyrics(
     duration: number | null | undefined,
     signal: AbortSignal,
 ): Promise<LyricsData> {
+    const matches = recordingMatcher(trackName, artistName, albumName, duration);
     try {
         const params = new URLSearchParams({
             track_name: trackName,
@@ -83,20 +85,21 @@ async function getLRCLibLyrics(
         const res = await fetch(`${LRCLIB_BASE_URL}/api/get?${params.toString()}`, { signal });
         if (res.ok) {
             const exact: unknown = await res.json();
-            if (matchesRecording(exact, trackName, artistName, duration)) return transformResponse(exact);
+            if (matches(exact)) return transformResponse(exact);
         }
     } catch {
         signal.throwIfAborted();
     }
 
-    return searchAndGetLyrics(trackName, artistName, duration, signal);
+    return searchAndGetLyrics(trackName, artistName, matches, signal);
 }
 
 /**
  * Fallback: search LRCLIB for lyrics when exact match fails.
  */
 async function searchAndGetLyrics(
-    trackName: string, artistName: string, duration: number | null | undefined, signal: AbortSignal,
+    trackName: string, artistName: string,
+    matches: (candidate: unknown) => candidate is LRCLibResponse, signal: AbortSignal,
 ): Promise<LyricsData> {
     try {
         const query = `${trackName} ${artistName}`;
@@ -109,27 +112,35 @@ async function searchAndGetLyrics(
         }
 
         const results: unknown = await res.json();
-        const matches = Array.isArray(results)
-            ? results.filter(candidate => matchesRecording(candidate, trackName, artistName, duration))
-            : [];
-        const best = matches.find(candidate => candidate.syncedLyrics) ?? matches[0];
+        const candidates = Array.isArray(results) ? results.filter(matches) : [];
+        const best = candidates.find(candidate => candidate.syncedLyrics) ?? candidates[0];
         return best ? transformResponse(best) : emptyLyrics();
     } catch {
         return emptyLyrics();
     }
 }
 
-function matchesRecording(
-    candidate: unknown, title: string, artist: string, duration: number | null | undefined,
-): candidate is LRCLibResponse {
-    if (!candidate || typeof candidate !== 'object') return false;
-    const row = candidate as Partial<LRCLibResponse>;
-    if (typeof row.trackName !== 'string' || typeof row.artistName !== 'string' ||
-        typeof row.instrumental !== 'boolean' || !(row.syncedLyrics === null || typeof row.syncedLyrics === 'string') ||
-        !(row.plainLyrics === null || typeof row.plainLyrics === 'string')) return false;
-    if (duration && (!Number.isFinite(row.duration) || Math.abs(duration - row.duration!) > 15)) return false;
+function recordingMatcher(
+    title: string, artist: string, album: string | undefined, duration: number | null | undefined,
+) {
     const target = new Set(songIdentityKeys(title, artist));
-    return songIdentityKeys(row.trackName, row.artistName).some(key => target.has(key));
+    const titleQualifiers = extractQualifiers(title);
+    const recordingQualifiers = extractQualifiers(title, album ?? '');
+
+    return (candidate: unknown): candidate is LRCLibResponse => {
+        if (!candidate || typeof candidate !== 'object') return false;
+        const row = candidate as Partial<LRCLibResponse>;
+        if (typeof row.trackName !== 'string' || typeof row.artistName !== 'string' ||
+            typeof row.instrumental !== 'boolean' || !(row.syncedLyrics === null || typeof row.syncedLyrics === 'string') ||
+            !(row.plainLyrics === null || typeof row.plainLyrics === 'string')) return false;
+        if (duration && (!Number.isFinite(row.duration) || Math.abs(duration - row.duration!) > 15)) return false;
+        if (!songIdentityKeys(row.trackName, row.artistName).some(key => target.has(key))) return false;
+
+        // Identity normalization can remove a soundtrack suffix. The album can also carry a version tag.
+        const candidateAlbum = typeof row.albumName === 'string' ? row.albumName : '';
+        return sameQualifierSet(titleQualifiers, extractQualifiers(row.trackName)) &&
+            sameQualifierSet(recordingQualifiers, extractQualifiers(row.trackName, candidateAlbum));
+    };
 }
 
 function transformResponse(data: LRCLibResponse): LyricsData {
