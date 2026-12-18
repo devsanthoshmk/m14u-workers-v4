@@ -283,7 +283,7 @@ test('getStreamData computes expiry across playable audio only and reports foreg
   });
 
   let fetchCalls = 0;
-  const server = await createServer({
+  const serverConfig = {
     configFile: false,
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, watch: null, ws: false },
@@ -302,7 +302,8 @@ test('getStreamData computes expiry across playable audio only and reports foreg
         }
       },
     }],
-  });
+  };
+  const server = await createServer(serverConfig);
   t.after(() => server.close());
 
   t.mock.method(globalThis, 'fetch', async () => {
@@ -341,5 +342,23 @@ test('getStreamData computes expiry across playable audio only and reports foreg
 
   const active = await getStreamData('pIWaVJPl0-c', false);
   assert.equal(active.error, 'Playback unavailable');
+  assert.equal(fetchCalls, 0);
+
+  const disabledServer = await createServer({
+    ...serverConfig,
+    define: {
+      'import.meta.env.VITE_YOUTUBE_JS_RESOLVER': JSON.stringify('false'),
+      'import.meta.env.VITE_RESOLVER_MANIFEST_URL': JSON.stringify(''),
+      'import.meta.env.VITE_RESOLVER_PUBLIC_KEY': JSON.stringify(''),
+    },
+  });
+  t.after(() => disabledServer.close());
+  const { default: resolveWithoutForeground } = await disabledServer.ssrLoadModule('/web/src/lib/modules/getStreamData.ts');
+  for (const prefetch of [false, true]) {
+    assert.deepEqual(await resolveWithoutForeground('pIWaVJPl0-c', prefetch), {
+      error: prefetch ? 'Prefetch failed' : 'Playback unavailable',
+      message: 'YouTube resolution is unavailable because no foreground resolver is enabled.',
+    });
+  }
   assert.equal(fetchCalls, 0);
 });

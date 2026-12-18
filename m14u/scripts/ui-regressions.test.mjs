@@ -70,7 +70,12 @@ test('multi-language ranking applies equal bounded ranking with no cap and prese
 });
 const server = await createServer({
     configFile: false,
-    define: { 'import.meta.env.VITE_JIOSAAVN_API_URL': JSON.stringify('https://saavn.example.test') },
+    define: {
+        'import.meta.env.VITE_JIOSAAVN_API_URL': JSON.stringify('https://saavn.example.test'),
+        'import.meta.env.VITE_YOUTUBE_JS_RESOLVER': JSON.stringify('false'),
+        'import.meta.env.VITE_RESOLVER_MANIFEST_URL': JSON.stringify(''),
+        'import.meta.env.VITE_RESOLVER_PUBLIC_KEY': JSON.stringify(''),
+    },
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, watch: null, ws: false },
     resolve: { alias: { '@': fileURLToPath(new URL('../web/src', import.meta.url)) } },
@@ -1424,6 +1429,31 @@ test('Android APK update notice handles missing and outdated versions and rememb
     assert.match(settings, /Android App Updates/);
     assert.match(settings, /Installed version: 1\.4\.0 \(build 7\)/);
     assertLinks(settings);
+});
+
+test('Android Settings reports unavailable YouTube and the current JioSaavn fallback setting', async (t) => {
+    const { CatalogDialog } = await server.ssrLoadModule('/web/src/components/layout/CatalogDialog.tsx');
+    const { DEFAULT_V2_CAPABILITIES } = await server.ssrLoadModule('/web/src/lib/utils/platform.ts');
+    const { useSaavnFallbackStore } = await server.ssrLoadModule('/web/src/services/jiosaavn/saavnFallback.ts');
+    const previousDialog = useCatalogStore.getState().dialog;
+    const enabled = useSaavnFallbackStore.getState().enabled;
+    t.after(() => {
+        useCatalogStore.setState({ dialog: previousDialog });
+        useSaavnFallbackStore.setState({ enabled });
+    });
+
+    t.mock.method(Capacitor, 'isNativePlatform', () => true);
+    t.mock.method(Capacitor, 'getPlatform', () => 'android');
+    const originalSubscribe = React.useSyncExternalStore;
+    t.mock.method(React, 'useSyncExternalStore', (sub, snapshot) => originalSubscribe(sub, snapshot, snapshot));
+    useCatalogStore.setState({ dialog: 'settings' });
+    const settings = androidCapabilities => renderToStaticMarkup(createElement(CatalogDialog, { androidCapabilities }));
+
+    useSaavnFallbackStore.setState({ enabled: false });
+    assert.match(settings(DEFAULT_V2_CAPABILITIES), /YouTube resolver unavailable\.<\/span>/);
+    useSaavnFallbackStore.setState({ enabled: true });
+    assert.match(settings(DEFAULT_V2_CAPABILITIES), /YouTube resolver unavailable\. JioSaavn fallback is enabled\./);
+    assert.match(settings({ ...DEFAULT_V2_CAPABILITIES, nativeYouTube: true }), /Native signed resolver/);
 });
 
 test('browser audio compatibility check warns on incompatible web browsers, blocks unplayable formats cleanly, and never misclassifies other errors', async (t) => {

@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react';
+import { bundledForegroundResolverEnabled, signedForegroundResolverConfigured } from '@/lib/modules/resolver/foregroundConfig';
+import { useSaavnFallbackStore } from '@/services/jiosaavn/saavnFallback';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { useListeningPreferences } from '@/stores/listeningPreferences';
 import { LanguageMultiSelect } from '@/components/ui/LanguageMultiSelect';
@@ -44,6 +46,21 @@ export function CatalogDialog({ androidCapabilities }: { androidCapabilities: Na
     const ignoreBackdropClickRef = useRef(false);
     const native = isNative();
     const diagnostics = getDiagnostics(provider);
+    const saavnFallbackEnabled = useSaavnFallbackStore(s => s.enabled);
+    let streamPrimary = diagnostics.streamPrimary;
+    if (native) {
+        if (androidCapabilities === null) {
+            streamPrimary = 'Checking YouTube resolver…';
+        } else if (androidCapabilities.nativeYouTube) {
+            streamPrimary = 'Native signed resolver';
+        } else if (bundledForegroundResolverEnabled || signedForegroundResolverConfigured) {
+            streamPrimary = 'Foreground JavaScript resolver';
+        } else {
+            streamPrimary = saavnFallbackEnabled
+                ? 'YouTube resolver unavailable. JioSaavn fallback is enabled.'
+                : 'YouTube resolver unavailable.';
+        }
+    }
 
     useEffect(() => {
         const element = ref.current;
@@ -292,7 +309,7 @@ export function CatalogDialog({ androidCapabilities }: { androidCapabilities: Na
                         </div>
                         <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-border/60 pb-1.5">
                             <span className="text-muted-foreground sm:shrink-0">Primary stream resolver</span>
-                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right wrap-break-word wrap-anywhere">{native ? (androidCapabilities?.nativeYouTube ? 'Native signed resolver' : 'Foreground JavaScript resolver') : diagnostics.streamPrimary}</span>
+                            <span className="min-w-0 font-mono text-foreground text-left sm:text-right wrap-break-word wrap-anywhere">{streamPrimary}</span>
                         </div>
                         {native && (
                             <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 border-b border-border/60 pb-1.5">
