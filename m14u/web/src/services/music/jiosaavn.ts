@@ -37,7 +37,7 @@ function pageQuery(query: Query) {
   };
 }
 
-export function createJioSaavnMusicProvider(options: HttpProviderOptions): MusicProvider {
+export function createJioSaavnMusicProvider(options: HttpProviderOptions, canReadLyrics = () => true): MusicProvider {
   const get = createHttpProvider(options);
 
   async function songPage(
@@ -110,7 +110,8 @@ export function createJioSaavnMusicProvider(options: HttpProviderOptions): Music
       });
     },
 
-    lyrics(ref, signal) {
+    async lyrics(ref, signal) {
+      if (!canReadLyrics()) return fail('unsupported', 'Provider lyrics are unavailable');
       return get(`songs/${ref.id}/lyrics`, defaults, signal, payload => {
         const response = unpack(payload);
         const data = row(response?.data);

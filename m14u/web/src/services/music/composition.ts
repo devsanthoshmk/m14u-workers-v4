@@ -48,15 +48,16 @@ interface HttpGatewayOptions extends Omit<GatewayOptions, 'providers'> {
     openAudio?: MusicOrigin;
   };
   attemptTimeoutMs?: number;
+  canReadJioSaavnLyrics?: () => boolean;
   cache?: NonNullable<Parameters<typeof createCachedMusicProvider>[1]>;
 }
 
-export function createHttpMusicProviders({ transport, origins, attemptTimeoutMs, cache }: Pick<
-  HttpGatewayOptions, 'transport' | 'origins' | 'attemptTimeoutMs' | 'cache'
+export function createHttpMusicProviders({ transport, origins, attemptTimeoutMs, cache, canReadJioSaavnLyrics }: Pick<
+  HttpGatewayOptions, 'transport' | 'origins' | 'attemptTimeoutMs' | 'cache' | 'canReadJioSaavnLyrics'
 >): GatewayOptions['providers'] {
   const http = { transport, attemptTimeoutMs };
   const youtube = createYouTubeMusicProvider({ ...http, origins: [origins.youtube] });
-  const jiosaavn = createJioSaavnMusicProvider({ ...http, origins: [origins.jiosaavnPrimary, origins.jiosaavnWorker] });
+  const jiosaavn = createJioSaavnMusicProvider({ ...http, origins: [origins.jiosaavnPrimary, origins.jiosaavnWorker] }, canReadJioSaavnLyrics);
   const openAudio = origins.openAudio && createOpenAudioMusicProvider({ ...http, origins: [origins.openAudio] });
   return {
     youtube: cache ? createCachedMusicProvider(youtube, cache) : youtube,
@@ -65,9 +66,9 @@ export function createHttpMusicProviders({ transport, origins, attemptTimeoutMs,
   };
 }
 
-export function createHttpMusicGateway({ transport, origins, attemptTimeoutMs, cache, ...options }: HttpGatewayOptions) {
+export function createHttpMusicGateway({ transport, origins, attemptTimeoutMs, cache, canReadJioSaavnLyrics, ...options }: HttpGatewayOptions) {
   return createMusicGateway({
     ...options,
-    providers: createHttpMusicProviders({ transport, origins, attemptTimeoutMs, cache }),
+    providers: createHttpMusicProviders({ transport, origins, attemptTimeoutMs, cache, canReadJioSaavnLyrics }),
   });
 }

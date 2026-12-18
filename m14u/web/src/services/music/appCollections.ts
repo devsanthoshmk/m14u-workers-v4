@@ -1,4 +1,6 @@
 import { createCatalogSearchClient } from '@/services/catalog/search';
+import { isNative } from '@/lib/utils/platform';
+import { useSaavnFallbackStore } from '@/services/jiosaavn/saavnFallback';
 import { getLyrics } from '@/services/lyrics';
 import { resolveCatalogSearchRoute } from '@/services/catalog/policy';
 import {
@@ -12,7 +14,7 @@ import { createAppMusicLists } from './appLists';
 import { entityArtwork } from './artwork';
 import { createMusicCollections, type PresentedEntity } from './collections';
 import { androidMusicPolicy, createHttpMusicProviders, jsonFetchTransport, webMusicPolicy } from './composition';
-import { fail, ok, type Result } from './domain';
+import { fail, ok, type MusicError, type Result } from './domain';
 import { createIndexedDbLibrary } from './indexedDb';
 import { createMusicGateway } from './gateway';
 import { createMusicDiscovery } from './discovery';
@@ -35,10 +37,13 @@ async function notifyLibraryChange<T extends Result<unknown>>(request: Promise<T
   return result;
 }
 
+const canReadJioSaavnLyrics = () => !isNative() || useSaavnFallbackStore.getState().enabled;
+
 const providers = createHttpMusicProviders({
   origins: appMusicOrigins(),
   transport: jsonFetchTransport((url, options) => globalThis.fetch(url, options)),
   cache: {},
+  canReadJioSaavnLyrics,
 });
 
 const openAudioPolicy = {
@@ -126,7 +131,7 @@ export const appMusic = {
     title: string, artist: string, album?: string, duration?: number | null, id?: string, signal?: AbortSignal,
   ) => getLyrics(title, artist, album, duration, id, signal, (trackId, requestSignal) => {
     const ref = appSongRef(trackId);
-    return ref?.provider === 'jiosaavn'
+    return ref?.provider === 'jiosaavn' && canReadJioSaavnLyrics()
       ? jiosaavn.getLyrics(ref, { signal: requestSignal })
       : Promise.resolve(fail('unsupported', 'Provider lyrics are unavailable'));
   }),
@@ -148,6 +153,7 @@ interface BrowseCategory {
 export interface HomeBrowseCollections {
   languages: string[];
   charts: BrowsePlaylist[];
+  chartError?: MusicError;
   featuredPlaylists: BrowsePlaylist[];
   moods: BrowseCategory[];
   genres: BrowseCategory[];
@@ -168,14 +174,15 @@ export async function getHomeBrowseCollections(
   if (signal?.aborted) return fail('cancelled', 'Home browse cancelled');
   if (gateway.provider === 'youtube') {
     const charts = await gateway.chartPlaylists(undefined, signal);
-    if (!charts.ok) return charts;
+    if (signal?.aborted) return fail('cancelled', 'Home browse cancelled');
     return ok({
       languages: [],
-      charts: charts.data.items.map(entity => ({ entity, cover: entityArtwork(entity) })),
+      charts: charts.ok ? charts.data.items.map(entity => ({ entity, cover: entityArtwork(entity) })) : [],
+      chartError: charts.ok ? undefined : charts.error,
       featuredPlaylists: [],
       moods: [],
       genres: [],
-    }, charts.warnings);
+    }, charts.ok ? charts.warnings : undefined);
   }
   if (gateway.provider !== 'jiosaavn') {
     return fail('unsupported', 'Home browse collections are unavailable for this catalog');

@@ -40,7 +40,6 @@ export const FALLBACK_OPEN_TRACKS: TrackItem[] = [
         licenseLabel: 'All rights reserved / Audius Stream',
         licenseUrl: 'https://audius.co',
         sourceUrl: 'https://audius.co',
-        img: 'https://creatornode.audius.co/ipfs/QmZ...',
     },
     {
         id: 'openverse:1a799f3d-527d-47f8-b222-33d4c619f94c',

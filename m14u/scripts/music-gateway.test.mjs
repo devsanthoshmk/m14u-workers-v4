@@ -729,3 +729,38 @@ test('artist filtering retains a song credited to the second linked YouTube arti
   const filtered = data(await gateway.library.filter(page, { artists: [{ provider: 'youtube', kind: 'artist', id: 'UCsecond' }] }));
   assert.equal(filtered.items.length, 1);
 });
+
+test('Home artwork fallback has no broken URL and Open Audio skips featured playlist search', async t => {
+  const { FALLBACK_OPEN_TRACKS } = await vite.ssrLoadModule('/web/src/services/homeDiscovery.ts');
+  const { useCatalogStore } = await vite.ssrLoadModule('/web/src/stores/catalogStore.ts');
+  const { loadHomeBrowseSections } = await vite.ssrLoadModule('/web/src/services/music/homeCollections.ts');
+  const previous = useCatalogStore.getState().provider;
+  t.after(() => useCatalogStore.setState({ provider: previous }));
+  useCatalogStore.setState({ provider: 'open-audio' });
+  const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected outbound fetch'); });
+  assert.equal(FALLBACK_OPEN_TRACKS[0].img, undefined);
+  const result = await loadHomeBrowseSections([], new AbortController().signal);
+  assert.equal(result.providerPlaylists.error.code, 'unsupported');
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('Android lyrics opt-out blocks JioSaavn lyrics even after a cached lookup', async t => {
+  const { Capacitor } = await import('@capacitor/core');
+  const { appMusic } = await vite.ssrLoadModule('/web/src/services/music/appCollections.ts');
+  const { useSaavnFallbackStore } = await vite.ssrLoadModule('/web/src/services/jiosaavn/saavnFallback.ts');
+  const previous = useSaavnFallbackStore.getState().enabled;
+  t.after(() => useSaavnFallbackStore.setState({ enabled: previous }));
+  t.mock.method(Capacitor, 'isNativePlatform', () => true);
+  const providerCalls = [];
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    if (url.hostname === 'lrclib.net') return Response.json([], { status: url.pathname === '/api/get' ? 404 : 200 });
+    providerCalls.push(url.pathname);
+    return Response.json({ success: true, data: { id: 'opt-out', lyrics: 'Provider lyrics' } });
+  });
+  useSaavnFallbackStore.setState({ enabled: true });
+  assert.equal((await appMusic.lyrics('Song', 'Singer', '', 180, 'jiosaavn:opt-out')).source, 'jiosaavn');
+  useSaavnFallbackStore.setState({ enabled: false });
+  assert.equal((await appMusic.lyrics('Song', 'Singer', '', 180, 'jiosaavn:opt-out')).unsynced, null);
+  assert.deepEqual(providerCalls, ['/api/songs/opt-out/lyrics']);
+});

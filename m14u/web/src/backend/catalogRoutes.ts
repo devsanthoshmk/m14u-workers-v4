@@ -12,6 +12,7 @@ import getSubFeed from './youtube/getSubFeed.js';
 import getUpNext from './youtube/getUpNext.js';
 import { searchArchive, suggestArchive } from './open/archiveCatalog.js';
 import { featuredOpen, recommendOpen, resolveOpen, searchOpen, suggestOpen } from './open/openCatalog.js';
+import { validId } from '../services/music/domain.js';
 import type { ProviderBudget } from './providerBudget.js';
 
 export interface CatalogEnv {
@@ -51,7 +52,7 @@ function requireQuery(searchParams: URLSearchParams, archiveSearch: boolean): st
 
 function requireOpenAudioId(searchParams: URLSearchParams): string {
   const id = searchParams.get('id');
-  if (!id || id.length > 64) throw new InvalidCatalogRequest('Invalid Open Audio ID');
+  if (!validId('open-audio', 'song', id)) throw new InvalidCatalogRequest('Invalid Open Audio ID');
   return id;
 }
 

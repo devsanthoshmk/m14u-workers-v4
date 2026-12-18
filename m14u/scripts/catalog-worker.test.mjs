@@ -695,3 +695,12 @@ test('opt-in song search preserves every linked artist without legacy synthetic 
   assert.equal(item.author, 'Sachin-Jigar');
   assert.deepEqual(item.artists, [{ id: 'UCfirst', name: 'Sachin-Jigar', role: null }, { id: 'UCsecond', name: 'Arijit Singh', role: null }]);
 });
+
+test('Open Audio recommendations accept long archive references without upstream requests', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected outbound fetch'); });
+  const id = `archive:${'item-'.repeat(20)}:${'track%20'.repeat(65)}.mp3`;
+  const response = await request(`open-recommendations?${new URLSearchParams({ id })}`, 'GET', { MUSIC_CATALOG: 'open' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), []);
+  assert.equal(fetch.mock.callCount(), 0);
+});

@@ -77,13 +77,15 @@ export async function loadHomeBrowseSections(languages: string[], signal: AbortS
   const data = result.ok ? result.data : null;
   const unique = new Map([...(data?.featuredPlaylists ?? []), ...(data?.charts ?? [])]
     .map(item => [refKey(item.entity.ref), item]));
-  const unavailable = !result.ok ? result : {
-    ok: false as const, error: { code: 'unavailable' as const, message: 'Home browse categories unavailable' },
-  };
+  const unavailable = !result.ok ? result : { ok: false as const, error: {
+    code: 'unavailable' as const, message: 'Home browse categories unavailable',
+  } };
+  const canDiscover = withFeatured && !signal.aborted && (result.ok || result.error.code !== 'unsupported');
   return {
     providerPlaylists: unique.size ? ok([...unique.values()].slice(0, 12))
-      : withFeatured && !signal.aborted ? await discoverFeaturedPlaylists(languages, signal) : unavailable,
-    charts: data ? ok(data.charts.slice(0, 12)) : unavailable,
+      : canDiscover ? await discoverFeaturedPlaylists(languages, signal) : unavailable,
+    charts: data?.chartError ? { ok: false as const, error: data.chartError }
+      : data ? ok(data.charts.slice(0, 12)) : unavailable,
     moods: data ? ok(data.moods.slice(0, 8).map(group => ({ ...group, items: group.items.slice(0, 12) })))
       : unavailable,
     genres: data ? ok(data.genres.slice(0, 8).map(group => ({ ...group, items: group.items.slice(0, 12) })))
