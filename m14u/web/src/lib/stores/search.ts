@@ -3,16 +3,38 @@ import type { TrackItem, YTListItem } from '@/types/music';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { useListeningPreferences } from '@/stores/listeningPreferences';
 import type { CatalogSearchDiscovery } from '@/services/catalog';
+import type { ExploreSearchPage } from '@/services/catalog/search';
+import type { MusicLocale } from '@/services/music/ports';
 import { appMusic } from '@/services/music/appCollections';
 
 let activeSearch: AbortController | undefined;
 let activeSuggestions: AbortController | undefined;
+let loadNextPage: ExploreSearchPage['loadNext'];
+
+const languageCodes: Readonly<Record<string, string>> = {
+  english: 'en', tamil: 'ta', hindi: 'hi', telugu: 'te', kannada: 'kn', malayalam: 'ml',
+  bengali: 'bn', marathi: 'mr', punjabi: 'pa', korean: 'ko', japanese: 'ja',
+  spanish: 'es', french: 'fr', german: 'de', arabic: 'ar', portuguese: 'pt',
+};
+
+function listeningLocale(language: string): MusicLocale | undefined {
+  const code = languageCodes[language];
+  return code ? { language: code } : undefined;
+}
+
+const emptyPagination = {
+  nextCursor: null,
+  completeness: null,
+  isLoadingMore: false,
+  loadMoreError: null,
+} as const;
 
 export type SearchDiscovery = CatalogSearchDiscovery;
 export type SearchSource = 'ui' | 'console';
 
 export interface SearchRequestOptions {
   source?: SearchSource;
+  locale?: MusicLocale;
 }
 
 export interface SearchState {
@@ -20,6 +42,10 @@ export interface SearchState {
   results: (TrackItem | YTListItem)[];
   suggestions: string[];
   isLoading: boolean;
+  nextCursor: string | null;
+  completeness: ExploreSearchPage['completeness'] | null;
+  isLoadingMore: boolean;
+  loadMoreError: string | null;
   isEnrichmentPending: boolean;
   error: string | null;
   filter: string;
@@ -30,6 +56,7 @@ export interface SearchState {
   uiDebounce: { term: string; generation: number } | null;
 
   search: (query: string, filter?: string, options?: SearchRequestOptions) => Promise<void>;
+  loadMore: (source?: SearchSource) => Promise<void>;
   getSuggestions: (query: string, options?: SearchRequestOptions) => Promise<void>;
   clearSearch: () => void;
   clearUiSearch: () => void;
@@ -57,6 +84,7 @@ export async function searchWithResults(
   activeSearch?.abort();
   const request = new AbortController();
   activeSearch = request;
+  loadNextPage = undefined;
   const isCurrent = () => activeSearch === request && !request.signal.aborted;
 
   const { languages, language } = useListeningPreferences.getState();
@@ -64,6 +92,7 @@ export async function searchWithResults(
   const nextGeneration = getState().searchGeneration + 1;
   let enrichmentPending = false;
   setState({
+    ...emptyPagination,
     isLoading: true,
     isEnrichmentPending: false,
     error: null,
@@ -77,10 +106,11 @@ export async function searchWithResults(
   });
 
   try {
-    const results = await appMusic.explore({
+    const page = await appMusic.explore({
       query,
       filter,
       languages: targetLanguages,
+      locale: options?.locale ?? listeningLocale(languages[0] ?? language),
       signal: request.signal,
       onMatch: (match) => {
         if (!isCurrent()) return;
@@ -100,8 +130,15 @@ export async function searchWithResults(
       },
     });
     if (!isCurrent()) return;
-    setState({ results, isLoading: false, isEnrichmentPending: enrichmentPending });
-    return results;
+    loadNextPage = page.loadNext;
+    setState({
+      results: page.items,
+      nextCursor: page.nextCursor,
+      completeness: page.completeness,
+      isLoading: false,
+      isEnrichmentPending: enrichmentPending,
+    });
+    return page.items;
   } catch (err) {
     if (!isCurrent()) return;
     setState({
@@ -109,6 +146,42 @@ export async function searchWithResults(
       isLoading: false,
       isEnrichmentPending: false,
       results: [],
+    });
+  }
+}
+
+async function loadMore(source: SearchSource = 'console'): Promise<void> {
+  const { getState, setState } = useSearchStore;
+  const { nextCursor, searchOwner, isLoadingMore } = getState();
+  const request = activeSearch;
+  if (!request || request.signal.aborted || !loadNextPage || !nextCursor || searchOwner !== source || isLoadingMore) return;
+
+  const readPage = loadNextPage;
+  const isCurrent = () => activeSearch === request && !request.signal.aborted;
+  setState({ isLoadingMore: true, loadMoreError: null });
+  try {
+    const page = await readPage(request.signal);
+    if (!isCurrent()) return;
+    const { results } = getState();
+    const seen = new Set(results.map(item => `${item.type}:${item.id}`));
+    const added = page.items.filter(item => {
+      const key = `${item.type}:${item.id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    loadNextPage = page.loadNext;
+    setState({
+      results: [...results, ...added],
+      nextCursor: page.nextCursor,
+      completeness: page.completeness,
+      isLoadingMore: false,
+    });
+  } catch (error) {
+    if (!isCurrent()) return;
+    setState({
+      isLoadingMore: false,
+      loadMoreError: error instanceof Error ? error.message : 'Search continuation failed',
     });
   }
 }
@@ -136,8 +209,10 @@ export async function getSuggestionsWithResults(
   setState({ suggestionsOwner: source });
 
   try {
+    const { languages, language } = useListeningPreferences.getState();
     const suggestions = await appMusic.suggest({
       query,
+      locale: options?.locale ?? listeningLocale(languages[0] ?? language),
       signal: request.signal,
     });
     if (!isCurrent()) return;
@@ -150,6 +225,7 @@ export async function getSuggestionsWithResults(
 }
 
 export const useSearchStore = create<SearchState>((set, get) => ({
+  ...emptyPagination,
   query: '',
   results: [],
   suggestions: [],
@@ -167,6 +243,8 @@ export const useSearchStore = create<SearchState>((set, get) => ({
     await searchWithResults(query, filter, options);
   },
 
+  loadMore,
+
   getSuggestions: async (query, options) => {
     await getSuggestionsWithResults(query, options);
   },
@@ -174,9 +252,11 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   clearSearch: () => {
     activeSearch?.abort();
     activeSearch = undefined;
+    loadNextPage = undefined;
     activeSuggestions?.abort();
     activeSuggestions = undefined;
     set((state) => ({
+      ...emptyPagination,
       query: '',
       results: [],
       suggestions: [],
@@ -199,7 +279,9 @@ export const useSearchStore = create<SearchState>((set, get) => ({
     }
     activeSearch?.abort();
     activeSearch = undefined;
+    loadNextPage = undefined;
     set((state) => ({
+      ...emptyPagination,
       query: '',
       results: [],
       discovery: null,
@@ -223,6 +305,8 @@ export const useSearchStore = create<SearchState>((set, get) => ({
     if (searchOwner === 'ui') {
       activeSearch?.abort();
       activeSearch = undefined;
+      loadNextPage = undefined;
+      Object.assign(next, emptyPagination);
       next.query = '';
       next.results = [];
       next.discovery = null;

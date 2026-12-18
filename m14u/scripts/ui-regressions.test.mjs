@@ -1612,6 +1612,51 @@ test('UI search cleanup and blank helpers preserve console search ownership acro
     assert.deepEqual(useSearchStore.getState().results, []);
 });
 
+test('Console searchMore logs continuation failures and retries the console-owned page', async t => {
+    t.mock.method(Capacitor, 'isNativePlatform', () => true);
+    globalThis.window = {};
+    const state = useSearchStore.getState;
+    const first = { id: 'aaaaaaa0001', title: 'First song', author: 'Singer', type: 'song' };
+    const second = { ...first, id: 'aaaaaaa0002', title: 'Second song' };
+    const token = 'provider+/=next';
+    t.mock.method(console, 'log', () => {});
+    registerConsoleAPI();
+    const api = window.m14u;
+    t.after(() => {
+        api.clearErrors();
+        state().clearSearch();
+        delete globalThis.window;
+    });
+
+    const cursors = [];
+    t.mock.method(globalThis, 'fetch', async input => {
+        const cursor = new URL(input, 'https://catalog.test').searchParams.get('cursor');
+        cursors.push(cursor);
+        if (!cursor) return Response.json({ items: [first], nextCursor: token, completeness: 'unknown' });
+        if (cursors.length === 3) return new Response(null, { status: 503 });
+        return Response.json({ items: [first, second], nextCursor: null, completeness: 'complete' });
+    });
+
+    await state().search('UI search', 'song', { source: 'ui' });
+    await api.searchMore();
+    assert.deepEqual(cursors, [null]);
+
+    assert.ok(api.help().includes('searchMore()'));
+    assert.deepEqual((await api.search('Console search', 'song')).map(item => item.id), [first.id]);
+    const cursor = state().nextCursor;
+    assert.ok(cursor);
+    await assert.rejects(api.searchMore(), /could not load more results for "Console search"/);
+    assert.equal(api.lastError().name, 'searchMore');
+    assert.equal(state().nextCursor, cursor);
+    assert.deepEqual(state().results.map(item => item.id), [first.id]);
+
+    await api.searchMore();
+    assert.deepEqual(state().results.map(item => item.id), [first.id, second.id]);
+    assert.equal(state().nextCursor, null);
+    await api.searchMore();
+    assert.deepEqual(cursors, [null, null, token, token]);
+});
+
 test('home discovery loaders distinguish fallback/aborts from cacheable successes', async (t) => {
     t.mock.method(Capacitor, 'isNativePlatform', () => true);
     const requestedUrls = [];

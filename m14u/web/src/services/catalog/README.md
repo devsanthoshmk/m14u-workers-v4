@@ -18,6 +18,12 @@ This folder owns catalog requests and search routing for the browser and Android
 - [`search.ts`](search.ts) (`createCatalogSearchClient`): Executes the captured gateway route, applies `rankSongsByLanguage`, and starts non-blocking `enrichSaavnSearch` (`saavnDiscovery.ts`) on `web-jiosaavn`, reporting enrichment pending/settled status via `onEnrichmentStateChange` without delaying primary results.
 - [`types.ts`](types.ts) & [`index.ts`](index.ts): Shared search client types and barrel exports.
 
+## Explore pages
+
+`appMusic.explore` returns ranked `items`, `nextCursor`, and `completeness`. Typed search forwards the requested `locale` and cursor to the gateway. Use `loadNext(signal)` when present to reuse the same gateway, query, filter, and locale. The cursor stays opaque to callers. Typed YouTube search applies the locale. The blended YouTube route returns its existing mixed results in one response. Suggestions use a separate request and the existing provider endpoints.
+
+The store uses the first listening language as the default search locale and ranks each page using all selected languages. The first JioSaavn song page can start nonblocking discovery. Load more appends new rows in page order, keeps existing rows on failure, and retries from the same cursor.
+
 ## Main callers and docs
 
 - Start at the [search store](../../lib/stores/search.ts), [list store](../../lib/stores/list.ts), or [JioSaavn app modules](../jiosaavn/README.md) to trace callers.

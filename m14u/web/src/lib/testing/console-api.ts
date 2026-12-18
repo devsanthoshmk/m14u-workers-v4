@@ -185,6 +185,17 @@ const api = {
       return results?.map(simpleSong) ?? [];
     }, { query, filter });
   },
+  async searchMore() {
+    const { query, filter, searchGeneration, searchOwner, nextCursor, isLoadingMore, loadMore } = search();
+    return actAsync('searchMore', async () => {
+      if (searchOwner !== 'console' || !nextCursor || isLoadingMore) return;
+      await loadMore('console');
+      const current = search();
+      if (current.searchGeneration === searchGeneration && current.loadMoreError) {
+        throw new Error(`searchMore: could not load more results for "${query}": ${current.loadMoreError}`);
+      }
+    }, { query, filter });
+  },
   async suggest(query: string) {
     return actAsync('suggest', async () => (await getSuggestionsWithResults(query)) ?? [], query);
   },
@@ -567,7 +578,7 @@ const api = {
   },
   help() {
     const cmds = [
-      'route(path)', 'currentRoute()', 'catalog(provider)', 'catalogSettings(open?)', 'musicLanguage(language?)', 'musicLanguages(languages?)', 'globalTopFilter(language?)', 'homeFilters(filters?)', 'completeListeningSetup()', 'search(q, filter?)', 'suggest(q)', 'clearSearch()',
+      'route(path)', 'currentRoute()', 'catalog(provider)', 'catalogSettings(open?)', 'musicLanguage(language?)', 'musicLanguages(languages?)', 'globalTopFilter(language?)', 'homeFilters(filters?)', 'completeListeningSetup()', 'search(q, filter?)', 'searchMore()', 'suggest(q)', 'clearSearch()',
       'play(songOrIndex?)', 'playSearchResult(index)', 'playAlternative(index)', 'pause()', 'toggle()', 'next()', 'prev()', 'seek(s)', 'nowPlaying()',
       'volume(level?)', 'mute()', 'unmute()', 'toggleMute()',
       'queue.list()', 'queue.add(song)', 'queue.addNext(song)', 'queue.remove(i)', 'queue.clear()',

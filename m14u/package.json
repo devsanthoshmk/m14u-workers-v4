@@ -23,7 +23,7 @@
     "lint": "eslint .",
     "android:build": "npm run build && cap sync android && cd android && ./gradlew assembleDebug",
     "android:update": "bash scripts/android-update.sh",
-    "test:music": "node --test scripts/music-gateway.test.mjs scripts/music-cache.test.mjs scripts/music-artists.test.mjs scripts/music-storage.test.mjs scripts/music-playlist.test.mjs scripts/music-live-probe.test.mjs"
+    "test:music": "node --test scripts/music-gateway.test.mjs scripts/music-cache.test.mjs scripts/music-artists.test.mjs scripts/music-storage.test.mjs scripts/music-playlist.test.mjs scripts/music-live-probe.test.mjs scripts/explore-search.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.3.0",

@@ -27,6 +27,7 @@ Access via `window.m14u` in browser console.
 | Function | Description | Example |
 |---|---|---|
 | `search(query, filter?)` | Run a console-owned search (persists across UI route exits) and return its results, or `[]` if canceled | `await m14u.search('believer')` |
+| `searchMore()` | Append the next page of the current console-owned search to `state.search().results`. Resolves without a value when no page is available or a page is already loading. On failure it rejects and keeps the rows and cursor for retry. | `await m14u.searchMore()` |
 | `suggest(query)` | Run a console-owned suggestion query (persists across UI route exits) and return results, or `[]` if canceled | `await m14u.suggest('bel')` |
 | `clearSearch()` | Clear both UI and console search state and cancel pending searches and suggestions | `m14u.clearSearch()` |
 

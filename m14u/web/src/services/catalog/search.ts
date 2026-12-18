@@ -4,11 +4,11 @@ import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abort
 import { findMoreByArtist, findSaavnAlternatives, findSaavnMatch, findYouTubeSong } from '@/services/jiosaavn/saavnDiscovery';
 import type { CatalogSearchRoute } from './policy';
 import { toPlayerTrack } from '@/services/music/appAdapters';
-import { isKind, type Entities, type Kind } from '@/services/music/domain';
+import { isKind, type Entities, type Kind, type Page } from '@/services/music/domain';
 import type { createMusicGateway } from '@/services/music/gateway';
-import type { BlendedSearchFilter } from '@/services/music/ports';
+import type { BlendedSearchFilter, MusicLocale } from '@/services/music/ports';
 import type {
-  CatalogSearchClient,
+  CatalogSuggestInput,
   CatalogSearchDiscovery,
   CatalogSearchInput,
   CatalogSearchItem,
@@ -106,25 +106,53 @@ function isBlendedFilter(filter: string): filter is BlendedSearchFilter {
     filter === 'relevance' || filter === 'upload_date' || filter === 'view_count';
 }
 
+interface ExploreSearchInput extends CatalogSearchInput {
+  locale?: MusicLocale;
+  cursor?: string;
+}
+
+export interface ExploreSearchPage extends Pick<Page<CatalogSearchItem>, 'items' | 'nextCursor' | 'completeness'> {
+  loadNext?: (signal: AbortSignal) => Promise<ExploreSearchPage>;
+}
+
 export function createCatalogSearchClient(
   capture: () => { route: CatalogSearchRoute['kind']; gateway: ExploreGateway },
-): CatalogSearchClient {
-  async function search(input: CatalogSearchInput): Promise<CatalogSearchItem[]> {
-    const { query, filter = 'all', languages = '', signal, onMatch, onDiscovery, onEnrichmentStateChange } = input;
+) {
+  async function search(input: ExploreSearchInput): Promise<ExploreSearchPage> {
+    const { query, filter = 'all', languages = '', locale, cursor, signal, onMatch, onDiscovery, onEnrichmentStateChange } = input;
     signal.throwIfAborted();
     const { route, gateway } = capture();
     if (route === 'android-youtube' && isBlendedFilter(filter)) {
-      const result = await gateway.searchBlended(query, filter, { signal });
+      if (cursor !== undefined) throw new Error('Blended search has no continuation');
+      const result = await gateway.searchBlended(query, filter, { signal, locale });
       signal.throwIfAborted();
       if (!result.ok) throw new Error(result.error.message);
-      return rankSongsByLanguage(result.data, languages, query);
+      return {
+        items: rankSongsByLanguage(result.data, languages, query),
+        nextCursor: null,
+        completeness: result.warnings.length ? 'partial' : 'unknown',
+      };
     }
 
     const kind = isKind(filter) ? filter : 'song';
-    const primary = gateway.search({ kind, query }, { signal });
+    async function readPage(requestSignal: AbortSignal, pageCursor?: string): Promise<ExploreSearchPage> {
+      requestSignal.throwIfAborted();
+      const result = await gateway.search({ kind, query, locale, cursor: pageCursor }, { signal: requestSignal });
+      requestSignal.throwIfAborted();
+      if (!result.ok) throw new Error(result.error.message);
+      const { items, nextCursor, completeness } = result.data;
+      return {
+        items: rankSongsByLanguage(items.map(asSearchItem), languages, query),
+        nextCursor,
+        completeness,
+        ...(nextCursor && { loadNext: (nextSignal: AbortSignal) => readPage(nextSignal, nextCursor) }),
+      };
+    }
+
+    const primary = readPage(signal, cursor);
     let seed: ReturnType<typeof findYouTubeSong> | undefined;
     let seedRequest: AbortController | undefined;
-    if (route === 'web-jiosaavn' && kind === 'song') {
+    if (cursor === undefined && route === 'web-jiosaavn' && kind === 'song') {
       const seedTimeout = timeoutAbortSignal(8000);
       seedRequest = new AbortController();
       const seedCombined = anyAbortSignal([signal, seedTimeout.signal, seedRequest.signal]);
@@ -136,26 +164,24 @@ export function createCatalogSearchClient(
         });
     }
 
-    const result = await primary;
-    signal.throwIfAborted();
-    if (!result.ok) {
+    const page = await primary.catch(error => {
       seedRequest?.abort();
-      throw new Error(result.error.message);
-    }
-    const results = rankSongsByLanguage(result.data.items.map(asSearchItem), languages, query);
+      throw error;
+    });
+    signal.throwIfAborted();
     if (seed) {
-      const tracks = results.filter((item): item is TrackItem => item.type === 'song');
+      const tracks = page.items.filter((item): item is TrackItem => item.type === 'song');
       onEnrichmentStateChange?.(true);
       void enrichSaavnSearch(seed, tracks, signal, { onMatch, onDiscovery, onEnrichmentStateChange });
     }
-    return results;
+    return page;
   }
 
   return {
     search,
-    async suggest({ query, signal }) {
+    async suggest({ query, signal, locale }: CatalogSuggestInput & { locale?: MusicLocale }) {
       const { gateway } = capture();
-      const result = await gateway.suggest(query, { signal });
+      const result = await gateway.suggest(query, { signal, locale });
       signal.throwIfAborted();
       if (!result.ok) throw new Error(result.error.message);
       return result.data;

@@ -52,6 +52,10 @@ export function SearchPage() {
     const results = useSearchStore(s => s.results);
     const songDiscovery = useSearchStore(s => s.discovery);
     const loading = useSearchStore(s => s.isLoading);
+    const nextCursor = useSearchStore(s => s.nextCursor);
+    const loadMore = useSearchStore(s => s.loadMore);
+    const isLoadingMore = useSearchStore(s => s.isLoadingMore);
+    const loadMoreError = useSearchStore(s => s.loadMoreError);
     const isEnrichmentPending = useSearchStore(s => s.isEnrichmentPending);
     const error = useSearchStore(s => s.error);
     const searchOwner = useSearchStore(s => s.searchOwner);
@@ -168,7 +172,7 @@ export function SearchPage() {
     const slowDiscovery = useSlowLoading(current && Boolean(songDiscovery?.loading), term);
     const searchStatus = slowSearch ? 'Still searching. The music service may be waking up.' : 'Searching…';
     const failed = current && Boolean(error);
-    const empty = current && !loading && !failed && songs.length === 0;
+    const empty = current && !loading && !failed && !nextCursor && songs.length === 0;
     const resultsLabel = current && songDiscovery ? 'JioSaavn results' : `${songs.length} ${songs.length === 1 ? 'result' : 'results'}`;
     const announcement = pending ? searchStatus
         : consoleTookOver ? `Console search ran for “${searchedTerm}”. Search again to show results for “${term}”.`
@@ -462,6 +466,16 @@ export function SearchPage() {
                             description="If you were using the M14U mobile app, you wouldn’t run into limited or unreliable web results — the mobile app uses YouTube Music directly."
                         />
                     </section>
+                )}
+                {current && nextCursor && (
+                    <div className="mt-4">
+                        <button type="button" disabled={isLoadingMore}
+                            onClick={() => void loadMore('ui')}
+                            className={`min-h-11 rounded-lg bg-surface-hover px-4 text-sm font-medium disabled:opacity-60 ${focusRing}`}>
+                            {isLoadingMore ? 'Loading more…' : 'Load more'}
+                        </button>
+                        {loadMoreError && <p role="status" className="mt-2 text-sm text-muted-foreground">Couldn’t load more results. Try again.</p>}
+                    </div>
                 )}
             </div>
         </div>
