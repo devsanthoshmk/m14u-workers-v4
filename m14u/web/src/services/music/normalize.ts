@@ -66,6 +66,7 @@ export function normalizeEntity<K extends Kind>(
   if (!identity || !name) return null;
   const base = { name, artwork: cover(item.image ?? item.img ?? item.thumbnails), sourceUrl: https(item.sourceUrl ?? item.url ?? item.shareUrl) };
   const description = display(item.description, decode);
+  const language = text(item.language)?.toLowerCase();
   const entityBase = <T extends Kind>(entityKind: T) => ({
     ...base, kind: entityKind, ref: { provider, kind: entityKind, id: identity.id },
   });
@@ -80,7 +81,7 @@ export function normalizeEntity<K extends Kind>(
         artists: artistCredits(item, provider, decode),
         album: albumName || albumRef ? { name: albumName, ref: albumRef } : null,
         durationSeconds: seconds(item.durationSec ?? item.duration),
-        language: text(item.language)?.toLowerCase() ?? null,
+        language: language ?? null,
         releaseDate: text(item.releaseDate),
         label: display(item.label, decode),
         ...(provider === 'open-audio' && {
@@ -93,12 +94,12 @@ export function normalizeEntity<K extends Kind>(
     }
     case 'album': {
       const year = text(item.year);
-      entity = { ...entityBase('album'), description, tracks, artists: artistCredits(item, provider, decode), ...(year && { year }) };
+      entity = { ...entityBase('album'), description, tracks, ...(language && { language }), artists: artistCredits(item, provider, decode), ...(year && { year }) };
       break;
     }
     case 'playlist': {
       const author = display(item.author, decode);
-      entity = { ...entityBase('playlist'), description, tracks, ...(author && { author }) };
+      entity = { ...entityBase('playlist'), description, tracks, ...(language && { language }), ...(author && { author }) };
       break;
     }
     case 'artist': entity = {

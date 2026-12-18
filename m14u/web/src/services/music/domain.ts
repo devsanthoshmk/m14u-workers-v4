@@ -43,6 +43,7 @@ export interface Song extends Entity<'song'> {
 }
 
 export interface Album extends Entity<'album'> {
+  language?: string;
   artists: ArtistCredit[];
   description: string | null;
   tracks: Page<Song> | null;
@@ -56,6 +57,7 @@ export interface Artist extends Entity<'artist'> {
 }
 
 export interface Playlist extends Entity<'playlist'> {
+  language?: string;
   description: string | null;
   author?: string;
   tracks: Page<Song> | null;

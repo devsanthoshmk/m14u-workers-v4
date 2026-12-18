@@ -183,8 +183,8 @@ function browsePlaylists(items: unknown[]): BrowsePlaylist[] {
 export async function getHomeBrowseCollections(
   languages?: string | string[],
   signal?: AbortSignal,
+  gateway = getAppMusicGateway(),
 ): Promise<Result<HomeBrowseCollections>> {
-  const gateway = getAppMusicGateway();
   if (signal?.aborted) return fail('cancelled', 'Home browse cancelled');
   if (gateway.provider === 'youtube') {
     const charts = await gateway.chartPlaylists(undefined, signal);
@@ -212,9 +212,10 @@ async function loadBrowse(
   const browse = await getJioSaavnBrowseDiscovery(languages, signal, { allowNative: true });
   if (signal?.aborted) return fail('cancelled', 'Home browse cancelled');
   if (!browse.ok) return fail('unavailable', 'JioSaavn Home browse unavailable');
-  const categories = (modules: typeof browse.moods) => modules.map(module => ({
-    id: module.id, name: module.name, items: browsePlaylists(module.items),
-  }));
+  const categories = (modules: typeof browse.moods) => modules.flatMap(module => {
+    const items = browsePlaylists(module.items);
+    return items.length ? [{ id: module.id, name: module.name, items }] : [];
+  });
   return ok({
     languages: browse.languages,
     charts: browsePlaylists(browse.charts),

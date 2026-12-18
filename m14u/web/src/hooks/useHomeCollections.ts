@@ -104,16 +104,18 @@ export function useHomeCollections({ active = true, loadSongs = true, loadSectio
         return next;
       });
       try {
-        const result = await loadHomeBrowseSections(languages, controller.signal);
+        const result = await loadHomeBrowseSections(languages, controller.signal, true, undefined, (lane, rows) => {
+          if (!current()) return;
+          setSections(previous => ({
+            ...previous,
+            [lane]: sectionResult(previous[lane], rows.ok ? { ...rows, data: rows.data.map(withCover) } : rows),
+          }));
+        });
         if (!current()) return;
-        const groups = <T extends { items: PresentedEntity<'playlist'>[] }>(rows: Result<T[]>): Result<T[]> =>
+        const groups = <T extends { items: PresentedEntity[] }>(rows: Result<T[]>): Result<T[]> =>
           rows.ok ? { ...rows, data: rows.data.map(group => ({ ...group, items: group.items.map(withCover) })) } : rows;
         setSections(previous => ({
           ...previous,
-          providerPlaylists: sectionResult(previous.providerPlaylists, result.providerPlaylists.ok
-            ? { ...result.providerPlaylists, data: result.providerPlaylists.data.map(withCover) } : result.providerPlaylists),
-          charts: sectionResult(previous.charts, result.charts.ok
-            ? { ...result.charts, data: result.charts.data.map(withCover) } : result.charts),
           moods: sectionResult(previous.moods, groups(result.moods)),
           genres: sectionResult(previous.genres, groups(result.genres)),
         }));
@@ -165,17 +167,19 @@ export function useHomeCollections({ active = true, loadSongs = true, loadSectio
           return;
         }
         loadedCovers.current.set(refKey(ref), result.data);
-        const update = <K extends 'album' | 'playlist'>(row: PresentedEntity<K>): PresentedEntity<K> =>
+        const update = <K extends 'song' | 'album' | 'playlist'>(row: PresentedEntity<K>): PresentedEntity<K> =>
           refKey(row.entity.ref) === refKey(ref) ? { ...row, cover: result.data } : row;
-        setSections(previous => ref.kind === 'album'
-          ? { ...previous, albums: { ...previous.albums, items: previous.albums.items.map(update) } }
-          : {
-            ...previous,
-            providerPlaylists: { ...previous.providerPlaylists, items: previous.providerPlaylists.items.map(update) },
-            charts: { ...previous.charts, items: previous.charts.items.map(update) },
-            moods: { ...previous.moods, items: previous.moods.items.map(group => ({ ...group, items: group.items.map(update) })) },
-            genres: { ...previous.genres, items: previous.genres.items.map(group => ({ ...group, items: group.items.map(update) })) },
-          });
+        setSections(previous => ({
+          ...previous,
+          ...(ref.kind === 'album'
+            ? { albums: { ...previous.albums, items: previous.albums.items.map(update) } }
+            : {
+              providerPlaylists: { ...previous.providerPlaylists, items: previous.providerPlaylists.items.map(update) },
+              charts: { ...previous.charts, items: previous.charts.items.map(update) },
+            }),
+          moods: { ...previous.moods, items: previous.moods.items.map(group => ({ ...group, items: group.items.map(update) })) },
+          genres: { ...previous.genres, items: previous.genres.items.map(group => ({ ...group, items: group.items.map(update) })) },
+        }));
       }).catch(() => {
         if (!work.controller.signal.aborted) pendingCovers.current.delete(refKey(ref));
         work.seen.delete(refKey(ref));

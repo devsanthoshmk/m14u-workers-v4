@@ -26,6 +26,7 @@ import { SongCard } from '@/components/song/SongCard';
 import { TrackArtwork } from '@/components/song/TrackArtwork';
 import { compactTrackArtworkUrls } from '@/utils/trackArtwork';
 import { matchesCatalog, useCatalogStore } from '@/stores/catalogStore';
+import { toPlayerTrack } from '@/services/music/appAdapters';
 import { playCatalogSelection } from '@/services/catalogPlayback';
 import { useListeningPreferences, MUSIC_LANGUAGES } from '@/stores/listeningPreferences';
 import { normalizeMusicLanguages } from '@/lib/utils/musicLanguage';
@@ -1506,12 +1507,15 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                 <BrowseCategoriesShelf
                     headingId="heading-moods"
                     title="Moods"
-                    subtitle="Curated mood playlists from catalog browse"
+                    subtitle="Music for different moods"
                     status={home.sections.moods.status}
                     categories={home.sections.moods.items}
                     errorMessage={home.sections.moods.error?.message}
                     onRetry={() => void home.retry('moods')}
-                    onSelect={(item) => void home.select({ kind: 'provider', ref: item.entity.ref })}
+                    onSelect={({ entity }) => {
+                        if (entity.kind === 'song') playTrackList([toPlayerTrack(entity)], 0);
+                        else void home.select({ kind: 'provider', ref: entity.ref });
+                    }}
                     onHydrateCover={home.hydrateCover}
                 />
             )}
@@ -1521,12 +1525,15 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                 <BrowseCategoriesShelf
                     headingId="heading-genres"
                     title="Genres"
-                    subtitle="Explore playlists grouped by genre"
+                    subtitle="Music grouped by genre"
                     status={home.sections.genres.status}
                     categories={home.sections.genres.items}
                     errorMessage={home.sections.genres.error?.message}
                     onRetry={() => void home.retry('genres')}
-                    onSelect={(item) => void home.select({ kind: 'provider', ref: item.entity.ref })}
+                    onSelect={({ entity }) => {
+                        if (entity.kind === 'song') playTrackList([toPlayerTrack(entity)], 0);
+                        else void home.select({ kind: 'provider', ref: entity.ref });
+                    }}
                     onHydrateCover={home.hydrateCover}
                 />
             )}

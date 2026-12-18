@@ -3,14 +3,13 @@ import { ChevronLeft, ChevronRight, Plus, RefreshCw, Sparkles, X } from 'lucide-
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { refKey, type PresentedEntity, type Result, type UserPlaylist } from '@/services/music';
-import type { HomeBrowseCollections } from '@/services/music/appCollections';
+import type { HomeCategory, HomeCategoryItem } from '@/services/music/homeCategorySearch';
 import type { HomeMix, HomeSectionKey } from '@/services/music/homeCollections';
 import { CollectionArtwork } from './CollectionArtwork';
 import { useObservePendingCover } from './useObservePendingCover';
 
 export type LaneStatus = 'loading' | 'ready' | 'empty' | 'error' | 'unsupported';
 type ProviderCardSectionKey = Extract<HomeSectionKey, 'artists' | 'albums' | 'providerPlaylists' | 'charts'>;
-type BrowseCategory = HomeBrowseCollections['moods'][number];
 
 interface ShelfHeaderProps {
     headingId: string;
@@ -76,17 +75,18 @@ export function ShelfHeader({
     );
 }
 
-export function ProviderEntityCard({
+export function ProviderEntityCard<T extends PresentedEntity<'artist' | 'album' | 'playlist' | 'song'>>({
     item,
     onSelect,
     onVisibleCover,
 }: {
-    item: PresentedEntity<'artist'> | PresentedEntity<'album'> | PresentedEntity<'playlist'>;
-    onSelect: (item: PresentedEntity<'artist'> | PresentedEntity<'album'> | PresentedEntity<'playlist'>) => void;
+    item: T;
+    onSelect: (item: T) => void;
     onVisibleCover?: (item: PresentedEntity<'album'> | PresentedEntity<'playlist'>) => void;
 }) {
     const key = refKey(item.entity.ref);
-    const isArtist = item.entity.kind === 'artist';
+    const entity: PresentedEntity['entity'] = item.entity;
+    const isArtist = entity.kind === 'artist';
 
     const handleVisible = useCallback(
         (visibleItem: typeof item) => {
@@ -100,19 +100,17 @@ export function ProviderEntityCard({
 
     const observerRef = useObservePendingCover(item, key, handleVisible);
 
-    const subtitle =
-        item.entity.kind === 'artist'
-            ? item.entity.description || 'Artist'
-            : item.entity.kind === 'album'
-                ? item.entity.artists.map((a) => a.name).filter(Boolean).join(', ') || 'Album'
-                : item.entity.description || 'Playlist';
+    const subtitle = entity.kind === 'album' || entity.kind === 'song'
+        ? entity.artists.map(artist => artist.name).filter(Boolean).join(', ') || (entity.kind === 'song' ? 'Song' : 'Album')
+        : entity.description || (entity.kind === 'artist' ? 'Artist' : 'Playlist');
+    const label = entity.kind === 'song' ? `Play song ${entity.name}` : `Open ${entity.kind} ${entity.name}`;
 
     return (
         <div ref={observerRef} className="w-[136px] sm:w-[156px] lg:w-[172px] shrink-0 snap-start">
             <button
                 type="button"
                 onClick={() => onSelect(item)}
-                aria-label={`Open ${item.entity.kind} ${item.entity.name}`}
+                aria-label={label}
                 className="group flex w-full flex-col gap-2 rounded-[14px] p-1 text-left transition-colors can-hover:hover:bg-card/80 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-primary"
             >
                 <div className={cn('relative aspect-square w-full transition-transform duration-200 can-hover:group-hover:scale-[1.02]')}>
@@ -532,10 +530,10 @@ export function BrowseCategoriesShelf({
     title: string;
     subtitle: string;
     status: LaneStatus;
-    categories: BrowseCategory[];
+    categories: HomeCategory[];
     errorMessage?: string | null;
     onRetry: () => void;
-    onSelect: (item: PresentedEntity<'playlist'>) => void;
+    onSelect: (item: HomeCategoryItem) => void;
     onHydrateCover?: (item: PresentedEntity<'album'> | PresentedEntity<'playlist'>) => void;
 }) {
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -550,7 +548,7 @@ export function BrowseCategoriesShelf({
             ? null
             : nonEmptyCategories.find((cat) => cat.id === selectedCategoryId) ?? null;
 
-    const visibleItems: PresentedEntity<'playlist'>[] = activeCategory
+    const visibleItems: HomeCategoryItem[] = activeCategory
         ? activeCategory.items
         : nonEmptyCategories.flatMap((cat) => cat.items).filter((item, idx, arr) => {
             const key = refKey(item.entity.ref);
@@ -581,11 +579,11 @@ export function BrowseCategoriesShelf({
                     <button
                         type="button"
                         role="tab"
-                        aria-selected={selectedCategoryId === 'all'}
+                        aria-selected={!activeCategory}
                         onClick={() => setSelectedCategoryId('all')}
                         className={cn(
                             'h-8 shrink-0 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-primary',
-                            selectedCategoryId === 'all'
+                            !activeCategory
                                 ? 'border-primary bg-[var(--brand-soft)] text-[var(--brand-ink)]'
                                 : 'border-[var(--border-strong)] bg-card text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
                         )}
@@ -648,7 +646,7 @@ export function BrowseCategoriesShelf({
                         <ProviderEntityCard
                             key={refKey(item.entity.ref)}
                             item={item}
-                            onSelect={(selected) => onSelect(selected as PresentedEntity<'playlist'>)}
+                            onSelect={onSelect}
                             onVisibleCover={onHydrateCover}
                         />
                     ))}

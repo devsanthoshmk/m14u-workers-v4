@@ -1,10 +1,11 @@
 import { resolveCatalogSearchRoute } from '@/services/catalog/policy';
 import type { TrackItem } from '@/types/music';
-import { appMusic, appUserPlaylists, getAppMusicCollections, getHomeBrowseCollections, type HomeBrowseCollections } from './appCollections';
+import { appMusic, appUserPlaylists, getAppMusicCollections, getHomeBrowseCollections } from './appCollections';
 import { appSongRef, toPlayerTrack } from './appAdapters';
 import { collectionArtwork, entityArtwork, type ArtworkDescriptor } from './artwork';
 import type { EntityRef, PresentedEntity, TrackCollectionRef, UserPlaylist } from './collections';
 import { fail, ok, refKey, type MusicError, type Ref, type Result, type Song } from './domain';
+import { searchHomeCategories, type HomeCategory } from './homeCategorySearch';
 import { normalizeEntity } from './normalize';
 
 export interface HomeItems {
@@ -14,8 +15,8 @@ export interface HomeItems {
   providerPlaylists: PresentedEntity<'playlist'>;
   userPlaylists: UserPlaylist;
   charts: PresentedEntity<'playlist'>;
-  moods: HomeBrowseCollections['moods'][number];
-  genres: HomeBrowseCollections['genres'][number];
+  moods: HomeCategory;
+  genres: HomeCategory;
   mixes: HomeMix;
 }
 export type HomeSectionKey = keyof HomeItems;
@@ -64,15 +65,19 @@ export const homeSectionLoaders: {
   artists: (languages, signal) => searchLane('artist', languages, signal),
   albums: (languages, signal) => searchLane('album', languages, signal),
   providerPlaylists: async (languages, signal) => (await loadHomeBrowseSections(languages, signal)).providerPlaylists,
-  charts: async (languages, signal) => (await loadHomeBrowseSections(languages, signal, false)).charts,
-  moods: async (languages, signal) => (await loadHomeBrowseSections(languages, signal, false)).moods,
-  genres: async (languages, signal) => (await loadHomeBrowseSections(languages, signal, false)).genres,
+  charts: async (languages, signal) => (await loadHomeBrowseSections(languages, signal, false, 'charts')).charts,
+  moods: async (languages, signal) => (await loadHomeBrowseSections(languages, signal, false, 'moods')).moods,
+  genres: async (languages, signal) => (await loadHomeBrowseSections(languages, signal, false, 'genres')).genres,
   userPlaylists: () => appUserPlaylists.list(),
   mixes: (_languages, signal) => generateHomeMixes(signal),
 };
 
-export async function loadHomeBrowseSections(languages: string[], signal: AbortSignal, withFeatured = true) {
-  const result = await getHomeBrowseCollections(languages, signal);
+export async function loadHomeBrowseSections(
+  languages: string[], signal: AbortSignal, withFeatured = true, section?: 'charts' | 'moods' | 'genres',
+  onPlaylistLane?: (key: 'charts' | 'providerPlaylists', result: Result<PresentedEntity<'playlist'>[]>) => void,
+) {
+  const gateway = getAppMusicCollections();
+  const result = await getHomeBrowseCollections(languages, signal, gateway);
   const data = result.ok ? result.data : null;
   const unique = new Map([...(data?.featuredPlaylists ?? []), ...(data?.charts ?? [])]
     .map(item => [refKey(item.entity.ref), item]));
@@ -80,20 +85,40 @@ export async function loadHomeBrowseSections(languages: string[], signal: AbortS
     code: 'unavailable' as const, message: 'Home browse categories unavailable',
   } };
   const canDiscover = withFeatured && !signal.aborted && (result.ok || result.error.code !== 'unsupported');
+  const categoryLanes = (['moods', 'genres'] as const).filter(lane =>
+    (!section || section === lane) && !data?.[lane].length);
+  const canSearch = !signal.aborted && gateway.provider !== 'open-audio' && categoryLanes.length > 0;
+  const charts = data?.chartError ? { ok: false as const, error: data.chartError }
+    : data ? ok(data.charts.slice(0, 12)) : unavailable;
+  onPlaylistLane?.('charts', charts);
+  const featuredRequest = unique.size ? ok([...unique.values()].slice(0, 12))
+    : canDiscover ? discoverFeaturedPlaylists(gateway, languages, signal) : unavailable;
+  const [featured, categories] = await Promise.all([
+    Promise.resolve(featuredRequest).then(result => {
+      onPlaylistLane?.('providerPlaylists', result);
+      return result;
+    }),
+    canSearch ? searchHomeCategories(gateway.search, categoryLanes, languages, signal) : null,
+  ]);
+  const category = (lane: 'moods' | 'genres') => {
+    if (signal.aborted) return fail<HomeCategory[]>('cancelled', 'Home categories cancelled');
+    const groups = data?.[lane];
+    if (groups?.length) return ok<HomeCategory[]>(groups.slice(0, 8)
+      .map(group => ({ ...group, items: group.items.slice(0, 12) })));
+    return categories && categoryLanes.includes(lane) ? categories[lane] : data ? ok([]) : unavailable;
+  };
   return {
-    providerPlaylists: unique.size ? ok([...unique.values()].slice(0, 12))
-      : canDiscover ? await discoverFeaturedPlaylists(languages, signal) : unavailable,
-    charts: data?.chartError ? { ok: false as const, error: data.chartError }
-      : data ? ok(data.charts.slice(0, 12)) : unavailable,
-    moods: data ? ok(data.moods.slice(0, 8).map(group => ({ ...group, items: group.items.slice(0, 12) })))
-      : unavailable,
-    genres: data ? ok(data.genres.slice(0, 8).map(group => ({ ...group, items: group.items.slice(0, 12) })))
-      : unavailable,
+    providerPlaylists: featured,
+    charts,
+    moods: category('moods'),
+    genres: category('genres'),
   };
 }
 
-async function discoverFeaturedPlaylists(languages: string[], signal: AbortSignal) {
-  const result = await getAppMusicCollections().discoverPlaylists({ languages }, signal);
+async function discoverFeaturedPlaylists(
+  gateway: ReturnType<typeof getAppMusicCollections>, languages: string[], signal: AbortSignal,
+) {
+  const result = await gateway.discoverPlaylists({ languages }, signal);
   return result.ok
     ? ok(result.data.items.map(entity => ({ entity, cover: entityArtwork(entity) })), result.warnings)
     : result;

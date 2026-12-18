@@ -421,3 +421,41 @@ test('Collection sheet creates from a row and leaves the destination intact on f
   await removeRow.waitFor();
   assert.equal(await removeRow.getAttribute('aria-label'), `Remove ${firstTrack} from playlist`);
 });
+
+test('Home search-backed Moods opens collections and queues a matching song', { timeout: 45_000 }, async t => {
+  const app = await startHomeBrowser(t);
+  const fixture = populatedFixture(2);
+  const tracks = [song('romance-track', 'Tamil love song')];
+  const album = { id: 'romance-album', name: 'Tamil romance classics', image: coverUrl, songCount: 1 };
+  const playlist = { id: 'romance-playlist', name: 'Tamil romantic songs', image: coverUrl };
+  const success = data => ({ json: { success: true, data, meta: { entitiesDecoded: true, pagination: { hasMore: false } } } });
+  const page = await openHome(t, app, 1440, (url, origin) => {
+    const path = url.pathname.replace(/^\/__local\/vercel\/api\//, '/');
+    if (url.pathname.includes('/browse')) return { status: 503, body: '{}' };
+    if (url.pathname.endsWith('/version') && url.pathname.includes('/jiosaavn/')) return { status: 404, body: '{}' };
+    if (url.searchParams.get('query')?.endsWith('romantic')) {
+      const results = {
+        '/search/albums': [album],
+        '/search/playlists': [playlist],
+        '/search/songs': tracks,
+      }[path] ?? [];
+      return success({ results });
+    }
+    if (path === '/search/playlists') return success({ results: [] });
+    if (url.pathname === '/api/search' && url.searchParams.get('catalog') === 'youtube') return { json: [] };
+    if (path === '/albums' && url.searchParams.get('id') === album.id) return success({ ...album, songs: tracks });
+    if (path === '/playlists' && url.searchParams.get('id') === playlist.id) return success({ ...playlist, songs: tracks });
+    if (path === '/songs/romance-track') return success(tracks[0]);
+    if (path === '/songs/romance-track/suggestions') return success([]);
+    if (url.pathname.endsWith('/audio/romance-track')) return { status: 404, body: '{}' };
+    return fixture.respond(url, origin);
+  });
+  const moods = page.getByRole('region', { name: 'Moods' }).last();
+  for (const [kind, name] of [['album', album.name], ['playlist', playlist.name]]) {
+    await moods.getByRole('button', { name: `Open ${kind} ${name}` }).click();
+    await page.getByRole('dialog', { name }).waitFor();
+    await page.getByRole('button', { name: 'Close collection details' }).click();
+  }
+  await moods.getByRole('button', { name: 'Play song Tamil love song' }).click();
+  await page.waitForFunction(() => window.m14u?.queue.list().some(row => row.id === 'jiosaavn:romance-track'));
+});

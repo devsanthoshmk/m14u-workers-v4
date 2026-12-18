@@ -790,3 +790,77 @@ test('Open Audio unseeded recommendations read the featured feed and tag intent 
   assert.deepEqual(tagged.items.map(it => it.ref.id), ['audius:other']);
   assert.deepEqual(requests, ['/api/search-discovery', '/api/search']);
 });
+
+test('Home category fallback uses all three entity kinds despite a YouTube chart failure', async t => {
+  const { Capacitor } = await import('@capacitor/core');
+  const { loadHomeBrowseSections } = await vite.ssrLoadModule('/web/src/services/music/homeCollections.ts');
+  const { useSaavnFallbackStore } = await vite.ssrLoadModule('/web/src/services/jiosaavn/saavnFallback.ts');
+  const previous = useSaavnFallbackStore.getState().enabled;
+  t.after(() => useSaavnFallbackStore.setState({ enabled: previous }));
+  useSaavnFallbackStore.setState({ enabled: false });
+  t.mock.method(Capacitor, 'isNativePlatform', () => true);
+  const requests = [];
+  const playlists = [
+    { id: 'PLromance', title: 'Tamil romantic songs' },
+    { id: 'PLromance', title: 'Tamil romantic playlists' },
+    { id: 'PLforeign', title: 'Hindi romantic songs' },
+    { id: 'PLunknown', title: 'Romantic songs' },
+    { id: 'PLpodcast', title: 'Tamil romantic podcast' },
+  ];
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input, 'https://catalog.test');
+    if (url.pathname === '/api/music/charts') return new Response('{}', { status: 503 });
+    assert.equal(url.pathname, '/api/music/search');
+    const kind = url.searchParams.get('f');
+    const query = url.searchParams.get('q');
+    requests.push([kind, query]);
+    const items = query === 'tamil romantic' ? {
+      playlist: playlists,
+      album: [{ id: 'MPREromance', title: 'Tamil romance hits' }],
+      song: [{ id: 'romance0001', title: 'Tamil love song' }, { id: 'romance0002', title: 'Tamil romanticized' }],
+    }[kind] : [];
+    return Response.json({ items, nextCursor: null, completeness: 'complete' });
+  });
+
+  const lanes = await loadHomeBrowseSections(['ta'], new AbortController().signal, false);
+  assert.equal(lanes.charts.error.code, 'unavailable');
+  assert.deepEqual(data(lanes.genres), []);
+  const [mood] = data(lanes.moods);
+  assert.equal(mood.name, 'Romance');
+  assert.deepEqual(mood.items.map(({ entity }) => [entity.kind, entity.ref.id]), [
+    ['playlist', 'PLromance'], ['album', 'MPREromance'], ['song', 'romance0001'],
+  ]);
+  assert.equal(requests.length, 12);
+  assert.equal(new Set(requests.map(request => request.join('|'))).size, requests.length);
+});
+
+test('Home searches JioSaavn when browse is gated and uses provider language metadata', async t => {
+  const { loadHomeBrowseSections } = await vite.ssrLoadModule('/web/src/services/music/homeCollections.ts');
+  const { useCatalogStore } = await vite.ssrLoadModule('/web/src/stores/catalogStore.ts');
+  const { setJioSaavnDiscoveryReleaseApprovalForTest, resetJioSaavnDiscoveryGateForTest, resetJioSaavnVersionCacheForTest } =
+    await vite.ssrLoadModule('/web/src/services/jiosaavn/jiosaavn.ts');
+  const previous = useCatalogStore.getState().provider;
+  t.after(() => {
+    useCatalogStore.setState({ provider: previous });
+    resetJioSaavnDiscoveryGateForTest();
+    resetJioSaavnVersionCacheForTest();
+  });
+  setJioSaavnDiscoveryReleaseApprovalForTest(null);
+  resetJioSaavnVersionCacheForTest();
+  useCatalogStore.setState({ provider: 'jiosaavn' });
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input, 'https://catalog.test');
+    if (url.pathname.endsWith('/version')) return new Response('{}', { status: 404 });
+    assert.match(url.pathname, /\/search\/(songs|albums|playlists)$/);
+    const query = url.searchParams.get('query');
+    const results = url.pathname.endsWith('/albums') && query === 'tamil hip hop'
+      ? [{ id: 'tamil-album', name: 'Hip-hop classics', language: 'tamil' },
+        { id: 'other-album', name: 'Tamil hip-hop classics', language: 'english' }]
+      : url.pathname.endsWith('/playlists') && query === 'hindi pop music'
+        ? [{ id: 'hindi-pop', name: 'Pop chart', language: 'hindi' }] : [];
+    return Response.json(success({ results }, { hasMore: false }).body);
+  });
+  const lanes = await loadHomeBrowseSections(['Tamil', 'Hindi'], new AbortController().signal, false, 'genres');
+  assert.equal(lanes.charts.error.code, 'unavailable');
+  assert.deepEqual(data(lanes.genres).flatMap(group => group.items.map(item => item.entity.ref.id)), ['hindi-pop', 'tamil-album']);
+});

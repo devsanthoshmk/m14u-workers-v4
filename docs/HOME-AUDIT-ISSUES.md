@@ -82,7 +82,7 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 ### 7. Home capability and content limits need explicit product acceptance
 
-**Status:** Capability matrix and factual label corrections implemented. The production website and Android YouTube route passed the smoke checks recorded below. Product acceptance and a WebView check of the JioSaavn fallback remain pending. **Priority:** Medium.
+**Status:** Home searches for mood and genre playlists, albums, and songs when JioSaavn or YouTube browse does not supply the groups. The gateway tests cover the Android YouTube and web JioSaavn routes with provider fixtures. Device verification and product acceptance remain pending. **Priority:** Medium.
 
 **Problem:** The audit found that the shelf labeled “Your Mixes” derived one mix from local history. Artist and album shelves use catalog search. Chart, mood, and genre coverage depends on the active catalog and platform. Broad statements such as “all sections work” can conceal these limits.
 
@@ -90,7 +90,7 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 **Done when:** The supported behavior and empty/unsupported states are documented and checked for each platform. Labels accurately describe the data. Expand capability only if required; this issue does not request a recommendation backend, universal mood tagging, or fabricated shelf content.
 
-See [Home capabilities](../m14u/web/src/services/music/README.md#home-capabilities) for the current behavior. Offline UI regression fixtures exercise Home browse for both web catalogs and both Android routes. The Android cases simulate native route policy and provider responses. Production Pages served `index-Bi9FvL1l.js`, the earlier deployed UI. Desktop and 390 px Chromium checks found populated JioSaavn shelves and no document overflow. The romance collection opened with 20 tracks, a load-more state, and an import action. The production-backed M14U 1.3.2 APK (version code 6) on Android 13 Waydroid reported ABI 2 and headless/native YouTube capability. Home showed Global charts with mood and genre shelves absent. Daily Top Music Videos - Global opened with 99 tracks, and Play all reached native playing state with position advancing. JioSaavn fallback and the new labels were not verified in that WebView.
+See [Home capabilities](../m14u/web/src/services/music/README.md#home-capabilities) for the current behavior. The historical Android checks used the earlier Home implementation. Production Pages served `index-Bi9FvL1l.js`, the earlier deployed UI. Desktop and 390 px Chromium checks found populated JioSaavn shelves and no document overflow. The romance collection opened with 20 tracks, a load-more state, and an import action. The production-backed M14U 1.3.2 APK (version code 6) on Android 13 Waydroid reported ABI 2 and headless/native YouTube capability. Home showed Global charts with mood and genre shelves absent. Daily Top Music Videos - Global opened with 99 tracks, and Play all reached native playing state with position advancing. JioSaavn fallback and the new labels were not verified in that WebView.
 
 ## C. Maintainability and documentation
 
