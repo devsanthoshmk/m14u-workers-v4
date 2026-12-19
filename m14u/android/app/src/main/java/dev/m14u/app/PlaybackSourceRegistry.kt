@@ -16,10 +16,13 @@ internal data class TrackSource(
     val expiresAtMs: Long? = null,
 )
 
+internal data class PlaybackAudioQuality(val quality: String, val autoFallback: Boolean)
+
 internal data class QueueEntryDescriptor(
     val queueId: String,
     val resolverKey: ResolverKey? = null,
     val source: TrackSource? = null,
+    val requestedAudioQuality: String? = null,
 )
 
 internal data class ResolvedSourceInput(
@@ -58,6 +61,8 @@ internal class PlaybackSourceRegistry(
         var sourceSequence: Long = 0L,
         var retryCount: Int = 0,
         var lastFailedUrl: String? = null,
+        val requestedAudioQuality: String?,
+        var audioQuality: PlaybackAudioQuality? = null,
     )
 
     private val lock = Any()
@@ -71,6 +76,21 @@ internal class PlaybackSourceRegistry(
     }
 
     fun currentGeneration(): Long? = synchronized(lock) { activeGeneration }
+
+    fun snapshotAudioQuality(queueId: String): Pair<Long?, PlaybackAudioQuality?> = synchronized(lock) {
+        activeGeneration to entries[queueId]?.audioQuality
+    }
+
+    fun recordOpenedSaavnSource(target: PlaybackResolutionTarget, url: String, position: Long) {
+        synchronized(lock) {
+            if (target.generation != activeGeneration || target.resolverKey?.provider != "jiosaavn") return
+            val state = entries[target.queueId] ?: return
+            if (state.resolverKey != target.resolverKey || (position > 0L && state.audioQuality != null)) return
+            val requested = url.toHttpUrlOrNull()?.queryParameterValues("quality")?.singleOrNull()
+            val quality = requested?.takeIf { it in EXPLICIT_AUDIO_QUALITIES } ?: "auto"
+            state.audioQuality = PlaybackAudioQuality(quality, quality == "auto" && state.requestedAudioQuality != null)
+        }
+    }
 
     fun setActiveQueueId(queueId: String?) {
         synchronized(lock) {
@@ -108,6 +128,7 @@ internal class PlaybackSourceRegistry(
                 val validUnexpired = source?.takeIf { (it.expiresAtMs ?: Long.MAX_VALUE) > now }
                 entries[item.queueId] = EntryState(
                     resolverKey = item.resolverKey,
+                    requestedAudioQuality = item.requestedAudioQuality,
                     source = validUnexpired,
                     sourceSequence = if (validUnexpired != null) ++sequence else 0L,
                 )
@@ -151,10 +172,14 @@ internal class PlaybackSourceRegistry(
                 }
                 updatedMap[item.queueId] = EntryState(
                     resolverKey = item.resolverKey,
+                    requestedAudioQuality = item.requestedAudioQuality,
                     source = nextSource,
                     sourceSequence = seq,
                     retryCount = retryCount,
                     lastFailedUrl = lastFailed,
+                    audioQuality = previous?.audioQuality?.takeIf {
+                        sameKey && generation == activeGeneration && previous.requestedAudioQuality == item.requestedAudioQuality
+                    },
                 )
             }
             entries.clear()
@@ -375,6 +400,7 @@ internal class PlaybackSourceRegistry(
     }
 
     companion object {
+        val EXPLICIT_AUDIO_QUALITIES = setOf("96", "160", "320")
         const val RESOLVE_SCHEME = "m14u-resolve"
         const val RESOLVE_AUTHORITY = "track"
         const val DEFAULT_MAX_ENTRIES = 256

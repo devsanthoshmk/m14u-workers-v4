@@ -23,6 +23,42 @@ class PlaybackSourceRegistryTest {
     )
 
     @Test
+    fun reportsOnlyOpenedQualityForTheMatchingQueueRowAndGeneration() {
+        val reg = registry()
+        val key = ResolverKey("jiosaavn", "track")
+        val autoUrl = "https://audio.example.com/api/audio/track"
+        val explicitUrl = "$autoUrl?quality=160"
+        val rows = listOf(
+            QueueEntryDescriptor("first", key, TrackSource(explicitUrl), requestedAudioQuality = "160"),
+            QueueEntryDescriptor("second", key),
+        )
+        reg.replaceQueue(1L, rows)
+        val first = requireNotNull(reg.lookupTarget("first"))
+        val second = requireNotNull(reg.lookupTarget("second"))
+        assertEquals(1L to null, reg.snapshotAudioQuality("first"))
+
+        reg.recordOpenedSaavnSource(first, explicitUrl, position = 0L)
+        assertEquals(1L to PlaybackAudioQuality("160", false), reg.snapshotAudioQuality("first"))
+
+        reg.recordOpenedSaavnSource(first, autoUrl, position = 0L)
+        reg.recordOpenedSaavnSource(second, autoUrl, position = 0L)
+        assertTrue(reg.cacheNativeResolvedSource("second", 1L, key, autoUrl))
+        assertEquals(1L to PlaybackAudioQuality("auto", true), reg.snapshotAudioQuality("first"))
+        assertEquals(1L to PlaybackAudioQuality("auto", false), reg.snapshotAudioQuality("second"))
+
+        reg.updateQueue(1L, rows.reversed())
+        assertEquals(1L to PlaybackAudioQuality("auto", true), reg.snapshotAudioQuality("first"))
+        reg.recordOpenedSaavnSource(first, explicitUrl, position = 100L)
+        assertEquals(1L to PlaybackAudioQuality("auto", true), reg.snapshotAudioQuality("first"))
+
+        reg.replaceQueue(2L, rows)
+        reg.recordOpenedSaavnSource(first, autoUrl, position = 0L)
+        assertEquals(2L to null, reg.snapshotAudioQuality("first"))
+        reg.clear()
+        assertEquals(null to null, reg.snapshotAudioQuality("second"))
+    }
+
+    @Test
     fun acceptsValidSourcesIncludingDuplicateTrackIdsAcrossDistinctQueueIds() {
         val reg = registry()
         val ytKey = ResolverKey("youtube", "pIWaVJPl0-c")

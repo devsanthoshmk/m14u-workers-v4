@@ -1,3 +1,4 @@
+import type { AudioQuality } from '@/lib/modules/playback/audioQuality';
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
 export interface NativeCapabilities {
@@ -33,6 +34,8 @@ export interface NativePlaybackState {
     error: string;
     sleepEnded: boolean;
     generation?: number;
+    activeAudioQuality?: AudioQuality;
+    audioQualityAutoFallback?: boolean;
 }
 
 export interface NativeQueueItem {
@@ -42,6 +45,7 @@ export interface NativeQueueItem {
     artist: string;
     artwork: string[];
     source?: NativeTrackSource;
+    requestedAudioQuality?: Exclude<AudioQuality, 'auto'>;
     resolverKey: NativeResolverKey;
 }
 

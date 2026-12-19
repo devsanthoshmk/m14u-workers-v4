@@ -1975,11 +1975,22 @@ test('audio quality console, Settings and persisted UI state share one preferenc
         currentSong: { id: 'youtube1234', title: 'Track', author: 'Artist', type: 'song' },
         playbackTrackId: 'jiosaavn:abc123',
         activeAudioQuality: 'auto',
+        audioQualityAutoFallback: true,
     });
     const nowPlaying = renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: ['/now-playing'] },
         createElement(NowPlayingPage)));
     assert.match(nowPlaying, /aria-label="Stereo Audio"/);
     assert.match(nowPlaying, /JioSaavn Fallback · Auto/);
+
+    const { AudioQualitySelect } = await server.ssrLoadModule('/web/src/components/player/AudioQualitySelect.tsx');
+    const playbackSelector = renderToStaticMarkup(createElement(AudioQualitySelect, {
+        activeQuality: usePlayerStore.getState().activeAudioQuality,
+        autoFallback: usePlayerStore.getState().audioQualityAutoFallback,
+    }));
+    assert.match(playbackSelector, /Playing quality<\/span><span[^>]*>Auto<\/span>/);
+    assert.match(playbackSelector, /Playing in Auto\. Your quality preference is still saved\./);
+    assert.match(playbackSelector, /<option value="160" selected="">160 kbps<\/option>/);
+    assert.doesNotMatch(settings, /Playing quality|Playing in Auto/);
 });
 
 test('theme console uses the store and reports explicit and resolved preferences', t => {

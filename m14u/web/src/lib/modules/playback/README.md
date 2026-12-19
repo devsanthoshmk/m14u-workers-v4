@@ -19,7 +19,7 @@ There is no iOS app in this repository; native bridge behavior here targets Andr
 - **Native v2 (`abiVersion >= 2`):** Sends `generation`, `queueId`, typed `resolverKey`, and optional pre-resolved `source` (`buildNativeQueue`). `PlaybackService` resolves unprimed rows on Media3's loader thread (`resolveJioSaavnAndOpen` for JioSaavn and `ResolverEngine` for headless YouTube), and `setResolvedSources` refreshes `PlaybackSourceRegistry` without disturbing the active `MediaItem`.
 - **Foreground WebView resolution.** When headless YouTube resolution is unavailable, the WebView primes a source on the v2 row. Lookahead refreshes upcoming rows while the WebView runs.
 
-The browser transport restores playback time after metadata loads during a quality switch. On Android, the bridge reloads the same queue occurrence with a new generation and seeks before resuming.
+The browser transport restores playback time after metadata loads during a quality switch. On Android, the bridge reloads the same queue occurrence with a new generation and seeks before resuming. Accepted native snapshots update the effective quality and Auto fallback status in the store. Both values describe playback for the current row.
 
 ## Canonical docs
 

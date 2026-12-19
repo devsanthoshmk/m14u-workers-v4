@@ -6,6 +6,7 @@ import NativePlayback, { type NativePlaybackState } from '@/plugins/NativePlayba
 import {
     createLookaheadManager,
 } from '@/lib/modules/resolver/lookahead';
+import { isAudioQuality } from './audioQuality';
 import { NATIVE_REPEAT, buildNativeQueue, buildNativeTrackSource } from './nativeQueue';
 import type { QueueItem } from './queue';
 import type { NativePlaybackBridge, NativePlaybackBridgeDeps, NativeRowFailoverHandler } from './transport';
@@ -187,11 +188,17 @@ export function createNativePlaybackBridge(
         const effectivePlaying =
             pendingTransportTarget !== null ? pendingTransportTarget : snapshot.playing;
         const effectiveBuffering = pendingTransportTarget === false ? false : snapshot.buffering;
+        const playbackTrackId = failover.resolveEffectiveTrackId(state.queue[queueIndex]);
+        const activeAudioQuality = playbackTrackId.startsWith('jiosaavn:') && isAudioQuality(snapshot.activeAudioQuality)
+            ? snapshot.activeAudioQuality
+            : null;
         setPlayerState({
             queueIndex,
             currentSong,
-            playbackTrackId: failover.resolveEffectiveTrackId(state.queue[queueIndex]),
-            ...(previousQueueId !== snapshot.queueId ? { activeAudioFormat: null, activeAudioQuality: null, streamData: null } : {}),
+            playbackTrackId,
+            activeAudioQuality,
+            audioQualityAutoFallback: activeAudioQuality === 'auto' && snapshot.audioQualityAutoFallback === true,
+            ...(previousQueueId !== snapshot.queueId ? { activeAudioFormat: null, streamData: null } : {}),
             currentTime: Math.floor(snapshot.position),
             duration: Math.floor(snapshot.duration),
             isPlaying: effectivePlaying,
@@ -247,6 +254,7 @@ export function createNativePlaybackBridge(
                     ? { queueId: activeRow.queueId, source }
                     : undefined,
                 resolveTrackId: (row) => failover.resolveEffectiveTrackId(row),
+                audioQuality: getAudioQuality(),
             });
             sentDisableRevision = fallbackDisableRevision;
             const loaded = await NativePlayback.loadQueue({
@@ -300,6 +308,7 @@ export function createNativePlaybackBridge(
                 await NativePlayback.updateQueue({
                     queue: buildNativeQueue(getPlayerState().queue, {
                         resolveTrackId: (row) => failover.resolveEffectiveTrackId(row),
+                        audioQuality: getAudioQuality(),
                     }),
                     generation,
                 });
@@ -311,26 +320,27 @@ export function createNativePlaybackBridge(
         return true;
     }
 
+    function syncQueue(): void {
+        if (!nativeLoaded || nativeLoading || !getPlayerState().queue.length) return;
+        const gen = queueGeneration;
+        void enqueueNativeMutation(async () => {
+            if (gen !== queueGeneration || !nativeLoaded || nativeLoading) return;
+            const { queue } = getPlayerState();
+            if (!queue.length) return;
+            await NativePlayback.updateQueue({
+                queue: buildNativeQueue(queue, {
+                    resolveTrackId: (row) => failover.resolveEffectiveTrackId(row),
+                    audioQuality: getAudioQuality(),
+                }),
+                generation: gen,
+            });
+            if (gen === queueGeneration) scheduleLookahead();
+        }).catch(reportNativeError);
+    }
+
     function initialize(): void {
         if (nativeInitialized) return;
         nativeInitialized = true;
-
-        const syncQueue = () => {
-            if (!nativeLoaded || nativeLoading || !getPlayerState().queue.length) return;
-            const gen = queueGeneration;
-            void enqueueNativeMutation(async () => {
-                if (gen !== queueGeneration || !nativeLoaded || nativeLoading) return;
-                const { queue } = getPlayerState();
-                if (!queue.length) return;
-                await NativePlayback.updateQueue({
-                    queue: buildNativeQueue(queue, {
-                        resolveTrackId: (row) => failover.resolveEffectiveTrackId(row),
-                    }),
-                    generation: gen,
-                });
-                if (gen === queueGeneration) scheduleLookahead();
-            }).catch(reportNativeError);
-        };
 
         useSaavnFallbackStore.subscribe((state, previous) => {
             if (!previous.enabled || state.enabled) return;
@@ -437,7 +447,7 @@ export function createNativePlaybackBridge(
         scheduleLookahead,
         refreshLookahead: () => {
             lookahead.reset();
-            scheduleLookahead();
+            syncQueue();
         },
         setRepeatMode: mode => { void control('repeat', NATIVE_REPEAT[mode]); },
         control,

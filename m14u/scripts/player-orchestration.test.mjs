@@ -365,6 +365,7 @@ test('browser bitrate change keeps the row, seek position and paused state after
         assert.equal(current().currentTime, 34);
         assert.equal(current().isPlaying, false);
         assert.equal(current().activeAudioQuality, 'auto');
+        assert.equal(current().audioQualityAutoFallback, true);
         assert.equal(audioSrcAssignments.at(-1), 'https://audio.example.test/api/audio/track');
     } finally {
         current().clearQueue();
@@ -1522,6 +1523,8 @@ test('getStreamData allows jiosaavn: on Android when fallback is enabled and rej
             };
         };
 
+        await initializeTestPlayback(server);
+        await flush();
         await usePlayerStore.getState().applyAudioQuality('160');
         await usePlayerStore.getState().setQueue(
             [
@@ -1543,6 +1546,11 @@ test('getStreamData allows jiosaavn: on Android when fallback is enabled and rej
             'https://m14u-jiosaavn.vercel.app/api/audio/abc123?quality=160',
         );
 
+        await usePlayerStore.getState().applyAudioQuality('320');
+        await flush();
+        const updated = nativeCalls.findLast(call => call.method === 'updateQueue').args[0];
+        assert.equal(updated.queue[1].requestedAudioQuality, '320');
+
         await usePlayerStore.getState().playFromQueue(1);
         const before = nativeCalls.findLast(call => call.method === 'loadQueue').args[0];
         await usePlayerStore.getState().applyAudioQuality('96');
@@ -1550,6 +1558,28 @@ test('getStreamData allows jiosaavn: on Android when fallback is enabled and rej
         assert.ok(after.generation > before.generation);
         assert.equal(after.queue[1].queueId, before.queue[1].queueId);
         assert.match(after.queue[1].source.url, /[?]quality=96$/);
+        assert.equal(after.queue[1].requestedAudioQuality, '96');
+        assert.equal(after.queue[0].requestedAudioQuality, undefined);
+
+        const snapshot = await mockBridgeImpl.loadQueue(after);
+        stateListener({ ...snapshot, activeAudioQuality: '96', audioQualityAutoFallback: false });
+        assert.equal(usePlayerStore.getState().activeAudioQuality, '96');
+        assert.equal(usePlayerStore.getState().audioQualityAutoFallback, false);
+
+        stateListener({ ...snapshot, activeAudioQuality: 'auto', audioQualityAutoFallback: true });
+        stateListener({ ...snapshot, generation: before.generation, activeAudioQuality: '160' });
+        assert.equal(usePlayerStore.getState().activeAudioQuality, 'auto');
+        assert.equal(usePlayerStore.getState().audioQualityAutoFallback, true);
+
+        stateListener({ ...snapshot, queueId: after.queue[0].queueId, activeAudioQuality: 'auto', audioQualityAutoFallback: true });
+        assert.equal(usePlayerStore.getState().activeAudioQuality, null);
+        assert.equal(usePlayerStore.getState().audioQualityAutoFallback, false);
+
+        stateListener({ ...snapshot, activeAudioQuality: 'auto', audioQualityAutoFallback: true });
+        assert.equal(usePlayerStore.getState().activeAudioQuality, 'auto');
+        stateListener(snapshot); // Older APKs omit the quality fields.
+        assert.equal(usePlayerStore.getState().activeAudioQuality, null);
+        assert.equal(usePlayerStore.getState().audioQualityAutoFallback, false);
     } finally {
         usePlayerStore.getState().clearQueue();
         await usePlayerStore.getState().applyAudioQuality('auto');

@@ -4,6 +4,7 @@ import type {
 } from '@/plugins/NativePlayback';
 import { trackArtworkUrls } from '@/utils/trackArtwork';
 import { buildResolverKey, computeSourceExpiryMs } from '@/lib/modules/resolver/lookahead';
+import type { AudioQuality } from './audioQuality';
 import type { QueueItem } from './queue';
 
 export const NATIVE_REPEAT = { off: 0, one: 1, all: 2 } as const;
@@ -27,10 +28,12 @@ export function buildNativeQueue(
     options?: {
         active?: { queueId: string; source: NativeTrackSource };
         resolveTrackId?: (row: QueueItem) => string;
+        audioQuality?: AudioQuality;
     },
 ): NativeQueueItem[] {
     const active = options?.active;
     const resolveTrackId = options?.resolveTrackId;
+    const audioQuality = options?.audioQuality;
     return queue.map((row) => {
         const { queueId, song } = row;
         const isActive = queueId === active?.queueId;
@@ -44,6 +47,9 @@ export function buildNativeQueue(
             artist: song.artist?.name || song.author,
             artwork: trackArtworkUrls(song),
             resolverKey,
+            ...(resolverKey.provider === 'jiosaavn' && audioQuality && audioQuality !== 'auto'
+                ? { requestedAudioQuality: audioQuality }
+                : {}),
             ...(isActive ? { source: active.source } : {}),
         };
     });

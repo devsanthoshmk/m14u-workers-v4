@@ -73,13 +73,13 @@ export function NowPlayingPage() {
     const playbackTrackId = usePlayerStore(s => s.playbackTrackId) ?? currentSong?.id;
     const activeAudioQuality = usePlayerStore(s => s.activeAudioQuality);
     const activeAudioFormat = usePlayerStore(s => s.activeAudioFormat);
-    const audioQuality = useUIStore(s => s.audioQuality);
+    const audioQualityAutoFallback = usePlayerStore(s => s.audioQualityAutoFallback);
     const isSaavn = isJioSaavnTrack(playbackTrackId);
     const provider = isSaavn
         ? (isAndroid() || currentSong?.id !== playbackTrackId ? 'JioSaavn Fallback' : 'JioSaavn')
         : OPEN_AUDIO_PREFIX_RE.test(playbackTrackId ?? '') ? 'Open Audio' : 'YouTube';
     const format = isSaavn ? 'AAC' : activeAudioFormat?.encoding || activeAudioFormat?.type;
-    const qualityLabel = isSaavn ? audioQualityLabel(activeAudioQuality ?? audioQuality) : format;
+    const qualityLabel = isSaavn ? activeAudioQuality && audioQualityLabel(activeAudioQuality) : format;
     const streamLabel = qualityLabel ? `${provider} · ${qualityLabel}` : provider;
     const isPlaying = usePlayerStore(s => s.isPlaying);
     const currentTime = usePlayerStore(s => s.currentTime);
@@ -1077,12 +1077,10 @@ export function NowPlayingPage() {
                                 </div>
                             )}
                             {isSaavn && (
-                                <>
-                                    <AudioQualitySelect />
-                                    {activeAudioQuality === 'auto' && audioQuality !== 'auto' && (
-                                        <p className="text-muted-foreground">Playing in Auto. The requested quality could not be loaded.</p>
-                                    )}
-                                </>
+                                <AudioQualitySelect
+                                    activeQuality={activeAudioQuality}
+                                    autoFallback={audioQualityAutoFallback}
+                                />
                             )}
                             <div className="flex justify-between py-1 border-b border-border">
                                 <span className="text-muted-foreground">Duration</span>

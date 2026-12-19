@@ -55,7 +55,7 @@ Clients can pin a bitrate across all three JioSaavn origins and resume by playba
 
 See [Android](CAPACITOR.md) for the bridge and service, and [setup](SETUP.md) for build and hosting configuration. The [Invidious provider review](research/invidious-provider-review.md) describes a retired playback path.
 
-Settings and Now Playing share the persisted `uiStore.audioQuality` preference. Playback composition forwards changes to the player store. For JioSaavn, the store reloads the same queue occurrence, seeks to the saved playback time, and restores the play or pause state. The browser tries the existing origins at the requested bitrate before trying Auto. Now Playing displays Auto when the browser loads that fallback.
+Settings and Now Playing share the persisted `uiStore.audioQuality` preference. Playback composition forwards changes to the player store. For JioSaavn, the store reloads the same queue occurrence, seeks to the saved playback time, and restores the play or pause state. The browser tries the existing origins at the requested bitrate before trying Auto. Now Playing shows the effective selection for the browser and Android. The Android bridge takes it from the opened source in the current native snapshot. The track details show an Auto fallback notice when an explicit bitrate is requested and playback uses Auto fallback. The selector still shows the saved preference.
 
 ## Android playback v2 architecture and contracts
 

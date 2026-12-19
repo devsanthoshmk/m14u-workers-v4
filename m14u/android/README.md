@@ -24,6 +24,8 @@ The activity fits the WebView container within visible system bars, cutouts, and
 - **Native v2 (`abiVersion: 2`, `m14u-resolve://track/<queueId>`):** `PlaybackService` checks `PlaybackSourceRegistry` for a primed `source`; when missing or expired, `jiosaavn` items resolve directly via `resolveJioSaavnAndOpen` against `BuildConfig.JIOSAAVN_AUDIO_ORIGIN` with `BuildConfig.JIOSAAVN_AUDIO_FALLBACK_ORIGIN` fallback on `IOException`, and YouTube items resolve via `ResolverEngine` + `ResolverBundleRepository` (foreground and background).
 - When the device lacks sandbox support or the APK lacks headless configuration, the WebView passes foreground-resolved sources to the same v2 queue. See [NewPipe removal and older Android](../../docs/CAPACITOR.md#newpipe-removal-and-older-android).
 
+Native state snapshots include the effective JioSaavn quality and Auto fallback status once Media3 opens the source. See the [Android bridge guide](../../docs/CAPACITOR.md#foreground-js-extraction-and-native-bridge).
+
 ## Canonical docs
 
 - [Android guide](../../docs/CAPACITOR.md) — builds, local debug lane, offline isolation, release signing, and device checks.

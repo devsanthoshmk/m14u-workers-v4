@@ -91,6 +91,7 @@ interface PlayerStore {
     applyAudioQuality: (quality: AudioQuality) => Promise<void>;
     playbackTrackId: string | null;
     activeAudioQuality: AudioQuality | null;
+    audioQualityAutoFallback: boolean;
     activeAudioFormat: AudioStream | null;
     retryPlayback: () => Promise<void>;
     sleepTimer: Omit<typeof idleTimer, 'preset'> & { preset: SleepPreset | null };
@@ -402,6 +403,7 @@ export const usePlayerStore = create<PlayerStore>()(
 
                 playbackTrackId: null,
                 activeAudioQuality: null,
+                audioQualityAutoFallback: false,
                 activeAudioFormat: null,
 
                 // === Playback Actions ===
@@ -459,6 +461,7 @@ export const usePlayerStore = create<PlayerStore>()(
                         currentSong: song,
                         playbackTrackId: effectiveTrackId,
                         activeAudioQuality: null,
+                        audioQualityAutoFallback: false,
                         activeAudioFormat: null,
                         isBuffering: true,
                         bufferingSince: Date.now(),
@@ -601,6 +604,7 @@ export const usePlayerStore = create<PlayerStore>()(
                         set({ 
                             streamData: data,
                             activeAudioQuality: saavn ? (baseCandidates.includes(loadedUrl) ? quality ?? 'auto' : 'auto') : null,
+                            audioQualityAutoFallback: Boolean(quality && !baseCandidates.includes(loadedUrl)),
                             activeAudioFormat: data.adaptiveFormats.find(format => format.url === loadedUrl) ?? null,
                             isBuffering: false,
                             status: '' 
@@ -899,6 +903,7 @@ export const usePlayerStore = create<PlayerStore>()(
                         currentSong: null,
                         playbackTrackId: null,
                         activeAudioQuality: null,
+                        audioQualityAutoFallback: false,
                         activeAudioFormat: null,
                         isPlaying: false,
                         isBuffering: false,

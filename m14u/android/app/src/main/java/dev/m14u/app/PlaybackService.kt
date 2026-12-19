@@ -501,6 +501,7 @@ class PlaybackService : MediaSessionService() {
                             preResolvedSource.responseHeaders,
                         )
                     }
+                    registry.recordOpenedSaavnSource(target, effectivePreUrl, dataSpec.position)
                     return length
                 } catch (e: IOException) {
                     closeQuietly(preResolvedSource)
@@ -524,9 +525,7 @@ class PlaybackService : MediaSessionService() {
             if (resolverKey?.provider == "jiosaavn") {
                 return resolveJioSaavnAndOpen(
                     originalSpec = dataSpec,
-                    trackId = resolverKey.trackId,
-                    queueId = target.queueId,
-                    generation = target.generation,
+                    target = target,
                     excludeUrl = failedPreResolvedUrl,
                 )
             }
@@ -546,11 +545,12 @@ class PlaybackService : MediaSessionService() {
 
         private fun resolveJioSaavnAndOpen(
             originalSpec: DataSpec,
-            trackId: String,
-            queueId: String,
-            generation: Long?,
+            target: PlaybackResolutionTarget,
             excludeUrl: String? = null,
         ): Long {
+            val trackId = requireNotNull(target.resolverKey).trackId
+            val queueId = target.queueId
+            val generation = target.generation
             val streamUrls = sessionTracker.candidateUrlsForOpen(
                 queueId = queueId,
                 generation = generation,
@@ -597,6 +597,7 @@ class PlaybackService : MediaSessionService() {
                             ?: streamUrl
                         sessionTracker.pinUrl(queueId, generation, pinTarget, targetSource.responseHeaders)
                     }
+                    registry.recordOpenedSaavnSource(target, streamUrl, originalSpec.position)
                     registry.cacheNativeResolvedSource(
                         queueId = queueId,
                         generation = generation,

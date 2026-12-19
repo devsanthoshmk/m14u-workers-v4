@@ -84,7 +84,8 @@ class NativePlaybackPlugin : Plugin() {
     }
 
     private fun snapshot(player: Player) = JSObject().apply {
-        put("queueId", player.currentMediaItem?.mediaId ?: "")
+        val queueId = player.currentMediaItem?.mediaId.orEmpty()
+        put("queueId", queueId)
         put("position", player.currentPosition.coerceAtLeast(0) / 1000.0)
         put("duration", if (player.duration == C.TIME_UNSET) 0.0 else player.duration / 1000.0)
         put("playing", player.isPlaying)
@@ -102,7 +103,12 @@ class NativePlaybackPlugin : Plugin() {
                 "Could not play this stream (${it.errorCodeName})"
             }
         } ?: "")
-        registry.currentGeneration()?.let { put("generation", it) }
+        val (generation, audioQuality) = registry.snapshotAudioQuality(queueId)
+        generation?.let { put("generation", it) }
+        audioQuality?.let {
+            put("activeAudioQuality", it.quality)
+            put("audioQualityAutoFallback", it.autoFallback)
+        }
     }
 
     private fun publish() {
@@ -137,6 +143,9 @@ class NativePlaybackPlugin : Plugin() {
                 queueId = queueId,
                 resolverKey = resolverKey,
                 source = parseTrackSourceStrict(row, "source"),
+                requestedAudioQuality = row.optString("requestedAudioQuality").takeIf {
+                    resolverKey.provider == "jiosaavn" && it in PlaybackSourceRegistry.EXPLICIT_AUDIO_QUALITIES
+                },
             ))
 
             val artwork = row.optJSONArray("artwork") ?: JSONArray()
