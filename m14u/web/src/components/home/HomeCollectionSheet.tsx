@@ -138,6 +138,11 @@ function HomeCollectionSheetBody({
         providerRef && (providerRef.kind === 'album' || providerRef.kind === 'playlist' || providerRef.kind === 'song')
             ? providerRef
             : null;
+    const errorShownInMainState =
+        selection.status === 'error' ||
+        selection.status === 'unsupported' ||
+        (selection.status === 'ready' && !selection.gallery && selection.tracks.length === 0 && Boolean(selection.error));
+    const bannerError = errorShownInMainState ? null : selection.error;
 
     const showError = (err: MusicError | string) => {
         setFeedback({
@@ -332,25 +337,10 @@ function HomeCollectionSheetBody({
                         Back
                     </button>
                 )}
-                {savedRef && (selection.status === 'ready' || collectionSaved) && (
-                    <button type="button" aria-pressed={collectionSaved}
-                        disabled={savingCollection || savedLibrary.status !== 'ready'}
-                        onClick={() => {
-                            setSavingCollection(true);
-                            void appSavedLibrary.setSaved(savedRef, !collectionSaved).then(result => {
-                                if (!result.ok) showError(result.error);
-                                else setFeedback({ kind: 'success', text: collectionSaved ? 'Removed from your library.' : 'Saved to your library.' });
-                            }).catch(() => showError('Could not update saved music. Try again.')).finally(() => setSavingCollection(false));
-                        }}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-surface px-3.5 text-xs font-semibold text-foreground hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60">
-                        {savingCollection ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : collectionSaved ? <Check className="size-3.5 text-primary" aria-hidden="true" /> : <Plus className="size-3.5" aria-hidden="true" />}
-                        {collectionSaved ? 'Remove from library' : 'Save to library'}
-                    </button>
-                )}
                 {/* Action Bar */}
-                {selection.status === 'ready' && (
+                {(selection.status === 'ready' || (savedRef && collectionSaved)) && (
                     <div className="flex flex-wrap items-center gap-2">
-                        {selection.tracks.length > 0 && (
+                        {selection.status === 'ready' && selection.tracks.length > 0 && (
                             <button
                                 type="button"
                                 disabled={startingPlay || !canPlayLoaded}
@@ -366,13 +356,7 @@ function HomeCollectionSheetBody({
                             </button>
                         )}
 
-                        {!canPlayLoaded && (
-                            <p className="text-xs text-muted-foreground">
-                                {hasUnavailableYouTube ? 'YouTube playback is available on the Android app.' : 'Some tracks are unavailable on this device or catalog.'}
-                            </p>
-                        )}
-
-                        {collectionImportSource && (
+                        {selection.status === 'ready' && collectionImportSource && (
                             <button
                                 type="button"
                                 onClick={toggleCollectionImport}
@@ -384,7 +368,23 @@ function HomeCollectionSheetBody({
                             </button>
                         )}
 
-                        {isLocal && !editingName && (
+                        {savedRef && (selection.status === 'ready' || collectionSaved) && (
+                            <button type="button" aria-pressed={collectionSaved}
+                                disabled={savingCollection || savedLibrary.status !== 'ready'}
+                                onClick={() => {
+                                    setSavingCollection(true);
+                                    void appSavedLibrary.setSaved(savedRef, !collectionSaved).then(result => {
+                                        if (!result.ok) showError(result.error);
+                                        else setFeedback({ kind: 'success', text: collectionSaved ? 'Removed from your library.' : 'Saved to your library.' });
+                                    }).catch(() => showError('Could not update saved music. Try again.')).finally(() => setSavingCollection(false));
+                                }}
+                                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-surface px-3.5 text-xs sm:text-[13px] font-semibold text-foreground hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60">
+                                {savingCollection ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : collectionSaved ? <Check className="size-3.5 text-primary" aria-hidden="true" /> : <Plus className="size-3.5" aria-hidden="true" />}
+                                {collectionSaved ? 'Remove from library' : 'Save to library'}
+                            </button>
+                        )}
+
+                        {selection.status === 'ready' && isLocal && !editingName && (
                             <button
                                 type="button"
                                 onClick={() => {
@@ -396,6 +396,12 @@ function HomeCollectionSheetBody({
                                 <Pencil className="size-3.5" aria-hidden="true" />
                                 <span>Rename</span>
                             </button>
+                        )}
+
+                        {selection.status === 'ready' && !canPlayLoaded && (
+                            <p className="w-full text-xs text-muted-foreground">
+                                {hasUnavailableYouTube ? 'YouTube playback is available on the Android app.' : 'Some tracks are unavailable on this device or catalog.'}
+                            </p>
                         )}
                     </div>
                 )}
@@ -418,7 +424,7 @@ function HomeCollectionSheetBody({
                 )}
 
                 {/* Feedback / Action Error */}
-                {(feedback || selection.error) && (
+                {(feedback || bannerError) && (
                     <div
                         role="status"
                         className={cn(
@@ -436,7 +442,7 @@ function HomeCollectionSheetBody({
                             aria-hidden="true"
                         />
                         <div className="min-w-0 flex-1 space-y-1">
-                            <p>{feedback?.text ?? selection.error?.message}</p>
+                            <p>{feedback?.text ?? bannerError?.message}</p>
                             {feedback?.kind === 'success' && showImportPanel === false && feedback.playlistId && !isLocal && (
                                 <button
                                     type="button"

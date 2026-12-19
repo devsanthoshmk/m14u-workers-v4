@@ -1,21 +1,80 @@
-import { useCallback, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { ChevronLeft, ChevronRight, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { refKey, type PresentedEntity, type Result, type UserPlaylist } from '@/services/music';
 import type { HomeCategory, HomeCategoryItem } from '@/services/music/homeCategorySearch';
 import type { HomeMix, HomeSectionKey } from '@/services/music/homeCollections';
-import { CollectionArtwork } from './CollectionArtwork';
+import { computeShelfScrollState, type ShelfScrollState } from '@/pages/quickPicksLayout';
+import { ArtworkPendingPlaceholder, CollectionArtwork } from './CollectionArtwork';
 import { useObservePendingCover } from './useObservePendingCover';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+const EMPTY_SHELF_SCROLL_STATE: ShelfScrollState = {
+    hasOverflow: false,
+    canPrev: false,
+    canNext: false,
+};
+
+function useShelfScroll(
+    scrollRef: RefObject<HTMLDivElement | null>,
+    enabled: boolean,
+    depKey: string | number,
+): ShelfScrollState {
+    const [scrollState, setScrollState] = useState<ShelfScrollState>(EMPTY_SHELF_SCROLL_STATE);
+
+    useIsomorphicLayoutEffect(() => {
+        const el = scrollRef.current;
+        if (!enabled || !el) {
+            setScrollState((prev) =>
+                prev.hasOverflow || prev.canPrev || prev.canNext ? EMPTY_SHELF_SCROLL_STATE : prev,
+            );
+            return;
+        }
+
+        const updateScroll = () => {
+            const next = computeShelfScrollState(el.scrollLeft, el.clientWidth, el.scrollWidth);
+            setScrollState((prev) => (
+                prev.hasOverflow === next.hasOverflow
+                && prev.canPrev === next.canPrev
+                && prev.canNext === next.canNext
+                    ? prev
+                    : next
+            ));
+        };
+
+        updateScroll();
+        el.addEventListener('scroll', updateScroll, { passive: true });
+        if (typeof ResizeObserver === 'undefined') {
+            window.addEventListener('resize', updateScroll);
+            return () => {
+                el.removeEventListener('scroll', updateScroll);
+                window.removeEventListener('resize', updateScroll);
+            };
+        }
+        const observer = new ResizeObserver(updateScroll);
+        observer.observe(el);
+        return () => {
+            el.removeEventListener('scroll', updateScroll);
+            observer.disconnect();
+        };
+    }, [scrollRef, enabled, depKey]);
+
+    return scrollState;
+}
 
 export type LaneStatus = 'loading' | 'ready' | 'empty' | 'error' | 'unsupported';
 type ProviderCardSectionKey = Extract<HomeSectionKey, 'artists' | 'albums' | 'providerPlaylists' | 'charts'>;
 
 interface ShelfHeaderProps {
-    headingId: string;
-    title: string;
+    headingId?: string;
+    title: ReactNode;
+    titleText?: string;
     subtitle?: string;
+    subtitleClassName?: string;
     canScroll?: boolean;
+    scrollState?: ShelfScrollState;
     onScrollLeft: () => void;
     onScrollRight: () => void;
     rightAction?: ReactNode;
@@ -24,12 +83,20 @@ interface ShelfHeaderProps {
 export function ShelfHeader({
     headingId,
     title,
+    titleText,
     subtitle,
+    subtitleClassName,
     canScroll = true,
+    scrollState,
     onScrollLeft,
     onScrollRight,
     rightAction,
 }: ShelfHeaderProps) {
+    const showArrows = scrollState ? scrollState.hasOverflow : canScroll;
+    const canPrev = scrollState ? scrollState.canPrev : true;
+    const canNext = scrollState ? scrollState.canNext : true;
+    const arrowLabelTarget = titleText ?? (typeof title === 'string' ? title : 'shelf');
+
     return (
         <div className="flex items-start justify-between gap-2 sm:gap-3">
             <div className="min-w-0">
@@ -40,20 +107,21 @@ export function ShelfHeader({
                     {title}
                 </h2>
                 {subtitle && (
-                    <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{subtitle}</p>
+                    <p className={cn('text-xs text-muted-foreground mt-0.5 line-clamp-2', subtitleClassName)}>{subtitle}</p>
                 )}
             </div>
 
             <div className="flex shrink-0 items-center gap-2 pt-0.5">
-                {canScroll && (
+                {showArrows && (
                     <div className="hidden md:flex items-center gap-1.5">
                         <Button
                             type="button"
                             variant="outline"
                             size="icon"
+                            disabled={!canPrev}
                             onClick={onScrollLeft}
-                            aria-label={`Scroll ${title} left`}
-                            className="size-[30px] rounded-full text-secondary-foreground shadow-none"
+                            aria-label={`Scroll ${arrowLabelTarget} left`}
+                            className="size-[30px] rounded-full text-secondary-foreground shadow-none disabled:opacity-35"
                         >
                             <ChevronLeft className="size-4" aria-hidden="true" />
                         </Button>
@@ -61,9 +129,10 @@ export function ShelfHeader({
                             type="button"
                             variant="outline"
                             size="icon"
+                            disabled={!canNext}
                             onClick={onScrollRight}
-                            aria-label={`Scroll ${title} right`}
-                            className="size-[30px] rounded-full text-secondary-foreground shadow-none"
+                            aria-label={`Scroll ${arrowLabelTarget} right`}
+                            className="size-[30px] rounded-full text-secondary-foreground shadow-none disabled:opacity-35"
                         >
                             <ChevronRight className="size-4" aria-hidden="true" />
                         </Button>
@@ -72,6 +141,80 @@ export function ShelfHeader({
                 {rightAction}
             </div>
         </div>
+    );
+}
+
+export function ShelfCarousel({
+    headingId,
+    sectionAriaLabel,
+    title,
+    titleText,
+    subtitle,
+    rightAction,
+    hasScrollableContent,
+    scrollDepKey,
+    scrollStep = 360,
+    regionAriaLabel,
+    regionAriaLabelledBy,
+    scrollClassName,
+    scrollTabIndex,
+    fallback,
+    children,
+}: {
+    headingId?: string;
+    sectionAriaLabel?: string;
+    title: ReactNode;
+    titleText: string;
+    subtitle?: string;
+    rightAction?: ReactNode;
+    hasScrollableContent: boolean;
+    scrollDepKey: string | number;
+    scrollStep?: number;
+    regionAriaLabel?: string;
+    regionAriaLabelledBy?: string;
+    scrollClassName: string;
+    scrollTabIndex?: number;
+    fallback?: ReactNode;
+    children?: ReactNode;
+}) {
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const scrollState = useShelfScroll(scrollRef, hasScrollableContent, scrollDepKey);
+
+    const scrollByDir = (dir: -1 | 1) => {
+        scrollRef.current?.scrollBy({ left: dir * scrollStep, behavior: 'smooth' });
+    };
+
+    return (
+        <section
+            aria-labelledby={sectionAriaLabel ? undefined : headingId}
+            aria-label={sectionAriaLabel}
+            className="space-y-3"
+        >
+            <ShelfHeader
+                headingId={headingId}
+                title={title}
+                titleText={titleText}
+                subtitle={subtitle}
+                scrollState={scrollState}
+                onScrollLeft={() => scrollByDir(-1)}
+                onScrollRight={() => scrollByDir(1)}
+                rightAction={rightAction}
+            />
+            {hasScrollableContent ? (
+                <div
+                    ref={scrollRef}
+                    tabIndex={scrollTabIndex}
+                    role="region"
+                    aria-label={regionAriaLabel}
+                    aria-labelledby={regionAriaLabel ? undefined : regionAriaLabelledBy ?? headingId}
+                    className={scrollClassName}
+                >
+                    {children}
+                </div>
+            ) : (
+                fallback ?? null
+            )}
+        </section>
     );
 }
 
@@ -160,6 +303,7 @@ export function ProviderCollectionShelf({
     onHydrateCover?: (item: PresentedEntity<'album'> | PresentedEntity<'playlist'>) => void;
 }) {
     const scrollRef = useRef<HTMLDivElement>(null);
+    const scrollState = useShelfScroll(scrollRef, status === 'ready' && items.length > 0, items.length);
 
     if (status === 'unsupported') return null;
     if (status === 'empty' && items.length === 0) return null;
@@ -174,7 +318,7 @@ export function ProviderCollectionShelf({
                 headingId={headingId}
                 title={title}
                 subtitle={subtitle}
-                canScroll={status === 'ready' && items.length > 0}
+                scrollState={scrollState}
                 onScrollLeft={() => scrollByDir(-1)}
                 onScrollRight={() => scrollByDir(1)}
             />
@@ -183,9 +327,10 @@ export function ProviderCollectionShelf({
                 <div className="flex gap-3 md:gap-4 overflow-hidden">
                     {Array.from({ length: 6 }).map((_, i) => (
                         <div key={i} className="w-[136px] sm:w-[156px] lg:w-[172px] shrink-0 space-y-2 animate-pulse">
-                            <div
+                            <ArtworkPendingPlaceholder
+                                shape={shape}
                                 className={cn(
-                                    'aspect-square w-full bg-surface',
+                                    'aspect-square w-full border border-border/60',
                                     shape === 'round' ? 'rounded-full' : 'rounded-[14px]',
                                 )}
                             />
@@ -244,6 +389,7 @@ export function UserPlaylistsShelf({
     onCreatePlaylist: (name: string) => Promise<Result<UserPlaylist>>;
 }) {
     const scrollRef = useRef<HTMLDivElement>(null);
+    const scrollState = useShelfScroll(scrollRef, status === 'ready' && playlists.length > 0, playlists.length);
     const [showCreateForm, setShowCreateForm] = useState(false);
     const [nameDraft, setNameDraft] = useState('');
     const [creating, setCreating] = useState(false);
@@ -282,7 +428,7 @@ export function UserPlaylistsShelf({
                 headingId="heading-your-playlists"
                 title="Your playlists"
                 subtitle="Saved locally on this device — create playlists and import collections"
-                canScroll={playlists.length > 0}
+                scrollState={scrollState}
                 onScrollLeft={() => scrollByDir(-1)}
                 onScrollRight={() => scrollByDir(1)}
                 rightAction={
@@ -341,7 +487,7 @@ export function UserPlaylistsShelf({
                 <div className="flex gap-3 md:gap-4 overflow-hidden">
                     {Array.from({ length: 4 }).map((_, i) => (
                         <div key={i} className="w-[136px] sm:w-[156px] lg:w-[172px] shrink-0 space-y-2 animate-pulse">
-                            <div className="aspect-square w-full rounded-[14px] bg-surface" />
+                            <ArtworkPendingPlaceholder className="aspect-square w-full rounded-[14px] border border-border/60" />
                             <div className="h-3.5 w-3/4 rounded bg-surface" />
                             <div className="h-3 w-1/2 rounded bg-surface" />
                         </div>
@@ -360,18 +506,10 @@ export function UserPlaylistsShelf({
                     </button>
                 </div>
             ) : playlists.length === 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-surface/50 px-4 py-4">
+                <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-surface/50 px-4 py-4">
                     <p className="text-xs sm:text-sm text-secondary-foreground">
                         No playlists saved yet. Create a playlist or import songs from any album or featured playlist.
                     </p>
-                    <button
-                        type="button"
-                        onClick={() => setShowCreateForm(true)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors"
-                    >
-                        <Plus className="size-3.5" aria-hidden="true" />
-                        <span>Create playlist</span>
-                    </button>
                 </div>
             ) : (
                 <div
@@ -430,6 +568,7 @@ export function GeneratedMixesShelf({
     onSelectMix: (id: string) => void;
 }) {
     const scrollRef = useRef<HTMLDivElement>(null);
+    const scrollState = useShelfScroll(scrollRef, status === 'ready' && mixes.length > 0, mixes.length);
 
     if (status === 'unsupported') return null;
     if ((status === 'empty' || status === 'ready') && mixes.length === 0) return null;
@@ -444,7 +583,7 @@ export function GeneratedMixesShelf({
                 headingId="heading-your-mixes"
                 title="Recent listens mix"
                 subtitle="Generated automatically from your recent listening history"
-                canScroll={status === 'ready' && mixes.length > 0}
+                scrollState={scrollState}
                 onScrollLeft={() => scrollByDir(-1)}
                 onScrollRight={() => scrollByDir(1)}
             />
@@ -453,7 +592,7 @@ export function GeneratedMixesShelf({
                 <div className="flex gap-3 md:gap-4 overflow-hidden">
                     {Array.from({ length: 4 }).map((_, i) => (
                         <div key={i} className="w-[136px] sm:w-[156px] lg:w-[172px] shrink-0 space-y-2 animate-pulse">
-                            <div className="aspect-square w-full rounded-[14px] bg-surface" />
+                            <ArtworkPendingPlaceholder className="aspect-square w-full rounded-[14px] border border-border/60" />
                             <div className="h-3.5 w-3/4 rounded bg-surface" />
                             <div className="h-3 w-1/2 rounded bg-surface" />
                         </div>
@@ -540,9 +679,6 @@ export function BrowseCategoriesShelf({
     const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
 
     const nonEmptyCategories = categories.filter((category) => category.items.length > 0);
-    if (status === 'unsupported') return null;
-    if ((status === 'empty' || status === 'ready') && nonEmptyCategories.length === 0) return null;
-
     const activeCategory =
         selectedCategoryId === 'all'
             ? null
@@ -555,6 +691,15 @@ export function BrowseCategoriesShelf({
             return arr.findIndex((other) => refKey(other.entity.ref) === key) === idx;
         }).slice(0, 16);
 
+    const scrollState = useShelfScroll(
+        scrollRef,
+        status === 'ready' && visibleItems.length > 0,
+        `${selectedCategoryId}:${visibleItems.length}`,
+    );
+
+    if (status === 'unsupported') return null;
+    if ((status === 'empty' || status === 'ready') && nonEmptyCategories.length === 0) return null;
+
     const scrollByDir = (dir: -1 | 1) => {
         scrollRef.current?.scrollBy({ left: dir * 420, behavior: 'smooth' });
     };
@@ -565,7 +710,7 @@ export function BrowseCategoriesShelf({
                 headingId={headingId}
                 title={title}
                 subtitle={subtitle}
-                canScroll={status === 'ready' && visibleItems.length > 0}
+                scrollState={scrollState}
                 onScrollLeft={() => scrollByDir(-1)}
                 onScrollRight={() => scrollByDir(1)}
             />
@@ -617,7 +762,7 @@ export function BrowseCategoriesShelf({
                 <div className="flex gap-3 md:gap-4 overflow-hidden">
                     {Array.from({ length: 5 }).map((_, i) => (
                         <div key={i} className="w-[136px] sm:w-[156px] lg:w-[172px] shrink-0 space-y-2 animate-pulse">
-                            <div className="aspect-square w-full rounded-[14px] bg-surface" />
+                            <ArtworkPendingPlaceholder className="aspect-square w-full rounded-[14px] border border-border/60" />
                             <div className="h-3.5 w-4/5 rounded bg-surface" />
                             <div className="h-3 w-1/2 rounded bg-surface" />
                         </div>

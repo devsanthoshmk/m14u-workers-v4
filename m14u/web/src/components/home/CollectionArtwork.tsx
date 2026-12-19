@@ -12,6 +12,49 @@ interface CollectionArtworkProps {
     className?: string;
 }
 
+/**
+ * Subtle shimmer gradient + faint music-note glyph for pending/loading artwork slots.
+ * Distinct from `data-artwork-fallback="m14u-mark"` and avoids `lucide-music` classes.
+ */
+export function ArtworkPendingPlaceholder({
+    shape = 'square',
+    slotState,
+    className,
+    iconClassName = 'size-1/3 max-h-7 max-w-7',
+}: {
+    shape?: 'round' | 'square';
+    slotState?: 'pending';
+    className?: string;
+    iconClassName?: string;
+}) {
+    return (
+        <div
+            aria-hidden="true"
+            data-slot-state={slotState}
+            className={cn(
+                'grid place-items-center overflow-hidden bg-gradient-to-br from-surface via-card/70 to-surface animate-pulse',
+                shape === 'round' ? 'rounded-full' : '',
+                className,
+            )}
+        >
+            <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={cn('text-muted-foreground/35', iconClassName)}
+            >
+                <path d="M9 18V5l12-2v13" />
+                <circle cx="6" cy="18" r="3" />
+                <circle cx="18" cy="16" r="3" />
+            </svg>
+        </div>
+    );
+}
+
 function ImageWithFallback({
     src,
     seed,
@@ -89,7 +132,13 @@ function CollageSlotTile({
     }
 
     if (slot.state === 'pending') {
-        return <div aria-hidden="true" data-slot-state="pending" className="size-full bg-surface animate-pulse" />;
+        return (
+            <ArtworkPendingPlaceholder
+                slotState="pending"
+                className="size-full"
+                iconClassName="size-1/2 max-h-5 max-w-5"
+            />
+        );
     }
 
     return (
@@ -118,10 +167,10 @@ export function CollectionArtwork({
 
     if (!cover) {
         return (
-            <div
-                aria-hidden="true"
+            <ArtworkPendingPlaceholder
+                shape={isRound ? 'round' : 'square'}
                 className={cn(
-                    'size-full bg-surface animate-pulse',
+                    'size-full border border-border/60',
                     isRound ? 'rounded-full' : 'rounded-[14px]',
                     className,
                 )}

@@ -92,11 +92,11 @@ export function PlayerBar() {
                     onValueCommit={handleValueCommit}
                 >
                     <Slider.Track className="relative h-[3px] can-hover:group-hover:h-[5px] touch-only:h-[4px] transition-all w-full bg-[var(--progress-track)]">
-                        <Slider.Range className="absolute h-full bg-[var(--progress-accent)]" />
+                        <Slider.Range className="absolute h-full bg-primary" />
                     </Slider.Track>
                     <Slider.Thumb
                         aria-label="Current progress"
-                        className="block h-3.5 w-3.5 rounded-full bg-card border-2 border-[var(--progress-accent)] opacity-100 can-hover:opacity-0 can-hover:group-hover:opacity-100 touch-only:opacity-100 transition-opacity shadow-sm focus-visible:opacity-100 focus:opacity-100 focus:outline-none"
+                        className="block h-3.5 w-3.5 rounded-full bg-card border-2 border-primary opacity-100 can-hover:opacity-0 can-hover:group-hover:opacity-100 touch-only:opacity-100 transition-opacity shadow-sm focus-visible:opacity-100 focus:opacity-100 focus:outline-none"
                     />
                 </Slider.Root>
             </div>
@@ -104,7 +104,7 @@ export function PlayerBar() {
             {/* Micro progress line along top inside edge on mobile */}
             <div className="md:hidden mx-3.5 mt-1 h-[2.5px] rounded-full bg-[var(--progress-track)] overflow-hidden">
                 <div
-                    className="h-full bg-[var(--progress-accent)] transition-all duration-150"
+                    className="h-full bg-primary transition-all duration-150"
                     style={{ width: `${progressPercent}%` }}
                 />
             </div>
@@ -164,7 +164,7 @@ export function PlayerBar() {
                         aria-pressed={isFavorite}
                         className="hidden md:inline-flex shrink-0 rounded-full"
                     >
-                        <Heart className={cn('size-4', isFavorite && 'fill-[var(--progress-accent)] text-[var(--progress-accent)]')} aria-hidden="true" />
+                        <Heart className={cn('size-4', isFavorite && 'fill-primary text-primary')} aria-hidden="true" />
                     </Button>
                 </div>
 
@@ -190,7 +190,7 @@ export function PlayerBar() {
                         aria-pressed={isFavorite}
                         className="rounded-full active:scale-95"
                     >
-                        <Heart className={cn('size-[18px]', isFavorite && 'fill-[var(--progress-accent)] text-[var(--progress-accent)]')} aria-hidden="true" />
+                        <Heart className={cn('size-[18px]', isFavorite && 'fill-primary text-primary')} aria-hidden="true" />
                     </Button>
 
                     <Button
@@ -257,7 +257,7 @@ export function PlayerBar() {
                     >
                         <ListMusic className="size-4" aria-hidden="true" />
                         {queue.length > 0 && (
-                            <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-[var(--progress-accent)]" />
+                            <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary" />
                         )}
                     </Button>
 

@@ -26,7 +26,10 @@ export function HelpDialog() {
 
     useEffect(() => {
         const element = ref.current;
-        if (isOpen && element && !element.open) element.showModal();
+        if (isOpen && element && !element.open) {
+            element.showModal();
+            element.focus({ preventScroll: true });
+        }
         if (!isOpen && element?.open) element.close();
     }, [isOpen]);
 
@@ -35,6 +38,7 @@ export function HelpDialog() {
     return (
         <dialog
             ref={ref}
+            tabIndex={-1}
             onCancel={(event) => {
                 event.preventDefault();
                 setOpen(false);
@@ -43,7 +47,7 @@ export function HelpDialog() {
                 if (event.target === ref.current) setOpen(false);
             }}
             aria-labelledby="help-dialog-title"
-            className="mx-auto mt-6 mb-auto sm:mt-[min(14dvh,6rem)] max-h-[calc(100dvh-3rem)] w-[calc(100%-1.5rem)] max-w-md overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-card p-5 text-foreground shadow-[0_14px_34px_rgba(20,25,35,0.14)] backdrop:bg-[#141923]/45"
+            className="mx-auto mt-6 mb-auto sm:mt-[min(14dvh,6rem)] max-h-[calc(100dvh-3rem)] w-[calc(100%-1.5rem)] max-w-md overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-card p-5 text-foreground shadow-[0_14px_34px_rgba(20,25,35,0.14)] backdrop:bg-[#141923]/45 focus:outline-none"
         >
             <div className="flex items-center justify-between gap-3 pb-3 border-b border-border">
                 <h2 id="help-dialog-title" className="font-heading text-lg font-bold tracking-tight">

@@ -33,10 +33,14 @@ import { normalizeMusicLanguages } from '@/lib/utils/musicLanguage';
 import { useHomeRevealToken, useHomeScrollReadiness } from '@/lib/utils/routeScrollState';
 import { useHomeCollections } from '@/hooks/useHomeCollections';
 import {
+    ArtworkPendingPlaceholder,
+} from '@/components/home/CollectionArtwork';
+import {
     BrowseCategoriesShelf,
     GeneratedMixesShelf,
     ProviderCollectionShelf,
     ProviderEntityCard,
+    ShelfCarousel,
     UserPlaylistsShelf,
 } from '@/components/home/CollectionShelves';
 import { HomeCollectionSheet } from '@/components/home/HomeCollectionSheet';
@@ -548,11 +552,29 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
         [recent, matchesHomeFilters],
     );
 
+    const openAudioPartition = useMemo(() => {
+        const unique: TrackItem[] = [];
+        const seen = new Set<string>();
+        for (const track of openAudioTracks) {
+            if (!track.id || seen.has(track.id)) continue;
+            seen.add(track.id);
+            unique.push(track);
+        }
+        if (unique.length < 2) {
+            return { forYou: unique, quickPicks: unique };
+        }
+        const split = Math.min(8, Math.floor(unique.length / 2));
+        return {
+            forYou: unique.slice(0, split),
+            quickPicks: unique.slice(split),
+        };
+    }, [openAudioTracks]);
+
     const rawForYouTracks = useMemo(() => {
         if (native) return androidData.tracks;
-        if (provider === 'open-audio') return openAudioTracks;
+        if (provider === 'open-audio') return openAudioPartition.forYou;
         return jioSaavnForYou.tracks.length > 0 ? jioSaavnForYou.tracks : globalTopTracks;
-    }, [native, provider, androidData.tracks, openAudioTracks, jioSaavnForYou.tracks, globalTopTracks]);
+    }, [native, provider, androidData.tracks, openAudioPartition.forYou, jioSaavnForYou.tracks, globalTopTracks]);
 
     const filteredForYouTracks = useMemo(
         () => rawForYouTracks.filter(matchesHomeFilters),
@@ -561,9 +583,9 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
 
     const rawQuickPicks = useMemo(() => {
         if (native) return androidData.tracks;
-        if (provider === 'open-audio') return openAudioTracks;
+        if (provider === 'open-audio') return openAudioPartition.quickPicks;
         return globalTopTracks;
-    }, [native, provider, androidData.tracks, openAudioTracks, globalTopTracks]);
+    }, [native, provider, androidData.tracks, openAudioPartition.quickPicks, globalTopTracks]);
 
     const filteredQuickPicks = useMemo(
         () => rawQuickPicks.filter(matchesHomeFilters),
@@ -650,15 +672,10 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
         return parts.length > 0 ? parts.join(' · ') : 'Showing all home shelves';
     }, [native, provider, globalTopLanguageLabel, homeFilters]);
 
-    const forYouScrollRef = useRef<HTMLDivElement>(null);
     const quickPicksSectionRef = useRef<HTMLElement>(null);
     const quickPicksScrollRef = useRef<HTMLDivElement>(null);
     const [quickPicksContainerWidth, setQuickPicksContainerWidth] = useState(0);
     const [quickPicksScroll, setQuickPicksScroll] = useState<ShelfScrollState>(EMPTY_SHELF_SCROLL_STATE);
-
-    const scrollShelf = useCallback((ref: React.RefObject<HTMLDivElement | null>, dir: -1 | 1) => {
-        ref.current?.scrollBy({ left: dir * 360, behavior: 'smooth' });
-    }, []);
 
     const scrollQuickPicks = useCallback((dir: -1 | 1) => {
         const el = quickPicksScrollRef.current;
@@ -940,7 +957,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                         <span>{home.catalogKey === 'android-youtube' ? 'YouTube' : home.catalogKey === 'web-open-audio' ? 'Open Audio' : 'JioSaavn'}</span>
                     </button>
 
-                    {activeLanguagesLabel && (
+                    {(native || provider !== 'open-audio') && activeLanguagesLabel && (
                         <button
                             type="button"
                             onClick={openSettings}
@@ -1042,127 +1059,106 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
 
             {/* ─── 1. For You Shelf ─── */}
             {!hasFilterEmptyState && (isForYouLoading || isGeneralLoading || filteredForYouTracks.length > 0) && (
-                <section aria-labelledby="heading-for-you" className="space-y-3">
-                    <div className="flex items-start justify-between gap-2 sm:gap-3">
-                        <div className="min-w-0">
-                            <h2 id="heading-for-you" className="font-heading text-lg md:text-xl font-bold tracking-[-0.02em] leading-tight text-foreground flex items-center gap-2">
-                                {native && <Sparkles className="size-4 text-primary shrink-0" aria-hidden="true" />}
-                                <span>
-                                    {native
-                                        ? androidData.seed
-                                            ? 'Recommended for you'
-                                            : 'Music picks'
-                                        : 'For You'}
-                                </span>
-                            </h2>
-                            <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
+                <ShelfCarousel
+                    headingId="heading-for-you"
+                    title={
+                        <span className="flex items-center gap-2">
+                            {native && <Sparkles className="size-4 text-primary shrink-0" aria-hidden="true" />}
+                            <span>
                                 {native
                                     ? androidData.seed
-                                        ? `Inspired by “${androidData.seed.title}”`
-                                        : activeLanguagesLabel
-                                            ? `Picks for ${activeLanguagesLabel}`
-                                            : 'Picks from your active catalog'
-                                    : provider === 'open-audio'
-                                        ? 'Freely licensed open catalog from independent creators'
-                                        : jioSaavnForYou.seed
-                                            ? `Inspired by “${jioSaavnForYou.seed.title}”`
-                                            : activeLanguagesLabel
-                                                ? `Picks for ${activeLanguagesLabel}`
-                                                : 'Picks from JioSaavn'}
-                            </p>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0 pt-0.5">
-                            <div className="hidden md:flex items-center gap-1.5">
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="icon"
-                                    onClick={() => scrollShelf(forYouScrollRef, -1)}
-                                    aria-label="Scroll For You left"
-                                    className="size-[30px] rounded-full text-secondary-foreground shadow-none"
-                                >
-                                    <ChevronLeft className="size-4" aria-hidden="true" />
-                                </Button>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="icon"
-                                    onClick={() => scrollShelf(forYouScrollRef, 1)}
-                                    aria-label="Scroll For You right"
-                                    className="size-[30px] rounded-full text-secondary-foreground shadow-none"
-                                >
-                                    <ChevronRight className="size-4" aria-hidden="true" />
-                                </Button>
-                            </div>
-                            {filteredForYouTracks.length > 0 && (
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    onClick={() => handlePlayAll(filteredForYouTracks)}
-                                    className="h-8 gap-1.5 rounded-lg px-3 text-xs font-semibold shadow-xs"
-                                >
-                                    <Play className="size-3 translate-x-[0.5px]" fill="currentColor" aria-hidden="true" />
-                                    <span>Play all</span>
-                                </Button>
-                            )}
-                        </div>
-                    </div>
-
-                    {((native || provider === 'open-audio') && isGeneralLoading) || (!native && provider === 'jiosaavn' && isForYouLoading) ? (
-                        <ShelfRowSkeleton count={6} />
-                    ) : forYouMixedItems.length > 0 ? (
-                        <div
-                            ref={forYouScrollRef}
-                            role="region"
-                            aria-labelledby="heading-for-you"
-                            className="-mx-3 px-3 sm:-mx-5 sm:px-5 lg:-mx-7 lg:px-7 scroll-px-3 sm:scroll-px-5 lg:scroll-px-7 flex gap-2.5 sm:gap-3.5 md:gap-4 overflow-x-auto overscroll-x-contain pb-1 scrollbar-none snap-x"
-                        >
-                            {forYouMixedItems.map((entry) => {
-                                if (entry.kind === 'entity') {
-                                    return (
-                                        <ProviderEntityCard
-                                            key={`fy-entity-${refKey(entry.item.entity.ref)}`}
-                                            item={entry.item}
-                                            onSelect={(item) => void home.select({ kind: 'provider', ref: item.entity.ref })}
-                                            onVisibleCover={home.hydrateCover}
-                                        />
-                                    );
-                                }
-                                const trackRef = home.songRef(entry.song);
-                                const trackLabel = entry.song.name || entry.song.title || 'Track';
-                                return (
-                                    <div key={`fy-track-${entry.song.id}`} className="w-[136px] sm:w-[156px] lg:w-[172px] shrink-0 snap-start">
-                                        <SongCard
-                                            song={entry.song}
-                                            index={entry.index}
-                                            onPlay={() => playTrackList(filteredForYouTracks, entry.index)}
-                                            onAddToPlaylist={
-                                                trackRef
-                                                    ? () => setQuickImportState({ source: trackRef, label: trackLabel, scope: quickImportScope })
-                                                    : undefined
-                                            }
-                                        />
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    ) : native && androidData.tracks.length === 0 ? (
-                        <div className="rounded-2xl border border-border bg-card p-6 text-center space-y-3">
-                            <p className="text-sm text-secondary-foreground">
-                                Could not load recommendations right now. Check your internet connection or search for a track.
-                            </p>
-                            <button
+                                        ? 'Recommended for you'
+                                        : 'Music picks'
+                                    : 'For You'}
+                            </span>
+                        </span>
+                    }
+                    titleText="For You"
+                    subtitle={
+                        native
+                            ? androidData.seed
+                                ? `Inspired by “${androidData.seed.title}”`
+                                : activeLanguagesLabel
+                                    ? `Picks for ${activeLanguagesLabel}`
+                                    : 'Picks from your active catalog'
+                            : provider === 'open-audio'
+                                ? 'Freely licensed open catalog from independent creators'
+                                : jioSaavnForYou.seed
+                                    ? `Inspired by “${jioSaavnForYou.seed.title}”`
+                                    : activeLanguagesLabel
+                                        ? `Picks for ${activeLanguagesLabel}`
+                                        : 'Picks from JioSaavn'
+                    }
+                    rightAction={
+                        filteredForYouTracks.length > 0 ? (
+                            <Button
                                 type="button"
-                                onClick={retryDiscovery}
-                                className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-card px-4 py-2 text-xs font-semibold text-foreground hover:bg-surface-hover transition-colors"
+                                size="sm"
+                                onClick={() => handlePlayAll(filteredForYouTracks)}
+                                className="h-8 gap-1.5 rounded-lg px-3 text-xs font-semibold shadow-xs"
                             >
-                                <RefreshCw className="size-3.5" aria-hidden="true" />
-                                <span>Try again</span>
-                            </button>
-                        </div>
-                    ) : null}
-                </section>
+                                <Play className="size-3 translate-x-[0.5px]" fill="currentColor" aria-hidden="true" />
+                                <span>Play all</span>
+                            </Button>
+                        ) : undefined
+                    }
+                    hasScrollableContent={
+                        !(((native || provider === 'open-audio') && isGeneralLoading) || (!native && provider === 'jiosaavn' && isForYouLoading))
+                        && forYouMixedItems.length > 0
+                    }
+                    scrollDepKey={`${revealToken}:${forYouMixedItems.length}`}
+                    scrollStep={360}
+                    regionAriaLabelledBy="heading-for-you"
+                    scrollClassName="-mx-3 px-3 sm:-mx-5 sm:px-5 lg:-mx-7 lg:px-7 scroll-px-3 sm:scroll-px-5 lg:scroll-px-7 flex gap-2.5 sm:gap-3.5 md:gap-4 overflow-x-auto overscroll-x-contain pb-1 scrollbar-none snap-x"
+                    fallback={
+                        ((native || provider === 'open-audio') && isGeneralLoading) || (!native && provider === 'jiosaavn' && isForYouLoading) ? (
+                            <ShelfRowSkeleton count={6} />
+                        ) : native && androidData.tracks.length === 0 ? (
+                            <div className="rounded-2xl border border-border bg-card p-6 text-center space-y-3">
+                                <p className="text-sm text-secondary-foreground">
+                                    Could not load recommendations right now. Check your internet connection or search for a track.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={retryDiscovery}
+                                    className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-card px-4 py-2 text-xs font-semibold text-foreground hover:bg-surface-hover transition-colors"
+                                >
+                                    <RefreshCw className="size-3.5" aria-hidden="true" />
+                                    <span>Try again</span>
+                                </button>
+                            </div>
+                        ) : null
+                    }
+                >
+                    {forYouMixedItems.map((entry) => {
+                        if (entry.kind === 'entity') {
+                            return (
+                                <ProviderEntityCard
+                                    key={`fy-entity-${refKey(entry.item.entity.ref)}`}
+                                    item={entry.item}
+                                    onSelect={(item) => void home.select({ kind: 'provider', ref: item.entity.ref })}
+                                    onVisibleCover={home.hydrateCover}
+                                />
+                            );
+                        }
+                        const trackRef = home.songRef(entry.song);
+                        const trackLabel = entry.song.name || entry.song.title || 'Track';
+                        return (
+                            <div key={`fy-track-${entry.song.id}`} className="w-[136px] sm:w-[156px] lg:w-[172px] shrink-0 snap-start">
+                                <SongCard
+                                    song={entry.song}
+                                    index={entry.index}
+                                    onPlay={() => playTrackList(filteredForYouTracks, entry.index)}
+                                    onAddToPlaylist={
+                                        trackRef
+                                            ? () => setQuickImportState({ source: trackRef, label: trackLabel, scope: quickImportScope })
+                                            : undefined
+                                    }
+                                />
+                            </div>
+                        );
+                    })}
+                </ShelfCarousel>
             )}
 
             {/* ─── 2. Quick Picks (adaptive compact grid for sparse results; 3-row horizontal shelf when overflowing/mobile) ─── */}
@@ -1186,7 +1182,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                                                 : 'Quick picks'}
                                 </span>
                             </h2>
-                            <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
+                            <p className="text-xs text-muted-foreground mt-0.5 text-pretty">
                                 {native
                                     ? 'Tap any track to start native playback'
                                     : provider === 'open-audio'
@@ -1405,7 +1401,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                                                 className={cn(
                                                     'size-8 rounded-full transition-opacity',
                                                     isLiked
-                                                        ? 'opacity-100 text-[var(--progress-accent)] hover:text-[var(--progress-accent)]'
+                                                        ? 'opacity-100 text-primary hover:text-primary'
                                                         : 'opacity-100 can-hover:opacity-55 can-hover:group-hover/qp:opacity-100 group-focus-within/qp:opacity-100 focus-visible:opacity-100',
                                                 )}
                                             >
@@ -1651,8 +1647,8 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                         <h3 className="text-base sm:text-lg font-bold font-heading text-foreground">
                             Explore more music
                         </h3>
-                        <p className="text-xs sm:text-sm text-secondary-foreground leading-relaxed">
-                            Search for artists, titles, or genres. Songs you listen to will appear in your recently played list.
+                        <p className="text-xs sm:text-sm text-secondary-foreground leading-relaxed text-pretty">
+                            Search for artists, titles, or genres. Songs you listen to will appear in your recently{'\u00A0'}played{'\u00A0'}list.
                         </p>
                     </div>
                     <Link
@@ -1708,8 +1704,8 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
         recentRows,
         removeFromHistory,
         retryDiscovery,
+        revealToken,
         scrollQuickPicks,
-        scrollShelf,
         setGlobalTopLanguage,
         setOpenPopover,
         setQuickImportState,
@@ -1738,14 +1734,6 @@ function TwoRowArtworkShelf({
     onRetry?: () => void;
     onPlayAll: (tracks: TrackItem[], startIndex?: number) => void;
 }) {
-    const scrollRef = useRef<HTMLDivElement>(null);
-
-    const scroll = (direction: 'left' | 'right') => {
-        if (!scrollRef.current) return;
-        const amount = direction === 'left' ? -360 : 360;
-        scrollRef.current.scrollBy({ left: amount, behavior: 'smooth' });
-    };
-
     // Group items into pairs of two for the 2-row layout
     const columns: TrackItem[][] = [];
     for (let i = 0; i < tracks.length; i += 2) {
@@ -1753,117 +1741,90 @@ function TwoRowArtworkShelf({
     }
 
     return (
-        <section aria-label={`${label} picks`} className="space-y-3">
-            <div className="flex items-start justify-between gap-2 sm:gap-3">
-                <div className="min-w-0">
-                    <h2 className="font-heading text-lg md:text-xl font-bold tracking-[-0.02em] leading-tight text-foreground flex items-center gap-2">
-                        <Languages className="size-4 text-primary shrink-0" aria-hidden="true" />
-                        <span>{label} picks</span>
-                    </h2>
-                    <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
-                        Search picks for {label} music on JioSaavn
-                    </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0 pt-0.5">
-                    <div className="hidden md:flex items-center gap-1.5">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            onClick={() => scroll('left')}
-                            aria-label={`Scroll ${label} shelf left`}
-                            className="size-[30px] rounded-full text-secondary-foreground shadow-none"
-                        >
-                            <ChevronLeft className="size-4" aria-hidden="true" />
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            onClick={() => scroll('right')}
-                            aria-label={`Scroll ${label} shelf right`}
-                            className="size-[30px] rounded-full text-secondary-foreground shadow-none"
-                        >
-                            <ChevronRight className="size-4" aria-hidden="true" />
-                        </Button>
+        <ShelfCarousel
+            sectionAriaLabel={`${label} picks`}
+            title={
+                <span className="flex items-center gap-2">
+                    <Languages className="size-4 text-primary shrink-0" aria-hidden="true" />
+                    <span>{label} picks</span>
+                </span>
+            }
+            titleText={`${label} shelf`}
+            subtitle={`Search picks for ${label} music on JioSaavn`}
+            rightAction={
+                tracks.length > 0 ? (
+                    <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => onPlayAll(tracks, 0)}
+                        className="h-8 gap-1.5 rounded-lg px-3 text-xs font-semibold shadow-xs"
+                    >
+                        <Play className="size-3 translate-x-[0.5px]" fill="currentColor" aria-hidden="true" />
+                        <span>Play all</span>
+                    </Button>
+                ) : undefined
+            }
+            hasScrollableContent={!isLoading && !error && tracks.length > 0}
+            scrollDepKey={tracks.length}
+            scrollStep={360}
+            scrollTabIndex={0}
+            regionAriaLabel={`${label} music shelf`}
+            scrollClassName="-mx-3 px-3 sm:-mx-5 sm:px-5 lg:-mx-7 lg:px-7 scroll-px-3 sm:scroll-px-5 lg:scroll-px-7 flex overflow-x-auto gap-3 sm:gap-4 pb-2 pt-1 scrollbar-thin touch-pan-x overscroll-x-contain focus:outline-none focus:ring-1 focus:ring-primary/40"
+            fallback={
+                isLoading ? (
+                    <div className="flex overflow-x-auto gap-3 sm:gap-4 pb-2 pt-1 scrollbar-none">
+                        {Array.from({ length: 4 }).map((_, col) => (
+                            <div key={col} className="flex flex-col gap-3 w-[136px] sm:w-[156px] lg:w-[172px] shrink-0">
+                                <ArtworkPendingPlaceholder className="aspect-square rounded-[14px] border border-border/60" />
+                                <ArtworkPendingPlaceholder className="aspect-square rounded-[14px] border border-border/60" />
+                            </div>
+                        ))}
                     </div>
-
-                    {tracks.length > 0 && (
-                        <Button
-                            type="button"
-                            size="sm"
-                            onClick={() => onPlayAll(tracks, 0)}
-                            className="h-8 gap-1.5 rounded-lg px-3 text-xs font-semibold shadow-xs"
-                        >
-                            <Play className="size-3 translate-x-[0.5px]" fill="currentColor" aria-hidden="true" />
-                            <span>Play all</span>
-                        </Button>
-                    )}
-                </div>
-            </div>
-
-            {isLoading ? (
-                <div className="flex overflow-x-auto gap-3 sm:gap-4 pb-2 pt-1 scrollbar-none">
-                    {Array.from({ length: 4 }).map((_, col) => (
-                        <div key={col} className="flex flex-col gap-3 w-[136px] sm:w-[156px] lg:w-[172px] shrink-0">
-                            <div className="aspect-square rounded-[14px] bg-surface animate-pulse" />
-                            <div className="aspect-square rounded-[14px] bg-surface animate-pulse" />
+                ) : error ? (
+                    <div className="rounded-xl border border-border bg-card p-4 text-xs text-secondary-foreground space-y-2.5">
+                        <div className="flex items-center justify-between gap-3">
+                            <span>Could not load {label} picks.</span>
+                            {onRetry && (
+                                <button
+                                    type="button"
+                                    onClick={onRetry}
+                                    className="px-3 py-1 rounded-lg bg-surface hover:bg-surface-hover border border-[var(--border-strong)] text-foreground font-semibold shrink-0"
+                                >
+                                    Retry
+                                </button>
+                            )}
                         </div>
-                    ))}
-                </div>
-            ) : error ? (
-                <div className="rounded-xl border border-border bg-card p-4 text-xs text-secondary-foreground space-y-2.5">
-                    <div className="flex items-center justify-between gap-3">
-                        <span>Could not load {label} picks.</span>
-                        {onRetry && (
-                            <button
-                                type="button"
-                                onClick={onRetry}
-                                className="px-3 py-1 rounded-lg bg-surface hover:bg-surface-hover border border-[var(--border-strong)] text-foreground font-semibold shrink-0"
-                            >
-                                Retry
-                            </button>
-                        )}
+                        <MobileAppPromo
+                            variant="inline"
+                            description="If you were using the M14U mobile app, you wouldn’t get catalog errors like this because it uses YouTube Music."
+                        />
                     </div>
-                    <MobileAppPromo
-                        variant="inline"
-                        description="If you were using the M14U mobile app, you wouldn’t get catalog errors like this because it uses YouTube Music."
-                    />
-                </div>
-            ) : tracks.length > 0 ? (
+                ) : (
+                    <div className="rounded-xl border border-border bg-card p-4 text-xs text-muted-foreground">
+                        No tracks found for {label}.
+                    </div>
+                )
+            }
+        >
+            {columns.map((column, colIdx) => (
                 <div
-                    ref={scrollRef}
-                    tabIndex={0}
-                    role="region"
-                    aria-label={`${label} music shelf`}
-                    className="-mx-3 px-3 sm:-mx-5 sm:px-5 lg:-mx-7 lg:px-7 scroll-px-3 sm:scroll-px-5 lg:scroll-px-7 flex overflow-x-auto gap-3 sm:gap-4 pb-2 pt-1 scrollbar-thin touch-pan-x overscroll-x-contain focus:outline-none focus:ring-1 focus:ring-primary/40"
+                    key={colIdx}
+                    className="flex flex-col gap-2 sm:gap-3 w-[136px] sm:w-[156px] lg:w-[172px] shrink-0"
                 >
-                    {columns.map((column, colIdx) => (
-                        <div
-                            key={colIdx}
-                            className="flex flex-col gap-2 sm:gap-3 w-[136px] sm:w-[156px] lg:w-[172px] shrink-0"
-                        >
-                            {column.map((song, rowIdx) => {
-                                const flatIdx = colIdx * 2 + rowIdx;
-                                return (
-                                    <SongCard
-                                        key={song.id}
-                                        song={song}
-                                        index={flatIdx}
-                                        onPlay={() => onPlayAll(tracks, flatIdx)}
-                                    />
-                                );
-                            })}
-                        </div>
-                    ))}
+                    {column.map((song, rowIdx) => {
+                        const flatIdx = colIdx * 2 + rowIdx;
+                        return (
+                            <SongCard
+                                key={song.id}
+                                song={song}
+                                index={flatIdx}
+                                onPlay={() => onPlayAll(tracks, flatIdx)}
+                            />
+                        );
+                    })}
                 </div>
-            ) : (
-                <div className="rounded-xl border border-border bg-card p-4 text-xs text-muted-foreground">
-                    No tracks found for {label}.
-                </div>
-            )}
-        </section>
+            ))}
+        </ShelfCarousel>
     );
 }
 
@@ -1872,7 +1833,7 @@ function ShelfRowSkeleton({ count = 6 }: { count?: number }) {
         <div className="flex gap-3 md:gap-4 overflow-hidden">
             {Array.from({ length: count }).map((_, i) => (
                 <div key={i} className="w-[136px] sm:w-[156px] lg:w-[172px] shrink-0 space-y-2 animate-pulse">
-                    <div className="aspect-square w-full rounded-[14px] bg-surface" />
+                    <ArtworkPendingPlaceholder className="aspect-square w-full rounded-[14px] border border-border/60" />
                     <div className="h-3.5 w-4/5 rounded bg-surface" />
                     <div className="h-3 w-1/2 rounded bg-surface" />
                 </div>
@@ -1886,7 +1847,7 @@ function QuickPicksSkeleton() {
         <div className="grid grid-flow-col grid-rows-3 auto-cols-[276px] min-[375px]:auto-cols-[332px] sm:auto-cols-[348px] md:auto-cols-[356px] lg:auto-cols-[340px] xl:auto-cols-[380px] gap-x-3.5 sm:gap-x-4 gap-y-2 overflow-hidden">
             {Array.from({ length: 12 }).map((_, i) => (
                 <div key={i} className="flex items-center gap-2.5 p-2 animate-pulse">
-                    <div className="size-12 shrink-0 rounded-lg bg-surface" />
+                    <ArtworkPendingPlaceholder className="size-12 shrink-0 rounded-lg border border-border/60" iconClassName="size-5" />
                     <div className="flex-1 space-y-1.5">
                         <div className="h-3.5 w-3/4 rounded bg-surface" />
                         <div className="h-3 w-1/2 rounded bg-surface" />

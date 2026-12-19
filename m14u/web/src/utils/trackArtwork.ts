@@ -10,6 +10,9 @@ const EVIDENCED_PROVIDER_PLACEHOLDER_URLS = new Set([
     'https://www.jiosaavn.com/_i/3.0/artist-default-film.png',
 ]);
 
+const JIOSAAVN_HOST_RE = /^(?:[^/]+\.)?(?:jiosaavn\.com|saavncdn\.com)$/i;
+const JIOSAAVN_PLACEHOLDER_PATH_RE = /^\/_i\/[^/]+\/artist-default(?:-(?:music|film))?(?:[-_]\d+x\d+)?\.(?:png|jpe?g|webp)$/i;
+
 /**
  * Presentation-layer artwork URL guard: returns `null` for blank values and evidenced upstream
  * placeholder image URLs so artwork components render the seeded M14U-mark fallback instead.
@@ -19,10 +22,14 @@ export function resolvePresentationArtworkUrl(url: string | null | undefined): s
     const trimmed = url.trim();
     if (!trimmed) return null;
     try {
-        const parsed = new URL(trimmed);
+        const parsed = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed);
         if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-            const canonical = `https://${parsed.hostname.toLowerCase()}${parsed.pathname}`;
-            if (EVIDENCED_PROVIDER_PLACEHOLDER_URLS.has(canonical)) {
+            const host = parsed.hostname.toLowerCase();
+            const canonical = `https://${host}${parsed.pathname}`;
+            if (
+                EVIDENCED_PROVIDER_PLACEHOLDER_URLS.has(canonical) ||
+                (JIOSAAVN_HOST_RE.test(host) && JIOSAAVN_PLACEHOLDER_PATH_RE.test(parsed.pathname))
+            ) {
                 return null;
             }
         }
@@ -61,7 +68,10 @@ export function trackArtworkUrls(track: TrackItem): string[] {
     const youtube = /^[\w-]{11}$/.test(id) ? `https://i.ytimg.com/vi/${id}` : '';
     return [...new Set([
         ...covers,
-        ...thumbnails.filter(image => image.width >= 800 && image.url.startsWith('https://')).map(image => image.url),
+        ...thumbnails
+            .filter(image => image.width >= 800)
+            .map(image => resolvePresentationArtworkUrl(image.url))
+            .filter((url): url is string => typeof url === 'string' && url.startsWith('https://')),
         ...(youtube ? [`${youtube}/maxresdefault.jpg`, `${youtube}/sddefault.jpg`, `${youtube}/hqdefault.jpg`] : []),
         ...supplied,
     ])];

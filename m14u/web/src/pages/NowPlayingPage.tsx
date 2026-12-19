@@ -44,7 +44,7 @@ import { trackProviderUrl, trackShareUrl } from '@/utils/trackShare';
 import { trackArtworkUrls } from '@/utils/trackArtwork';
 import { AudioQualitySelect } from '@/components/player/AudioQualitySelect';
 import { audioQualityLabel } from '@/lib/modules/playback/audioQuality';
-import { OPEN_AUDIO_PREFIX_RE } from '@/lib/modules/playback/failover';
+import { isEligibleYouTubeTrackId, OPEN_AUDIO_PREFIX_RE } from '@/lib/modules/playback/failover';
 import { isJioSaavnTrack } from '@/services/jiosaavn/jiosaavn';
 import { ProgressBar } from '@/components/player/ProgressBar';
 import { PlayerControls } from '@/components/player/PlayerControls';
@@ -96,7 +96,14 @@ export function NowPlayingPage() {
     const addToQueue = usePlayerStore(s => s.addToQueue);
     const sleepTimer = useSleepTimer();
 
-    const [desktopTab, setDesktopTab] = useState<'lyrics' | 'queue' | 'player'>('lyrics');
+    const isLyricsOpen = useUIStore(s => s.isLyricsOpen);
+    const isQueueOpen = useUIStore(s => s.isQueueOpen);
+    const setLyricsOpen = useUIStore(s => s.setLyricsOpen);
+    const setQueueOpen = useUIStore(s => s.setQueueOpen);
+
+    const [desktopTab, setDesktopTab] = useState<'lyrics' | 'queue' | 'player'>(() =>
+        useUIStore.getState().isQueueOpen ? 'queue' : 'lyrics',
+    );
     const [showVolumeSheet, setShowVolumeSheet] = useState(false);
     const [showSleepTimerSheet, setShowSleepTimerSheet] = useState(false);
     const [showSongMenuSheet, setShowSongMenuSheet] = useState(false);
@@ -105,18 +112,31 @@ export function NowPlayingPage() {
     const [copied, setCopied] = useState(false);
     const [shareMessage, setShareMessage] = useState('');
     const [artworkFallback, setArtworkFallback] = useState({ key: '', index: 0 });
+    const [prevPanelSync, setPrevPanelSync] = useState({ isLyricsOpen, isQueueOpen });
+    if (prevPanelSync.isLyricsOpen !== isLyricsOpen || prevPanelSync.isQueueOpen !== isQueueOpen) {
+        setPrevPanelSync({ isLyricsOpen, isQueueOpen });
+        if (isLyricsOpen) {
+            setDesktopTab('lyrics');
+            setShowMobileUpNext(false);
+        } else if (isQueueOpen) {
+            setDesktopTab('queue');
+        }
+    }
 
     const lyricsFallbacks = useRef(new Set<string>());
     const setScrollElement = useRestoreRouteScroll(true, true);
 
-    // The global lyrics shortcut and the mobile stage share one toggle.
-    const isLyricsOpen = useUIStore(s => s.isLyricsOpen);
-    const setLyricsOpen = useUIStore(s => s.setLyricsOpen);
-    const activeStage = isLyricsOpen ? 'lyrics' : showMobileUpNext ? 'queue' : 'cover';
+    const effectiveDesktopTab = isLyricsOpen ? 'lyrics' : isQueueOpen ? 'queue' : desktopTab;
+    const activeStage = isLyricsOpen ? 'lyrics' : (showMobileUpNext || isQueueOpen) ? 'queue' : 'cover';
 
     const handleSwitchStage = (stage: 'cover' | 'lyrics') => {
         setShowMobileUpNext(false);
-        setLyricsOpen(stage === 'lyrics');
+        if (stage === 'cover') {
+            setLyricsOpen(false);
+            setQueueOpen(false);
+        } else {
+            setLyricsOpen(true);
+        }
     };
 
     const handleLyricsUnavailable = (layout: 'mobile' | 'desktop') => {
@@ -125,11 +145,9 @@ export function NowPlayingPage() {
         const key = JSON.stringify([layout, currentSong?.id, currentSong?.videoId, currentSong?.name || currentSong?.title]);
         if (lyricsFallbacks.current.has(key)) return;
         lyricsFallbacks.current.add(key);
+        setLyricsOpen(false);
         if (layout === 'desktop') setDesktopTab('queue');
-        else {
-            setLyricsOpen(false);
-            setShowMobileUpNext(true);
-        }
+        else setShowMobileUpNext(true);
     };
 
     // Close modals and sheets on Escape
@@ -295,7 +313,7 @@ export function NowPlayingPage() {
                                     {/* Subtle top indicator bar */}
                                     <div className="flex items-center justify-between px-2 py-1 mb-1 shrink-0">
                                         <div className="flex items-center gap-2 min-w-0">
-                                            <span className="size-2 rounded-full bg-[var(--progress-accent)] animate-pulse shrink-0" />
+                                            <span className="size-2 rounded-full bg-primary animate-pulse shrink-0" />
                                             <span className="text-xs font-semibold text-secondary-foreground tracking-wide uppercase">Synced Lyrics</span>
                                         </div>
                                         <button
@@ -345,12 +363,12 @@ export function NowPlayingPage() {
                                         onClick={() => toggleFavorite(currentSong as TrackItem)}
                                         className={cn(
                                             'grid size-11 place-items-center rounded-full transition-all active:scale-95',
-                                            isFavorite ? 'text-[var(--progress-accent)]' : 'text-secondary-foreground hover:text-foreground hover:bg-surface-hover'
+                                            isFavorite ? 'text-primary' : 'text-secondary-foreground hover:text-foreground hover:bg-surface-hover'
                                         )}
                                         aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
                                         aria-pressed={isFavorite}
                                     >
-                                        <Heart className={cn('size-6 transition-transform', isFavorite && 'fill-[var(--progress-accent)] scale-105')} />
+                                        <Heart className={cn('size-6 transition-transform', isFavorite && 'fill-primary scale-105')} />
                                     </button>
 
                                     <button
@@ -377,7 +395,7 @@ export function NowPlayingPage() {
                                         title={streamLabel}
                                         aria-label="Stereo Audio"
                                     >
-                                        <Radio className="size-2.5 text-[var(--progress-accent)]" />
+                                        <Radio className="size-2.5 text-primary" />
                                         <span>{streamLabel}</span>
                                     </Dialog.Trigger>
 
@@ -543,7 +561,7 @@ export function NowPlayingPage() {
                                             onClick={() => toggleFavorite(currentSong as TrackItem)}
                                             className={cn(
                                                 'grid size-10 place-items-center rounded-full transition-all active:scale-95',
-                                                isFavorite ? 'bg-[var(--progress-accent)] text-white shadow-sm' : 'text-secondary-foreground hover:text-foreground hover:bg-surface-hover'
+                                                isFavorite ? 'bg-primary text-primary-foreground shadow-sm' : 'text-secondary-foreground hover:text-foreground hover:bg-surface-hover'
                                             )}
                                             aria-label="Favorite"
                                             aria-pressed={isFavorite}
@@ -565,7 +583,7 @@ export function NowPlayingPage() {
                                         title={streamLabel}
                                         aria-label="Stereo Audio"
                                     >
-                                        <Radio className="size-2.5 text-[var(--progress-accent)]" />
+                                        <Radio className="size-2.5 text-primary" />
                                         <span>{streamLabel}</span>
                                     </Dialog.Trigger>
                                     <span>{formatDuration(duration)}</span>
@@ -613,7 +631,7 @@ export function NowPlayingPage() {
                             </div>
 
                             {/* Keyboard Shortcuts Hint */}
-                            <p className="text-[11px] text-muted-foreground/60 text-center font-mono">
+                            <p className="text-[11px] text-foreground/75 text-center font-mono">
                                 [Space] Play · [←/→] Seek · [L] Lyrics · [Q] Queue · [M] Mute
                             </p>
                         </div>
@@ -626,11 +644,15 @@ export function NowPlayingPage() {
                                     <button
                                         type="button"
                                         role="tab"
-                                        aria-selected={desktopTab === 'lyrics'}
-                                        onClick={() => setDesktopTab('lyrics')}
+                                        aria-selected={effectiveDesktopTab === 'lyrics'}
+                                        onClick={() => {
+                                            setShowMobileUpNext(false);
+                                            setDesktopTab('lyrics');
+                                            setLyricsOpen(true);
+                                        }}
                                         className={cn(
                                             'flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all',
-                                            desktopTab === 'lyrics'
+                                            effectiveDesktopTab === 'lyrics'
                                                 ? 'bg-[var(--brand-soft)] text-[var(--brand-ink)] font-bold'
                                                 : 'text-muted-foreground hover:text-foreground hover:bg-surface-hover'
                                         )}
@@ -641,11 +663,15 @@ export function NowPlayingPage() {
                                     <button
                                         type="button"
                                         role="tab"
-                                        aria-selected={desktopTab === 'queue'}
-                                        onClick={() => setDesktopTab('queue')}
+                                        aria-selected={effectiveDesktopTab === 'queue'}
+                                        onClick={() => {
+                                            setShowMobileUpNext(false);
+                                            setDesktopTab('queue');
+                                            setQueueOpen(true);
+                                        }}
                                         className={cn(
                                             'flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all',
-                                            desktopTab === 'queue'
+                                            effectiveDesktopTab === 'queue'
                                                 ? 'bg-[var(--brand-soft)] text-[var(--brand-ink)] font-bold'
                                                 : 'text-muted-foreground hover:text-foreground hover:bg-surface-hover'
                                         )}
@@ -665,10 +691,17 @@ export function NowPlayingPage() {
 
                             {/* Tab Content */}
                             <div className="flex-1 min-h-0 overflow-hidden">
-                                {desktopTab === 'queue' ? (
+                                {effectiveDesktopTab === 'queue' ? (
                                     <QueuePanel embedded />
-                                ) : desktopTab === 'lyrics' ? (
-                                    <LyricsPanel embedded onClose={() => setDesktopTab('player')} onUnavailable={() => handleLyricsUnavailable('desktop')} />
+                                ) : effectiveDesktopTab === 'lyrics' ? (
+                                    <LyricsPanel
+                                        embedded
+                                        onClose={() => {
+                                            setLyricsOpen(false);
+                                            setDesktopTab('player');
+                                        }}
+                                        onUnavailable={() => handleLyricsUnavailable('desktop')}
+                                    />
                                 ) : null}
                             </div>
                         </div>
@@ -789,7 +822,7 @@ export function NowPlayingPage() {
                         {/* Audio Stream Specs Preview */}
                         <div className="pt-2 border-t border-border flex items-center justify-between">
                             <div className="flex items-center gap-2">
-                                <Radio className="size-3.5 text-[var(--progress-accent)]" />
+                                <Radio className="size-3.5 text-primary" />
                                 <span className="text-xs text-muted-foreground">{streamLabel}</span>
                             </div>
                             <button
@@ -934,7 +967,7 @@ export function NowPlayingPage() {
                                 }}
                                 className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-surface-hover text-sm text-foreground transition-colors"
                             >
-                                <Heart className={cn('size-4', isFavorite ? 'fill-[var(--progress-accent)] text-[var(--progress-accent)]' : 'text-muted-foreground')} />
+                                <Heart className={cn('size-4', isFavorite ? 'fill-primary text-primary' : 'text-muted-foreground')} />
                                 <span>{isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}</span>
                             </button>
 
@@ -1039,7 +1072,7 @@ export function NowPlayingPage() {
                     <Dialog.Content aria-describedby={undefined} className="fixed top-[calc(env(safe-area-inset-top)+3.5rem)] right-4 z-50 w-[calc(100%-2rem)] max-w-sm max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-2xl bg-popover border border-[var(--border-strong)] p-4 shadow-2xl space-y-4 sm:top-[calc(env(safe-area-inset-top)+4rem)] sm:right-[max(2rem,calc((100%-80rem)/2+2rem))]">
                         <div className="flex items-center justify-between border-b border-border pb-3">
                             <div className="flex items-center gap-2">
-                                <Radio className="size-4 text-[var(--progress-accent)]" />
+                                <Radio className="size-4 text-primary" />
                                 <Dialog.Title className="font-heading text-base font-bold text-foreground">Track & Stream Info</Dialog.Title>
                             </div>
                             <Dialog.Close
@@ -1088,7 +1121,7 @@ export function NowPlayingPage() {
                             </div>
                             {songId && (
                                 <div className="flex justify-between py-1 border-b border-border">
-                                    <span className="text-muted-foreground">Video ID</span>
+                                    <span className="text-muted-foreground">{isEligibleYouTubeTrackId(songId) ? 'Video ID' : 'Track ID'}</span>
                                     <span className="font-mono text-muted-foreground">{songId}</span>
                                 </div>
                             )}

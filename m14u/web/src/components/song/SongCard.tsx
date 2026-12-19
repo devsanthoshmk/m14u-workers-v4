@@ -128,21 +128,14 @@ export function SongCard({ song, onPlay, onRemoveFromHistory, onAddToPlaylist }:
             <div className="relative aspect-square rounded-[14px] overflow-hidden mb-2 bg-surface border border-border/80 shadow-[0_2px_8px_rgba(20,25,35,0.05)]">
                 <TrackArtwork seed={songId || songTitle} sources={artworkUrls} className="size-full object-cover" lazy />
 
-                {/* License or language badge */}
-                {track.licenseLabel ? (
+                {/* Language badge (when non-licensed catalog track) */}
+                {!track.licenseLabel && track.language && (
                     <span
-                        className="absolute bottom-2 left-2 max-w-[calc(100%-2.5rem)] truncate rounded bg-[#141923]/80 px-1.5 py-0.5 text-[9px] font-medium text-emerald-200"
-                        title={track.licenseLabel}
-                    >
-                        {track.licenseLabel}
-                    </span>
-                ) : track.language ? (
-                    <span
-                        className="absolute bottom-2 left-2 max-w-[calc(100%-2.5rem)] truncate rounded bg-[#141923]/80 px-1.5 py-0.5 text-[9px] font-medium text-white capitalize"
+                        className="absolute bottom-2 left-2 max-w-[calc(100%-3.5rem)] truncate rounded bg-[#141923]/80 px-1.5 py-0.5 text-[9px] font-medium text-white capitalize"
                     >
                         {track.language}
                     </span>
-                ) : null}
+                )}
 
                 {/* Duration badge */}
                 {!!songDuration && (
@@ -153,7 +146,7 @@ export function SongCard({ song, onPlay, onRemoveFromHistory, onAddToPlaylist }:
 
                 {/* Now playing indicator */}
                 {isCurrentSong && (
-                    <div className="absolute top-2 left-2 flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--progress-accent)] text-[10px] font-semibold text-white">
+                    <div className="absolute top-2 left-2 flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary text-[10px] font-semibold text-primary-foreground">
                         <NowPlayingBars isPlaying={isPlaying} />
                     </div>
                 )}
@@ -169,7 +162,7 @@ export function SongCard({ song, onPlay, onRemoveFromHistory, onAddToPlaylist }:
                         className={cn(
                             'inline-flex items-center justify-center size-11 rounded-full shadow-lg transition-colors',
                             isCurrentSong && isPlaying
-                                ? 'bg-[var(--progress-accent)] text-white'
+                                ? 'bg-primary text-primary-foreground'
                                 : 'bg-foreground text-background',
                         )}
                     >
@@ -271,7 +264,7 @@ export function SongCard({ song, onPlay, onRemoveFromHistory, onAddToPlaylist }:
                         }}
                         className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-surface-hover transition-colors text-left"
                     >
-                        <Heart className={cn('h-4 w-4 shrink-0', isFavorite ? 'fill-[var(--progress-accent)] text-[var(--progress-accent)]' : 'text-muted-foreground')} />
+                        <Heart className={cn('h-4 w-4 shrink-0', isFavorite ? 'fill-primary text-primary' : 'text-muted-foreground')} />
                         {isFavorite ? 'Unfavorite' : 'Favorite'}
                     </button>
                     {onAddToPlaylist && (
@@ -311,21 +304,27 @@ export function SongCard({ song, onPlay, onRemoveFromHistory, onAddToPlaylist }:
                 {songArtist}
             </p>
             {track.licenseLabel && (
-                <p className="text-[10.5px] text-emerald-700 dark:text-emerald-400 font-medium line-clamp-1 mt-0.5 px-0.5" title={track.licenseLabel}>
+                <div className="mt-1 px-0.5">
                     {track.licenseUrl ? (
                         <a
                             href={track.licenseUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={(e) => e.stopPropagation()}
-                            className="hover:underline"
+                            title={track.licenseLabel}
+                            className="inline-flex max-w-full items-center rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
                         >
-                            {track.licenseLabel}
+                            <span className="truncate">{track.licenseLabel}</span>
                         </a>
                     ) : (
-                        track.licenseLabel
+                        <span
+                            title={track.licenseLabel}
+                            className="inline-flex max-w-full items-center rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-400"
+                        >
+                            <span className="truncate">{track.licenseLabel}</span>
+                        </span>
                     )}
-                </p>
+                </div>
             )}
         </div>
     );

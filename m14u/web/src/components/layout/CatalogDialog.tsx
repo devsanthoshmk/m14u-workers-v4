@@ -65,7 +65,10 @@ export function CatalogDialog({ androidCapabilities }: { androidCapabilities: Na
 
     useEffect(() => {
         const element = ref.current;
-        if (dialog && element && !element.open) element.showModal();
+        if (dialog && element && !element.open) {
+            element.showModal();
+            element.focus({ preventScroll: true });
+        }
         if (!dialog && element?.open) element.close();
     }, [dialog]);
 
@@ -115,6 +118,7 @@ export function CatalogDialog({ androidCapabilities }: { androidCapabilities: Na
     return (
         <dialog
             ref={ref}
+            tabIndex={-1}
             onCancel={(event) => {
                 event.preventDefault();
                 close();
@@ -123,7 +127,7 @@ export function CatalogDialog({ androidCapabilities }: { androidCapabilities: Na
             onPointerCancel={handlePointerCancel}
             onClick={handleClick}
             aria-labelledby="catalog-dialog-title"
-            className="mx-auto mt-4 mb-auto sm:mt-[min(12dvh,5rem)] max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-6rem)] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto scrollbar-gutter-both rounded-2xl border border-border bg-card p-3.5 sm:p-5 text-foreground shadow-2xl backdrop:bg-black/65"
+            className="mx-auto mt-4 mb-auto sm:mt-[min(12dvh,5rem)] max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-6rem)] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto scrollbar-gutter-both rounded-2xl border border-border bg-card p-3.5 sm:p-5 text-foreground shadow-2xl backdrop:bg-black/65 focus:outline-none"
         >
             <div className="flex items-center justify-between border-b border-border/60 pb-2.5">
                 <h2 id="catalog-dialog-title" className="font-heading text-lg sm:text-xl font-bold flex items-center gap-2">

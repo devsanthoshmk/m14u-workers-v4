@@ -2780,3 +2780,302 @@ test('HomePage SSR renders Quick picks section without no-op scroll arrows while
         globalThis.window = origWindow;
     }
 });
+
+test('SongCard removes artwork license overlay and renders a single metadata license badge', async () => {
+    const { SongCard } = await server.ssrLoadModule('/web/src/components/song/SongCard.tsx');
+    const html = renderToStaticMarkup(
+        createElement(SongCard, {
+            song: {
+                id: 'audius:open-license-1',
+                title: 'Open Horizon',
+                author: 'Indie Creator',
+                authorId: 'ic-1',
+                duration: '3:15',
+                type: 'song',
+                licenseLabel: 'CC BY-SA 4.0',
+                licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+            },
+            index: 0,
+        }),
+    );
+    assert.equal(html.match(/>CC BY-SA 4\.0</g)?.length, 1);
+    assert.doesNotMatch(html, /bottom-2 left-2[^>]*>CC BY-SA 4\.0/);
+    assert.match(html, /href="https:\/\/creativecommons\.org\/licenses\/by-sa\/4\.0\/"[^>]*>.*CC BY-SA 4\.0/);
+});
+
+test('HomeCollectionSheet deduplicates error banners and places Save to library inside the Action Bar', async () => {
+    const { HomeCollectionSheet } = await server.ssrLoadModule('/web/src/components/home/HomeCollectionSheet.tsx');
+    const song = {
+        kind: 'song',
+        ref: { provider: 'jiosaavn', kind: 'song', id: 's1' },
+        name: 'Monsoon',
+        artwork: null,
+        sourceUrl: null,
+        artists: [{ name: 'Nadia Sen', ref: null, role: null }],
+        album: null,
+        durationSeconds: 180,
+        language: 'english',
+        releaseDate: null,
+        label: null,
+    };
+
+    const failedHtml = renderToStaticMarkup(createElement(HomeCollectionSheet, {
+        selection: {
+            target: { kind: 'provider', ref: { provider: 'youtube', kind: 'channel', id: 'UC_fail' } },
+            status: 'error',
+            name: 'Channel Failure',
+            cover: { kind: 'image', shape: 'square', url: null },
+            tracks: [],
+            occurrences: [],
+            nextCursor: null,
+            completeness: 'unknown',
+            error: { code: 'unavailable', message: 'Channel fetch failed once' },
+            loadingMore: false,
+            rowsOmitted: false,
+        },
+        userPlaylists: [],
+        onClose: () => {},
+        onPlay: async () => ({ ok: true, data: undefined, warnings: [] }),
+        onPlayRow: async () => ({ ok: true, data: undefined, warnings: [] }),
+        onLoadMore: async () => {},
+        onRetrySelection: () => {},
+        onCreatePlaylist: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+        onEditPlaylist: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+        onImportInto: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+        onOpenLocalPlaylist: () => {},
+    }));
+    assert.equal(failedHtml.match(/Channel fetch failed once/g)?.length, 1);
+    assert.match(failedHtml, /Try again/);
+
+    const readyTrackErrorHtml = renderToStaticMarkup(createElement(HomeCollectionSheet, {
+        selection: {
+            target: { kind: 'provider', ref: { provider: 'jiosaavn', kind: 'artist', id: 'art-fail' } },
+            status: 'ready',
+            name: 'Artist Failure',
+            cover: { kind: 'image', shape: 'round', url: null },
+            tracks: [],
+            occurrences: [],
+            nextCursor: null,
+            completeness: 'unknown',
+            error: { code: 'unavailable', message: 'Artist tracks timed out' },
+            loadingMore: false,
+            rowsOmitted: false,
+        },
+        userPlaylists: [],
+        onClose: () => {},
+        onPlay: async () => ({ ok: true, data: undefined, warnings: [] }),
+        onPlayRow: async () => ({ ok: true, data: undefined, warnings: [] }),
+        onLoadMore: async () => {},
+        onRetrySelection: () => {},
+        onCreatePlaylist: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+        onEditPlaylist: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+        onImportInto: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+        onOpenLocalPlaylist: () => {},
+    }));
+    assert.equal(readyTrackErrorHtml.match(/Artist tracks timed out/g)?.length, 1);
+
+    const readyPlaylistHtml = renderToStaticMarkup(createElement(HomeCollectionSheet, {
+        selection: {
+            target: { kind: 'provider', ref: { provider: 'jiosaavn', kind: 'playlist', id: 'pl-1' } },
+            status: 'ready',
+            name: 'Evening Mix',
+            cover: { kind: 'collage', shape: 'square', slots: [{ state: 'empty' }, { state: 'empty' }, { state: 'empty' }, { state: 'empty' }] },
+            tracks: [song],
+            occurrences: [],
+            nextCursor: null,
+            completeness: 'complete',
+            error: null,
+            loadingMore: false,
+            rowsOmitted: false,
+        },
+        userPlaylists: [],
+        onClose: () => {},
+        onPlay: async () => ({ ok: true, data: undefined, warnings: [] }),
+        onPlayRow: async () => ({ ok: true, data: undefined, warnings: [] }),
+        onLoadMore: async () => {},
+        onRetrySelection: () => {},
+        onCreatePlaylist: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+        onEditPlaylist: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+        onImportInto: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+        onOpenLocalPlaylist: () => {},
+    }));
+    const actionBarMatch = readyPlaylistHtml.match(/<div class="flex flex-wrap items-center gap-2">[\s\S]*?<\/div>/);
+    assert.ok(actionBarMatch);
+    assert.match(actionBarMatch[0], /Play all/);
+    assert.match(actionBarMatch[0], /Import to playlist/);
+    assert.match(actionBarMatch[0], /Save to library/);
+    assert.match(readyPlaylistHtml, /rounded-lg border border-border bg-surface/);
+});
+
+test('AppShell suppresses topbar search on /search and renders compact mobile catalog badge', async () => {
+    const { MemoryRouter } = await import('react-router-dom');
+    const { AppShell } = await server.ssrLoadModule('/web/src/components/layout/AppShell.tsx');
+
+    const homeHtml = renderToStaticMarkup(
+        createElement(MemoryRouter, { initialEntries: ['/'] }, createElement(AppShell, null, createElement('div', null, 'Home'))),
+    );
+    assert.match(homeHtml, /aria-label="Search tracks and artists"/);
+    assert.match(homeHtml, /Active catalog: JioSaavn/);
+
+    const searchHtml = renderToStaticMarkup(
+        createElement(MemoryRouter, { initialEntries: ['/search'] }, createElement(AppShell, null, createElement('div', null, 'Search'))),
+    );
+    assert.doesNotMatch(searchHtml, /aria-label="Search tracks and artists"/);
+});
+
+test('CollectionArtwork pending shimmer uses gradient + music note distinct from m14u-mark', async () => {
+    const { CollectionArtwork } = await server.ssrLoadModule('/web/src/components/home/CollectionArtwork.tsx');
+    const pendingCoverHtml = renderToStaticMarkup(createElement(CollectionArtwork, {
+        cover: null,
+        seed: 'pending-cover',
+    }));
+    assert.match(pendingCoverHtml, /animate-pulse/);
+    assert.match(pendingCoverHtml, /bg-gradient-to-br/);
+    assert.match(pendingCoverHtml, /<svg[^>]*viewBox="0 0 24 24"/);
+    assert.doesNotMatch(pendingCoverHtml, /data-artwork-fallback="m14u-mark"/);
+    assert.doesNotMatch(pendingCoverHtml, /lucide-(?:music|disc)/);
+
+    const pendingSlotHtml = renderToStaticMarkup(createElement(CollectionArtwork, {
+        cover: {
+            kind: 'collage',
+            shape: 'square',
+            slots: [{ state: 'pending' }, { state: 'pending' }, { state: 'pending' }, { state: 'pending' }],
+        },
+        seed: 'pending-collage',
+    }));
+    assert.equal(pendingSlotHtml.match(/data-slot-state="pending"/g)?.length, 4);
+    assert.match(pendingSlotHtml, /bg-gradient-to-br/);
+    assert.doesNotMatch(pendingSlotHtml, /data-artwork-fallback="m14u-mark"/);
+});
+
+test('PlayerBar, ProgressBar, and NowPlayingPage align scrubber, favorite, Radio, shortcut contrast, Track ID, and openLyrics tab sync', async (t) => {
+    const { MemoryRouter } = await import('react-router-dom');
+    const { ProgressBar } = await server.ssrLoadModule('/web/src/components/player/ProgressBar.tsx');
+    const { PlayerBar } = await server.ssrLoadModule('/web/src/components/player/PlayerBar.tsx');
+    const { NowPlayingPage } = await server.ssrLoadModule('/web/src/pages/NowPlayingPage.tsx');
+    const { useUIStore } = await server.ssrLoadModule('/web/src/stores/uiStore.ts');
+
+    const origSyncExternalStore = React.useSyncExternalStore;
+    t.mock.method(React, 'useSyncExternalStore', (sub, getSnap) => origSyncExternalStore(sub, getSnap, getSnap));
+    t.after(() => {
+        usePlayerStore.setState({ currentSong: null, playbackTrackId: null, favorites: [], isPlaying: false });
+        useUIStore.getState().setLyricsOpen(false);
+        useUIStore.getState().setQueueOpen(false);
+    });
+
+    const jioSong = {
+        id: 'jiosaavn:track-101',
+        title: 'Teal Accent Song',
+        author: 'Artist',
+        authorId: 'a1',
+        duration: '3:30',
+        type: 'song',
+    };
+    usePlayerStore.setState({
+        currentSong: jioSong,
+        playbackTrackId: jioSong.id,
+        favorites: [{ song: jioSong, addedAt: 1 }],
+        isPlaying: false,
+        duration: 210,
+        currentTime: 30,
+    });
+
+    const progressHtml = renderToStaticMarkup(createElement(ProgressBar));
+    assert.match(progressHtml, /bg-primary/);
+    assert.match(progressHtml, /border-primary/);
+    assert.doesNotMatch(progressHtml, /var\(--progress-accent\)/);
+
+    const playerBarHtml = renderToStaticMarkup(
+        createElement(MemoryRouter, { initialEntries: ['/'] }, createElement(PlayerBar)),
+    );
+    assert.match(playerBarHtml, /fill-primary text-primary/);
+    assert.doesNotMatch(playerBarHtml, /(?:bg|border|text|fill)-\[var\(--progress-accent\)\]/);
+
+    useUIStore.getState().setQueueOpen(true);
+    const queueTabHtml = renderToStaticMarkup(
+        createElement(MemoryRouter, { initialEntries: ['/now-playing'] }, createElement(NowPlayingPage)),
+    );
+    assert.match(queueTabHtml, /role="tab"[^>]*aria-selected="true"[^>]*>.*Up Next/);
+    assert.match(queueTabHtml, /role="tab"[^>]*aria-selected="false"[^>]*>.*Synced Lyrics/);
+
+    useUIStore.getState().setLyricsOpen(true);
+    const lyricsTabHtml = renderToStaticMarkup(
+        createElement(MemoryRouter, { initialEntries: ['/now-playing'] }, createElement(NowPlayingPage)),
+    );
+    assert.match(lyricsTabHtml, /role="tab"[^>]*aria-selected="true"[^>]*>.*Synced Lyrics/);
+    assert.match(lyricsTabHtml, /role="tab"[^>]*aria-selected="false"[^>]*>.*Up Next/);
+    assert.match(lyricsTabHtml, /text-foreground\/75[^>]*>\[Space\] Play/);
+    assert.doesNotMatch(lyricsTabHtml, /text-muted-foreground\/60/);
+    assert.doesNotMatch(lyricsTabHtml, /(?:bg|border|text|fill)-\[var\(--progress-accent\)\]/);
+    const { isEligibleYouTubeTrackId } = await server.ssrLoadModule('/web/src/lib/modules/playback/failover.ts');
+    assert.equal(isEligibleYouTubeTrackId('jiosaavn:track-101'), false);
+    assert.equal(isEligibleYouTubeTrackId('audius:open-1'), false);
+    assert.equal(isEligibleYouTubeTrackId('youtube1234'), true);
+});
+
+test('Sidebar favorites check, UserPlaylistsShelf empty state, artwork placeholder variants, and Open Audio Home polish', async (t) => {
+    const { MemoryRouter } = await import('react-router-dom');
+    const { Sidebar } = await server.ssrLoadModule('/web/src/components/layout/Sidebar.tsx');
+    const { UserPlaylistsShelf } = await server.ssrLoadModule('/web/src/components/home/CollectionShelves.tsx');
+    const { HomePage } = await server.ssrLoadModule('/web/src/pages/HomePage.tsx');
+    const { resolvePresentationArtworkUrl } = await server.ssrLoadModule('/web/src/utils/trackArtwork.ts');
+    const { useCatalogStore } = await server.ssrLoadModule('/web/src/stores/catalogStore.ts');
+    const { useListeningPreferences } = await server.ssrLoadModule('/web/src/stores/listeningPreferences.ts');
+
+    const prevProvider = useCatalogStore.getState().provider;
+    const prevLangs = useListeningPreferences.getState().languages;
+    const origSyncExternalStore = React.useSyncExternalStore;
+    const origWindow = globalThis.window;
+    globalThis.window = {
+        matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+        location: { search: '' },
+    };
+    t.mock.method(React, 'useSyncExternalStore', (sub, getSnap) => origSyncExternalStore(sub, getSnap, getSnap));
+    t.after(() => {
+        usePlayerStore.setState({ favorites: [], listeningHistory: [] });
+        useCatalogStore.setState({ provider: prevProvider });
+        useListeningPreferences.setState({ languages: prevLangs });
+        globalThis.window = origWindow;
+    });
+
+    assert.equal(resolvePresentationArtworkUrl('https://jiosaavn.com/_i/3.0/artist-default-music.png'), null);
+    assert.equal(resolvePresentationArtworkUrl('https://c.saavncdn.com/_i/3.0/artist-default-film_500x500.png?v=1'), null);
+    assert.equal(resolvePresentationArtworkUrl('//www.jiosaavn.com/_i/3.0/artist-default-music.png'), null);
+
+    usePlayerStore.setState({
+        favorites: [{
+            song: { id: 'jiosaavn:fav-1', title: 'Fav', author: 'Singer', authorId: 'a1', duration: '3:00', type: 'song' },
+            addedAt: 1,
+        }],
+    });
+    const sidebarHtml = renderToStaticMarkup(
+        createElement(MemoryRouter, { initialEntries: ['/'] }, createElement(Sidebar, { onSelect() {}, onExplore() {} })),
+    );
+    assert.doesNotMatch(sidebarHtml, /Find music to save here/);
+
+    const emptyPlaylistsHtml = renderToStaticMarkup(createElement(UserPlaylistsShelf, {
+        status: 'ready',
+        playlists: [],
+        onRetry: () => {},
+        onSelectPlaylist: () => {},
+        onCreatePlaylist: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+    }));
+    assert.match(emptyPlaylistsHtml, /New playlist/);
+    assert.doesNotMatch(emptyPlaylistsHtml, /Create playlist/);
+
+    useCatalogStore.setState({ provider: 'open-audio' });
+    useListeningPreferences.setState({ languages: ['tamil', 'english'] });
+    usePlayerStore.setState({ listeningHistory: [] });
+    const openHomeHtml = renderToStaticMarkup(
+        createElement(MemoryRouter, { initialEntries: ['/'] }, createElement(HomePage, { isActive: true })),
+    );
+    assert.doesNotMatch(openHomeHtml, /title="Change listening languages"/);
+    assert.doesNotMatch(openHomeHtml, /line-clamp-2">Freely licensed music from independent creators/);
+
+    useCatalogStore.setState({ provider: 'jiosaavn' });
+    const jioEmptyHistoryHtml = renderToStaticMarkup(
+        createElement(MemoryRouter, { initialEntries: ['/'] }, createElement(HomePage, { isActive: true })),
+    );
+    assert.match(jioEmptyHistoryHtml, /Explore more music/);
+    assert.match(jioEmptyHistoryHtml, /recently\u00A0played\u00A0list\./);
+});

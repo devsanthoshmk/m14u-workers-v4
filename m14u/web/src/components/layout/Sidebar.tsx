@@ -6,6 +6,7 @@ import { MobileAppPromo } from '@/components/MobileAppPromo';
 import { CollectionArtwork } from '@/components/home/CollectionArtwork';
 import { cn } from '@/lib/utils';
 import { useCatalogStore } from '@/stores/catalogStore';
+import { usePlayerStore } from '@/stores/playerStore';
 import { useUIStore, type SavedLibraryTarget } from '@/stores/uiStore';
 import { useSavedLibrary } from '@/hooks/useSavedLibrary';
 import { refKey } from '@/services/music';
@@ -29,6 +30,7 @@ export function Sidebar({ onSelect, onExplore, active = true }: {
     const library = useSavedLibrary({ active, visibleCount });
     const historyOpen = useUIStore(state => state.isHistoryOpen);
     const settingsOpen = useCatalogStore(state => state.dialog === 'settings');
+    const favoritesCount = usePlayerStore(state => state.favorites.length);
     return (
         <aside className="flex h-full w-full min-w-0 flex-col gap-4 overflow-y-auto bg-background px-3.5 py-4 scrollbar-thin">
             <nav aria-label="App sections" className="flex flex-col gap-1.5">
@@ -52,7 +54,7 @@ export function Sidebar({ onSelect, onExplore, active = true }: {
             {library.error && <p role="alert" className="px-1 text-xs text-muted-foreground">{library.error}</p>}
             {library.status === 'ready' && (
                 <div aria-label="Saved music" className="space-y-1">
-                    {library.playlists.length === 0 && library.saved.length === 0 && (
+                    {library.playlists.length === 0 && library.saved.length === 0 && favoritesCount === 0 && (
                         <p className="px-1 text-xs leading-relaxed text-muted-foreground">
                             Find music to save here.{' '}
                             <button type="button" onClick={onExplore} className="font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary">Explore</button>
