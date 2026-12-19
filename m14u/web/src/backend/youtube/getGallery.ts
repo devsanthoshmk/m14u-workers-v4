@@ -1,4 +1,4 @@
-import { Helpers, YTNodes, type Innertube } from 'youtubei.js';
+import { Helpers, YTNodes, type Innertube } from 'youtubei.js/cf-worker';
 import { getClient, getThumbnail } from './utils.js';
 import type { YTListItem } from '@/types/music';
 import { MAX_BATCH_IDS, type ProviderBudget } from '../providerBudget.js';

@@ -704,3 +704,352 @@ test('Open Audio recommendations accept long archive references without upstream
   assert.deepEqual(await response.json(), []);
   assert.equal(fetch.mock.callCount(), 0);
 });
+
+test('channel uses MWEB browse, handles missing videos tab, maps GridVideo/RichItem/Video, and returns 404 on missing channel', async t => {
+  const channelId = 'UC-9-kyTW8ZkZNDHQJ6FgpwQ';
+  const avatarUrl = 'https://yt3.googleusercontent.com/avatar=s176';
+  const requests = [];
+  t.mock.method(Innertube, 'create', createInnertube);
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.pathname === '/youtubei/v1/config') return Response.json({});
+    assert.equal(url.pathname, '/youtubei/v1/browse');
+    const body = await new Request(input, init).json();
+    requests.push({ browseId: body.browseId, clientName: body.context?.client?.clientName });
+    if (body.browseId === 'UCmissingChannel000000000') {
+      return Response.json({
+        alerts: [{ alertRenderer: { type: 'ERROR', text: { simpleText: 'This channel does not exist.' } } }],
+      });
+    }
+    return Response.json({
+      metadata: {
+        channelMetadataRenderer: {
+          title: 'Music',
+          avatar: { thumbnails: [{ url: avatarUrl, width: 176, height: 176 }] },
+        },
+      },
+      contents: {
+        singleColumnBrowseResultsRenderer: {
+          tabs: [{
+            tabRenderer: {
+              title: 'Home',
+              selected: true,
+              endpoint: { browseEndpoint: { browseId: channelId }, commandMetadata: { webCommandMetadata: { url: `/channel/${channelId}/featured` } } },
+              content: {
+                sectionListRenderer: {
+                  contents: [{
+                    richGridRenderer: {
+                      contents: [
+                        {
+                          richItemRenderer: {
+                            content: {
+                              videoRenderer: {
+                                videoId: 'vidRich00001',
+                                title: { runs: [{ text: 'Rich Video' }] },
+                                lengthText: { simpleText: '3:15' },
+                                shortViewCountText: { simpleText: '1.2M views' },
+                                publishedTimeText: { simpleText: '1 day ago' },
+                              },
+                            },
+                          },
+                        },
+                        {
+                          richItemRenderer: {
+                            content: {
+                              gridVideoRenderer: {
+                                videoId: 'vidGrid00002',
+                                title: { simpleText: 'Grid Video' },
+                                thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/vidGrid00002/hqdefault.jpg', width: 480, height: 360 }] },
+                                thumbnailOverlays: [{ thumbnailOverlayTimeStatusRenderer: { text: { simpleText: '4:05' } } }],
+                                shortViewCountText: { simpleText: '50K views' },
+                                publishedTimeText: { simpleText: '2 weeks ago' },
+                              },
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  }],
+                },
+              },
+            },
+          }],
+        },
+      },
+    });
+  });
+
+  const res = await request(`channel?id=${channelId}`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    id: channelId,
+    name: 'Music',
+    img: avatarUrl,
+    type: 'channel',
+    items: [
+      { id: 'vidRich00001', title: 'Rich Video', author: 'Music', authorId: channelId, duration: '03:15', subtext: '1.2M views • 1 day ago', type: 'video' },
+      { id: 'vidGrid00002', title: 'Grid Video', author: 'Music', authorId: channelId, duration: '04:05', subtext: '50K views • 2 weeks ago', type: 'video' },
+    ],
+  });
+  assert.deepEqual(requests, [{ browseId: channelId, clientName: 'MWEB' }]);
+
+  const missing = await request('channel?id=UCmissingChannel000000000');
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await missing.json(), { error: 'Track unavailable' });
+});
+
+test('channel fallback checks has_videos before calling getVideos and falls back to initial videos', async t => {
+  const video = Parser.parseItem({
+    videoRenderer: {
+      videoId: 'fallbackVid1',
+      title: { runs: [{ text: 'Initial Tab Video' }] },
+      lengthText: { simpleText: '2:30' },
+      shortViewCountText: { simpleText: '900 views' },
+    },
+  }, YTNodes.Video);
+  let getVideosCalled = false;
+  t.mock.method(Innertube, 'create', async () => ({
+    getChannel: async () => ({
+      metadata: { title: 'Topic Channel', avatar: [] },
+      has_videos: false,
+      videos: [video],
+      getVideos: async () => { getVideosCalled = true; throw new Error('Should not call getVideos'); },
+    }),
+  }));
+
+  const res = await request('channel?id=UC-9-kyTW8ZkZNDHQJ6FgpwQ');
+  assert.equal(res.status, 200);
+  assert.equal(getVideosCalled, false);
+  const body = await res.json();
+  assert.equal(body.name, 'Topic Channel');
+  assert.deepEqual(body.items.map(item => item.id), ['fallbackVid1']);
+});
+
+test('playlist uses YTMUSIC and falls back to MWEB browse or returns 404 when absent', async t => {
+  const firstPage = new YTMusic.Playlist({
+    data: {
+      contents: {
+        sectionListRenderer: {
+          contents: [
+            {
+              musicResponsiveHeaderRenderer: {
+                title: { runs: [{ text: 'Music Playlist' }] },
+                straplineTextOne: { runs: [{ text: 'Curator' }] },
+                thumbnail: { musicThumbnailRenderer: { thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/abc/hqdefault.jpg', width: 480 }] } } },
+              },
+            },
+            {
+              musicPlaylistShelfRenderer: {
+                contents: [musicRow('song', 'ytmTrack0001')],
+              },
+            },
+          ],
+        },
+      },
+    },
+  }, {});
+
+  let mode = 'ytmusic';
+  const browseClients = [];
+  t.mock.method(Innertube, 'create', async () => ({
+    music: {
+      async getPlaylist() {
+        if (mode === 'ytmusic') return firstPage;
+        throw new Error('Request to https://www.youtube.com/youtubei/v1/browse failed with status code 400');
+      },
+    },
+    actions: {
+      async execute(_endpoint, args) {
+        browseClients.push(args.client);
+        if (mode === 'missing') {
+          return Parser.parseResponse({
+            alerts: [{ alertRenderer: { type: 'ERROR', text: { simpleText: 'The playlist does not exist.' } } }],
+          });
+        }
+        return Parser.parseResponse({
+          header: {
+            playlistHeaderRenderer: {
+              playlistId: 'PLmweb1',
+              title: { simpleText: 'MWEB Playlist' },
+              ownerText: { runs: [{ text: 'MWEB Author' }] },
+              numVideosText: { runs: [{ text: '1 video' }] },
+              viewCountText: { simpleText: '10 views' },
+              descriptionText: { simpleText: '' },
+              stats: [],
+              briefStats: [],
+              shareData: { canShare: true },
+              editableDetails: { canDelete: false },
+              isEditable: false,
+              privacy: 'PUBLIC',
+            },
+          },
+          contents: {
+            singleColumnBrowseResultsRenderer: {
+              tabs: [{
+                tabRenderer: {
+                  selected: true,
+                  content: {
+                    sectionListRenderer: {
+                      contents: [{
+                        itemSectionRenderer: {
+                          contents: [{
+                            playlistVideoListRenderer: {
+                              contents: [{
+                                playlistVideoRenderer: {
+                                  videoId: 'mwebVid00001',
+                                  title: { runs: [{ text: 'MWEB Video' }], accessibility: { accessibilityData: { label: 'MWEB Video' } } },
+                                  shortBylineText: { runs: [{ text: 'Uploader', navigationEndpoint: { browseEndpoint: { browseId: 'UCup' } } }] },
+                                  lengthText: { simpleText: '3:40' },
+                                  lengthSeconds: '220',
+                                  thumbnail: { thumbnails: [] },
+                                  isPlayable: true,
+                                },
+                              }],
+                            },
+                          }],
+                        },
+                      }],
+                    },
+                  },
+                },
+              }],
+            },
+          },
+        });
+      },
+    },
+  }));
+
+  const ytmRes = await request('playlist?id=PLytm1');
+  assert.equal(ytmRes.status, 200);
+  const ytmBody = await ytmRes.json();
+  assert.equal(ytmBody.name, 'Music Playlist');
+  assert.equal(ytmBody.author, 'Curator');
+  assert.equal(ytmBody.items[0].id, 'ytmTrack0001');
+
+  mode = 'mweb';
+  const mwebRes = await request('playlist?id=PLmweb1');
+  assert.equal(mwebRes.status, 200);
+  const mwebBody = await mwebRes.json();
+  assert.equal(mwebBody.name, 'MWEB Playlist');
+  assert.equal(mwebBody.author, 'MWEB Author');
+  assert.deepEqual(mwebBody.items.map(item => item.id), ['mwebVid00001']);
+  assert.deepEqual(browseClients, ['MWEB']);
+
+  mode = 'missing';
+  const notFoundRes = await request('playlist?id=PLmissing');
+  assert.equal(notFoundRes.status, 404);
+  assert.deepEqual(await notFoundRes.json(), { error: 'Track unavailable' });
+});
+
+test('open search sends identifying Openverse headers and falls back to Archive for Bach when Openverse fails', async t => {
+  const seenOpenverseHeaders = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.hostname === 'api.audius.co') return Response.json({ data: [] });
+    if (url.hostname === 'api.freetouse.com') return Response.json({ data: [] });
+    if (url.hostname === 'api.openverse.org') {
+      seenOpenverseHeaders.push(new Headers(init?.headers));
+      return new Response(null, { status: 429 });
+    }
+    assert.equal(url.hostname, 'archive.org');
+    if (url.pathname === '/advancedsearch.php') {
+      return Response.json({ response: { docs: [{ identifier: 'bach-netlabel-01', title: 'Bach Prelude' }] } });
+    }
+    assert.equal(url.pathname, '/metadata/bach-netlabel-01');
+    return Response.json({
+      metadata: { mediatype: 'audio', licenseurl: 'https://creativecommons.org/publicdomain/mark/1.0/', creator: 'J. S. Bach' },
+      files: [{ name: 'prelude.mp3', title: 'Prelude in C', length: '125' }],
+    });
+  });
+
+  const res = await request('search?q=Bach', 'GET', {
+    MUSIC_CATALOG: 'open',
+    OPENVERSE_ACCESS_TOKEN: 'ov-secret-token',
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Cache-Control'), 'no-store');
+  const tracks = await res.json();
+  assert.equal(tracks.length, 1);
+  assert.equal(tracks[0].id, 'archive:bach-netlabel-01:prelude.mp3');
+  assert.equal(tracks[0].title, 'Prelude in C');
+  assert.equal(seenOpenverseHeaders.length, 1);
+  assert.match(seenOpenverseHeaders[0].get('User-Agent') || '', /^M14U\//);
+  assert.equal(seenOpenverseHeaders[0].get('Accept'), 'application/json');
+  assert.equal(seenOpenverseHeaders[0].get('Authorization'), 'Bearer ov-secret-token');
+});
+
+test('search-discovery in open mode resolves a rich CC pool and tolerates Openverse outage', async t => {
+  let openverseFails = false;
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.hostname === 'api.audius.co') {
+      const id = url.pathname.split('/').pop();
+      return Response.json({
+        data: {
+          id,
+          title: `Audius ${id}`,
+          permalink: `/artist/${id}`,
+          duration: 160,
+          license: 'Attribution CC BY',
+          is_streamable: true,
+          access: { stream: true },
+          user: { id: 'u1', name: 'Audius Artist' },
+        },
+      });
+    }
+    if (url.hostname === 'api.freetouse.com') {
+      const id = url.pathname.split('/').pop();
+      return Response.json({
+        data: {
+          id,
+          title: `FreeToUse ${id}`,
+          status: 1,
+          is_premium: false,
+          duration: 130,
+          artists: [[1, { name: 'FTU Artist' }]],
+          files: { mp3: `https://eu.data.freetouse.com/music/tracks/${id}.mp3` },
+        },
+      });
+    }
+    if (url.hostname === 'archive.org') {
+      return Response.json({
+        metadata: { mediatype: 'audio', licenseurl: 'https://creativecommons.org/publicdomain/zero/1.0/', creator: 'Archive Artist' },
+        files: [
+          { name: '01_Divide.mp3', title: 'Divide', length: '180' },
+          { name: '01 - Спутник - волк.MP3', title: 'Volk', length: '210' },
+        ],
+      });
+    }
+    assert.equal(url.hostname, 'api.openverse.org');
+    if (openverseFails) return new Response(null, { status: 429 });
+    const id = url.pathname.split('/').filter(Boolean).pop();
+    return Response.json({
+      id,
+      title: `Openverse ${id}`,
+      creator: 'OV Artist',
+      category: 'music',
+      source: 'jamendo',
+      url: 'https://prod-1.storage.jamendo.com/?trackid=355482&format=mp32',
+      duration: 185000,
+      license_url: 'https://creativecommons.org/licenses/by-sa/3.0/',
+      foreign_landing_url: 'https://www.jamendo.com/track/355482',
+    });
+  });
+
+  const healthy = await request('search-discovery', 'GET', { MUSIC_CATALOG: 'open' });
+  assert.equal(healthy.status, 200);
+  const healthyBody = await healthy.json();
+  assert.equal(healthyBody.openCatalog, true);
+  assert.ok(healthyBody.tracks.length >= 8);
+  assert.ok(healthyBody.tracks.every(track => !('adaptiveFormats' in track) && !('url' in track)));
+
+  openverseFails = true;
+  const degraded = await request('search-discovery', 'GET', { MUSIC_CATALOG: 'open' });
+  assert.equal(degraded.status, 200);
+  assert.equal(degraded.headers.get('Cache-Control'), 'no-store');
+  const degradedBody = await degraded.json();
+  assert.equal(degradedBody.openCatalog, true);
+  assert.ok(degradedBody.tracks.length >= 8);
+  assert.ok(degradedBody.tracks.every(track => !track.id.startsWith('openverse:')));
+});

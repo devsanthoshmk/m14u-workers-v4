@@ -1,4 +1,4 @@
-import { YTNodes, type Helpers } from 'youtubei.js';
+import { YTNodes, type Helpers } from 'youtubei.js/cf-worker';
 import { getClient, getThumbnail, formatDuration, stringField } from './utils.js';
 
 function browseId(endpoint?: YTNodes.NavigationEndpoint) {

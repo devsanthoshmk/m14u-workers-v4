@@ -1,7 +1,7 @@
 import {
   ItemSectionContinuation, MusicPlaylistShelfContinuation, MusicShelfContinuation, Parser, ReloadContinuationItemsCommand,
   YTNodes, type Helpers, type Innertube,
-} from 'youtubei.js';
+} from 'youtubei.js/cf-worker';
 import { artistSongMapper } from './getArtist.js';
 import { getClient, getThumbnail, listMapper, streamMapper, stringField } from './utils.js';
 import { boundedPlaylistMetadata, fingerprint, nextMusicCursor, readMusicCursor, type PlaylistMetadata } from './musicPageCursor.js';

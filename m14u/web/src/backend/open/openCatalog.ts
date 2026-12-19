@@ -1,16 +1,44 @@
 import type { TrackItem } from '../../types/music.js';
-import { resolveArchive } from './archiveCatalog.js';
-import { ProviderBudget } from '../providerBudget.js';
+import { resolveArchive, searchArchive, suggestArchive } from './archiveCatalog.js';
+import { ProviderBudget, ProviderTimeout } from '../providerBudget.js';
 import { nonSong } from './musicSearchFilter.js';
+
+export interface OpenCatalogOptions {
+  openverseToken?: string;
+}
 
 const commons = 'https://commons.wikimedia.org';
 const audius = 'https://api.audius.co/v1/tracks';
 const openverse = 'https://api.openverse.org/v1/audio/';
 const freeToUse = 'https://api.freetouse.com/v3/music/tracks';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const commonsHeaders = { 'Api-User-Agent': 'M14U/1.0 (https://github.com/devsanthoshmk/m14u-workers-v4)' };
+const userAgent = 'M14U/1.0 (https://github.com/devsanthoshmk/m14u-workers-v4)';
+const commonsHeaders = { 'Api-User-Agent': userAgent };
 const numericId = /^[1-9]\d{0,11}$/;
 const audiusId = /^[A-Za-z0-9]{1,24}$/;
+
+const FEATURED_OPEN_PICKS = [
+  'freetouse:db409ac0-930a-4f4f-bff3-a63278673a6f',
+  'audius:ng9rl',
+  'archive:intheheartofthedivide_20250214:01_Divide.mp3',
+  'openverse:1a799f3d-527d-47f8-b222-33d4c619f94c',
+  'freetouse:4174a3ca-c40c-41a7-8bfa-67c259eac7c1',
+  'audius:abkvg',
+  'archive:sputnikrecords051:01%20-%20%D0%A1%D0%BF%D1%83%D1%82%D0%BD%D0%B8%D0%BA%20-%20%D0%B2%D0%BE%D0%BB%D0%BA.MP3',
+  'openverse:7d573956-f2f0-457a-9ed6-3b2de0280c4e',
+  'freetouse:7c153ab0-cf52-4ae2-8402-b0f96eddc0f3',
+  'freetouse:fc95e0bb-e942-4c4b-874b-a194fd200cf3',
+];
+
+function openverseHeaders(token?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'User-Agent': userAgent,
+  };
+  const trimmed = token?.trim();
+  if (trimmed) headers.Authorization = `Bearer ${trimmed}`;
+  return headers;
+}
 type OpenTrack = TrackItem & { sourceUrl: string };
 type Recording = OpenTrack & { url: string; mime: string; encoding: string };
 
@@ -115,11 +143,12 @@ function audiusTrack(track: AudiusTrack): Recording | null {
     url: `${audius}/${track.id}/stream`, mime: 'audio/mpeg', encoding: 'mp3' };
 }
 
-function searchSongProviders(budget: ProviderBudget, q: string) {
+function searchSongProviders(budget: ProviderBudget, q: string, options?: OpenCatalogOptions) {
+  const ovHeaders = openverseHeaders(options?.openverseToken);
   return [
     json<{ data?: AudiusTrack[] }>(budget, `${audius}/search?${new URLSearchParams({ query: q, limit: '30' })}`)
       .then(result => (result?.data ?? []).flatMap(track => audiusTrack(track) ?? [])),
-    json<{ results?: IndexedAudio[] }>(budget, `${openverse}?${new URLSearchParams({ q, category: 'music', source: 'jamendo', license: 'by,by-sa,cc0,pdm', page_size: '12', format: 'json' })}`, { Accept: 'application/json' })
+    json<{ results?: IndexedAudio[] }>(budget, `${openverse}?${new URLSearchParams({ q, category: 'music', source: 'jamendo', license: 'by,by-sa,cc0,pdm', page_size: '12', format: 'json' })}`, ovHeaders)
       .then(result => (result?.results ?? []).flatMap(track => indexedTrack(track) ?? [])),
     json<{ data?: FreeTrack[] }>(budget, `${freeToUse}/search?${new URLSearchParams({ query: q, limit: '12' })}`)
       .then(result => (result?.data ?? []).flatMap(track => freeTrack(track) ?? [])),
@@ -144,12 +173,13 @@ function indexedCandidate(raw: IndexedAudio): Candidate[] {
   return track ? [{ track, tags: track.tags ?? [] }] : [];
 }
 
-export async function recommendOpen(budget: ProviderBudget, id: string): Promise<TrackItem[]> {
+export async function recommendOpen(budget: ProviderBudget, id: string, options?: OpenCatalogOptions): Promise<TrackItem[]> {
   const [provider, key, extra] = id.split(':');
   if (!key || extra !== undefined) return [];
   const audiusSeed = provider === 'audius' && audiusId.test(key);
   const indexedSeed = provider === 'openverse' && uuid.test(key);
   if (!audiusSeed && !indexedSeed) return [];
+  const ovHeaders = openverseHeaders(options?.openverseToken);
 
   async function optional<T>(lookup: Promise<T>): Promise<T | undefined> {
     try { return await lookup; } catch { budget.markDegraded(); }
@@ -157,7 +187,7 @@ export async function recommendOpen(budget: ProviderBudget, id: string): Promise
 
   const seed = audiusSeed
     ? (await optional(json<{ data?: AudiusTrack }>(budget, `${audius}/${key}`)))?.data
-    : await optional(json<IndexedAudio>(budget, `${openverse}${key}/?format=json`, { Accept: 'application/json' }));
+    : await optional(json<IndexedAudio>(budget, `${openverse}${key}/?format=json`, ovHeaders));
   if (!seed) return [];
   const [anchor] = 'creator' in seed ? indexedCandidate(seed) : audiusCandidate(seed);
   if (!anchor || anchor.track.id !== id) return [];
@@ -176,7 +206,7 @@ export async function recommendOpen(budget: ProviderBudget, id: string): Promise
   const secondaryTag = anchor.tags[1];
   const indexedQuery = (filter: Record<string, string>) => async () => ((await optional(json<{ results?: IndexedAudio[] }>(budget,
     `${openverse}?${new URLSearchParams({ category: 'music', source: 'jamendo', license: 'by,by-sa,cc0,pdm', page_size: '12', format: 'json', ...filter })}`,
-    { Accept: 'application/json' })))?.results ?? []).flatMap(indexedCandidate);
+    ovHeaders)))?.results ?? []).flatMap(indexedCandidate);
   if (indexedSeed) lookups.push(indexedQuery({ creator: anchor.track.author.slice(0, 100) }));
   if (tag) {
     lookups.push(indexedQuery({ tags: tag }));
@@ -210,13 +240,10 @@ export async function recommendOpen(budget: ProviderBudget, id: string): Promise
   }).slice(0, 5);
 }
 
-export async function searchOpen(budget: ProviderBudget, q: string): Promise<TrackItem[]> {
-  const results = await Promise.allSettled(searchSongProviders(budget, q));
+export async function searchOpen(budget: ProviderBudget, q: string, options?: OpenCatalogOptions): Promise<TrackItem[]> {
+  const results = await Promise.allSettled(searchSongProviders(budget, q, options));
   if (results.some(result => result.status === 'rejected')) budget.markDegraded();
-  if (results.every(result => result.status === 'rejected')) {
-    const failed = results.find(result => result.status === 'rejected');
-    throw failed?.reason;
-  }
+  budget.checkDeadline();
   const groups = results.map(result => result.status === 'fulfilled' ? result.value : []);
   const tracks = new Map<string, TrackItem>();
   for (let i = 0; i < Math.max(...groups.map(group => group.length)); i++) {
@@ -227,19 +254,23 @@ export async function searchOpen(budget: ProviderBudget, q: string): Promise<Tra
       tracks.set(track.id, recordingMetadata(track));
     }
   }
-  return [...tracks.values()].slice(0, 36);
+  if (tracks.size > 0) return [...tracks.values()].slice(0, 36);
+  // Fall back to Internet Archive only when primary Open Audio search yields no tracks.
+  return searchArchive(budget, q);
 }
 
-export async function suggestOpen(budget: ProviderBudget, q: string) {
-  const results = await Promise.allSettled(searchSongProviders(budget, q));
+export async function suggestOpen(budget: ProviderBudget, q: string, options?: OpenCatalogOptions) {
+  const results = await Promise.allSettled(searchSongProviders(budget, q, options));
   if (results.some(result => result.status === 'rejected')) budget.markDegraded();
-  if (results[0].status === 'rejected' && results.every(result => result.status === 'rejected')) throw results[0].reason;
-  return [...new Set(results.flatMap(result => result.status === 'fulfilled'
+  budget.checkDeadline();
+  const titles = [...new Set(results.flatMap(result => result.status === 'fulfilled'
     ? result.value.map(entry => entry.title) : []))]
     .filter(title => !nonSong.test(title)).slice(0, 12);
+  if (titles.length > 0) return titles;
+  return suggestArchive(budget, q);
 }
 
-export async function resolveOpen(budget: ProviderBudget, id: string) {
+export async function resolveOpen(budget: ProviderBudget, id: string, options?: OpenCatalogOptions) {
   if (id.startsWith('archive:')) return resolveArchive(budget, id);
   const [provider, key, extra] = id.split(':');
   if (!key || extra !== undefined) return null;
@@ -250,7 +281,7 @@ export async function resolveOpen(budget: ProviderBudget, id: string) {
     const result = await json<{ data?: AudiusTrack }>(budget, `${audius}/${key}`);
     if (result?.data?.id === key) recording = audiusTrack(result.data);
   } else if (provider === 'openverse' && uuid.test(key)) {
-    const result = await json<IndexedAudio>(budget, `${openverse}${key}/?format=json`, { Accept: 'application/json' });
+    const result = await json<IndexedAudio>(budget, `${openverse}${key}/?format=json`, openverseHeaders(options?.openverseToken));
     if (result) recording = indexedTrack(result);
   } else if (provider === 'freetouse' && uuid.test(key)) {
     const result = await json<{ data?: FreeTrack }>(budget, `${freeToUse}/${key}`);
@@ -261,16 +292,22 @@ export async function resolveOpen(budget: ProviderBudget, id: string) {
   return { ...metadata, adaptiveFormats: [{ url, type: mime, encoding, bitrate: '0' }] };
 }
 
-export async function featuredOpen(budget: ProviderBudget): Promise<TrackItem[]> {
-  const picks = ['audius:ng9rl', 'openverse:1a799f3d-527d-47f8-b222-33d4c619f94c', 'freetouse:db409ac0-930a-4f4f-bff3-a63278673a6f'];
-  const results = await Promise.allSettled(picks.map(id => resolveOpen(budget, id)));
-  return results.flatMap(result => {
-    if (result.status === 'rejected' || !result.value) {
+export async function featuredOpen(budget: ProviderBudget, options?: OpenCatalogOptions): Promise<TrackItem[]> {
+  const resolved = await budget.map(FEATURED_OPEN_PICKS, async id => {
+    try {
+      const item = await resolveOpen(budget, id, options);
+      if (!item) {
+        budget.markDegraded();
+        return null;
+      }
+      const track: TrackItem & { adaptiveFormats?: unknown } = { ...item };
+      delete track.adaptiveFormats;
+      return track;
+    } catch (err) {
+      if (err instanceof ProviderTimeout || budget.expired) throw err;
       budget.markDegraded();
-      return [];
+      return null;
     }
-    const track: TrackItem & { adaptiveFormats?: unknown } = { ...result.value };
-    delete track.adaptiveFormats;
-    return [track];
   });
+  return resolved.filter((track): track is TrackItem => track !== null);
 }
