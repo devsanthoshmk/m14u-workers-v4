@@ -9,7 +9,7 @@ import { appUserPlaylists, getAppMusicCollections } from '@/services/music/appCo
 import { refKey, type ImportSource, type MusicError, type PresentedEntity, type Ref, type RequestContext, type Result } from '@/services/music';
 import { fail } from '@/services/music/domain';
 import {
-  browseSectionKeys, homeSectionLoaders, homeSongRef, hydrateHomeCover, isBrowseSection,
+  browseSectionKeys, getHomeDetailCollections, homeSectionLoaders, homeSongRef, hydrateHomeCover, isBrowseSection,
   loadHomeBrowseSections, loadHomeSelection, localHomeDetail, playHomeTracks,
   type HomeDetail, type HomeItems, type HomeSectionKey, type HomeTarget,
 } from '@/services/music/homeCollections';
@@ -23,6 +23,7 @@ type Selection = Omit<HomeDetail, 'cover' | 'trackError'> & {
   error: MusicError | null;
   loadingMore: boolean;
   rowsOmitted: boolean;
+  parent: Selection | null;
 };
 type CollectionCard = PresentedEntity<'album'> | PresentedEntity<'playlist'>;
 
@@ -43,11 +44,12 @@ function sectionResult<T>(previous: { items: T[] }, result: Result<T[]>) {
   return { items: result.data, status: result.data.length ? 'ready' as const : 'empty' as const, error: null };
 }
 
-function resolvedSelection(target: HomeTarget, detail: HomeDetail): Selection {
+function resolvedSelection(target: HomeTarget, detail: HomeDetail, parent: Selection | null = null): Selection {
   return {
     name: detail.name, cover: detail.cover, tracks: detail.tracks, occurrences: detail.occurrences,
+    albums: detail.albums, gallery: detail.gallery,
     nextCursor: detail.nextCursor, completeness: detail.completeness, error: detail.trackError,
-    target, status: 'ready', loadingMore: false, rowsOmitted: detail.rowsOmitted,
+    target, status: 'ready', loadingMore: false, rowsOmitted: detail.rowsOmitted, parent,
   };
 }
 
@@ -243,24 +245,33 @@ export function useHomeCollections({ active = true, loadSongs = true, loadSectio
     };
   }, [active, loadSongs, loadSections, scope, retry, closeSelection, hydrateCover]);
 
-  const select = useCallback(async (target: HomeTarget) => {
+  const select = useCallback(async (target: HomeTarget, parent?: Selection) => {
     if (!mounted.current) return;
     activeSelection.current?.abort();
     continuation.current?.abort();
     continuation.current = null;
     const controller = new AbortController();
     activeSelection.current = controller;
-    setSelection({
-      target, status: 'loading', name: '', cover: null, tracks: [], occurrences: [],
+    setSelection(previous => ({
+      target, status: 'loading', name: '', cover: null, tracks: [], albums: [], occurrences: [],
       nextCursor: null, completeness: 'unknown', error: null, loadingMore: false, rowsOmitted: false,
-    });
+      parent: parent ? { ...parent, loadingMore: false } : previous?.target === target ? previous.parent : null,
+    }));
     const result = await loadHomeSelection(target, controller.signal).catch(() => ({ ok: false as const, error: unexpected() }));
     if (controller.signal.aborted) return;
     setSelection(previous => {
       if (!previous || activeSelection.current !== controller || previous.status !== 'loading') return previous;
-      return result.ok ? resolvedSelection(target, result.data)
+      return result.ok ? resolvedSelection(target, result.data, previous.parent)
         : { ...previous, status: result.error.code === 'unsupported' ? 'unsupported' : 'error', error: result.error };
     });
+  }, []);
+
+  const goBack = useCallback((parent: Selection) => {
+    activeSelection.current?.abort();
+    continuation.current?.abort();
+    activeSelection.current = null;
+    continuation.current = null;
+    setSelection(parent);
   }, []);
 
   const loadMore = useCallback(async () => {
@@ -270,7 +281,7 @@ export function useHomeCollections({ active = true, loadSongs = true, loadSectio
     const controller = new AbortController();
     continuation.current = controller;
     setSelection({ ...selection, loadingMore: true, error: null });
-    const result = await getAppMusicCollections().tracks(ref, { cursor: selection.nextCursor }, { signal: controller.signal })
+    const result = await getHomeDetailCollections(selection.target).tracks(ref, { cursor: selection.nextCursor }, { signal: controller.signal })
       .catch(() => ({ ok: false as const, error: unexpected() }));
     if (controller.signal.aborted || continuation.current !== controller) return;
     continuation.current = null;
@@ -297,7 +308,17 @@ export function useHomeCollections({ active = true, loadSongs = true, loadSectio
   }, [sections.userPlaylists]);
 
   return useMemo(() => ({
-    sections, selection, retry, hydrateCover, select, closeSelection, loadMore, catalogKey: route, songRef: homeSongRef,
+    sections, retry, hydrateCover, select, closeSelection, loadMore, catalogKey: route, songRef: homeSongRef,
+    selection: selection && {
+      ...selection,
+      openRelated: (ref: Ref<'album'> | Ref<'artist'> | Ref<'playlist'>) =>
+        select({
+          kind: 'provider', ref,
+          fromGallery: selection.target.kind === 'artistGallery' ||
+            (selection.target.kind === 'provider' && selection.target.fromGallery) ? true : undefined,
+        }, selection),
+      goBack: selection.parent ? () => goBack(selection.parent!) : undefined,
+    },
     play: (index = 0) => selection?.status === 'ready'
       ? playHomeTracks(selection.tracks, index) : Promise.resolve(fail<void>('invalid-input', 'Select a track to play')),
     playRow(index: number) {
@@ -315,5 +336,5 @@ export function useHomeCollections({ active = true, loadSongs = true, loadSectio
         combined.cleanup();
       }
     },
-  }), [sections, selection, retry, hydrateCover, select, closeSelection, loadMore, route]);
+  }), [sections, selection, retry, hydrateCover, select, closeSelection, loadMore, goBack, route]);
 }

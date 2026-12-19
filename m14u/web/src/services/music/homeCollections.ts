@@ -4,7 +4,7 @@ import { appMusic, appUserPlaylists, getAppMusicCollections, getHomeBrowseCollec
 import { appSongRef, toPlayerTrack } from './appAdapters';
 import { collectionArtwork, entityArtwork, type ArtworkDescriptor } from './artwork';
 import type { EntityRef, PresentedEntity, TrackCollectionRef, UserPlaylist } from './collections';
-import { fail, ok, refKey, type MusicError, type Ref, type Result, type Song } from './domain';
+import { fail, ok, refKey, type Album, type ArtistGallery, type ChannelRef, type MusicError, type Ref, type Result, type Song } from './domain';
 import { searchHomeCategories, type HomeCategory } from './homeCategorySearch';
 import { normalizeEntity } from './normalize';
 
@@ -20,7 +20,16 @@ export interface HomeItems {
   mixes: HomeMix;
 }
 export type HomeSectionKey = keyof HomeItems;
-export type HomeTarget = { kind: 'provider'; ref: EntityRef } | { kind: 'local'; id: string } | { kind: 'mix'; id: string };
+export type ArtistGalleryTarget = { kind: 'artistGallery'; refs: readonly Ref<'artist'>[] };
+export type HomeTarget = { kind: 'provider'; ref: EntityRef | ChannelRef; fromGallery?: true } | ArtistGalleryTarget |
+  { kind: 'local'; id: string } | { kind: 'mix'; id: string };
+
+export function homeTargetKey(target: HomeTarget): string {
+  if (target.kind === 'provider') return target.ref.kind === 'channel'
+    ? `provider:youtube:channel:${target.ref.id}` : `provider:${refKey(target.ref)}`;
+  if (target.kind === 'artistGallery') return `artistGallery:${target.refs.map(refKey).join(',')}`;
+  return `${target.kind}:${target.id}`;
+}
 export interface HomeMix {
   id: string;
   name: string;
@@ -215,15 +224,19 @@ export async function playHomeTracks(songs: readonly Song[], index = 0): Promise
   }
 }
 
+export function getHomeDetailCollections(target: Extract<HomeTarget, { kind: 'provider' }>) {
+  return target.fromGallery && target.ref.provider === 'youtube' ? appMusic.youtubeDetails : getAppMusicCollections();
+}
+
 export async function loadHomeSelection(target: HomeTarget, signal?: AbortSignal) {
   if (signal?.aborted) return fail<HomeDetail>('cancelled', 'Home selection cancelled');
-  if (target?.kind !== 'local' && target?.kind !== 'provider' && target?.kind !== 'mix') return fail<HomeDetail>('invalid-input', 'Invalid Home selection');
+  if (target?.kind !== 'local' && target?.kind !== 'provider' && target?.kind !== 'mix' && target?.kind !== 'artistGallery') return fail<HomeDetail>('invalid-input', 'Invalid Home selection');
   if (target.kind === 'mix') {
     const result = await generateHomeMixes(signal);
     if (!result.ok) return result;
     const mix = result.data.find(item => item.id === target.id);
     return mix ? ok<HomeDetail>({
-      name: mix.name, cover: mix.cover, tracks: mix.tracks, occurrences: [],
+      name: mix.name, cover: mix.cover, tracks: mix.tracks, albums: [], occurrences: [],
       nextCursor: null, completeness: 'complete', trackError: null, rowsOmitted: false,
     }) : fail<HomeDetail>('not-found', 'Generated mix is unavailable');
   }
@@ -234,12 +247,33 @@ export async function loadHomeSelection(target: HomeTarget, signal?: AbortSignal
     const playlist = result.data.find(item => item.id === target.id);
     return playlist ? ok(localHomeDetail(playlist)) : fail<HomeDetail>('not-found', 'User playlist was not found');
   }
-  const collections = getAppMusicCollections();
+  if (target.kind === 'artistGallery') {
+    if (!Array.isArray(target.refs) || [...target.refs].some(ref => !ref)) return fail<HomeDetail>('invalid-input', 'Invalid gallery references');
+    const result = await appMusic.youtubeDetails.artistGallery(target.refs, { signal });
+    if (!result.ok) return result;
+    return ok<HomeDetail>({
+      name: 'Your Library', cover: { kind: 'image', shape: 'square', url: null },
+      tracks: [], albums: [], gallery: result.data, occurrences: [], nextCursor: null,
+      completeness: 'complete', trackError: null, rowsOmitted: false,
+    }, result.warnings);
+  }
+  if (target.ref?.kind === 'channel') {
+    const result = await appMusic.youtubeDetails.channel(target.ref, { signal });
+    if (!result.ok) return result;
+    const { name, artwork, videos } = result.data;
+    const rowsOmitted = result.warnings.includes('rows-omitted');
+    return ok<HomeDetail>({
+      name, cover: { kind: 'image', shape: 'square', url: artwork }, tracks: videos, albums: [],
+      occurrences: [], nextCursor: null, completeness: 'unknown', trackError: null, rowsOmitted,
+    }, result.warnings);
+  }
+  if (!target.ref) return fail<HomeDetail>('invalid-input', 'Invalid Home detail reference');
+  const collections = getHomeDetailCollections(target);
   const detail = await collections.details(target.ref, {}, { signal });
   if (!detail.ok) return detail;
   const { entity, cover } = detail.data;
   if (entity.kind === 'song') return ok<HomeDetail>({
-    name: entity.name, cover, tracks: [entity], occurrences: [], nextCursor: null, completeness: 'complete', trackError: null, rowsOmitted: false,
+    name: entity.name, cover, tracks: [entity], albums: [], occurrences: [], nextCursor: null, completeness: 'complete', trackError: null, rowsOmitted: false,
   });
   const tracks = entity.kind === 'artist' ? await collections.tracks(entity.ref, {}, { signal }) : null;
   const page = entity.kind === 'artist' ? tracks?.ok ? tracks.data : null : entity.tracks;
@@ -247,6 +281,7 @@ export async function loadHomeSelection(target: HomeTarget, signal?: AbortSignal
   const rowsOmitted = warnings.includes('rows-omitted');
   return ok<HomeDetail>({
     name: entity.name, cover, tracks: page?.items ?? [], occurrences: [],
+    albums: entity.kind === 'artist' ? entity.albums ?? [] : [],
     nextCursor: page?.nextCursor ?? null, completeness: rowsOmitted ? 'unknown' : page?.completeness ?? 'unknown',
     trackError: tracks && !tracks.ok ? tracks.error : page ? null
       : { code: 'invalid-response', message: 'Provider did not include collection tracks' },
@@ -258,6 +293,8 @@ export interface HomeDetail {
   name: string;
   cover: ArtworkDescriptor;
   tracks: Song[];
+  albums: Album[];
+  gallery?: ArtistGallery;
   occurrences: string[];
   nextCursor: string | null;
   completeness: 'complete' | 'partial' | 'unknown';
@@ -268,6 +305,6 @@ export interface HomeDetail {
 export function localHomeDetail(playlist: UserPlaylist): HomeDetail {
   return {
     name: playlist.name, cover: playlist.cover, tracks: playlist.entries.map(entry => entry.song),
-    occurrences: playlist.entries.map(entry => entry.occurrenceId), nextCursor: null, completeness: 'complete', trackError: null, rowsOmitted: false,
+    albums: [], occurrences: playlist.entries.map(entry => entry.occurrenceId), nextCursor: null, completeness: 'complete', trackError: null, rowsOmitted: false,
   };
 }

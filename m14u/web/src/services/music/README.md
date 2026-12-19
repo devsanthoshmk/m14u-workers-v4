@@ -41,7 +41,7 @@ Use `androidMusicPolicy` for the Android default and pass native capabilities to
 
 ### List compatibility
 
-Existing list commands accept bare YouTube IDs. Album, artist, and playlist commands also accept `jiosaavn:<id>`. [List compatibility](appLists.ts) resolves a provider-qualified reference at the application boundary. Album and artist lookups retain track and album metadata where supplied. A playlist opens one page by default. Passing `all: true` follows up to 12 continuations inside one 15-second request budget and reports a continuation when more rows remain. The list store keeps its existing presentation shape, cancels on a newer load or Clear, and commits only the current result. Typed YouTube channel and artist gallery operations validate references and map provider responses to list items.
+Existing list commands accept bare YouTube IDs. Album, artist, and playlist commands also accept `jiosaavn:<id>`. [List compatibility](appLists.ts) resolves a provider-qualified reference at the application boundary. Album and artist lookups retain track and album metadata where supplied. A playlist opens one page by default. Passing `all: true` follows up to 12 continuations inside one 15-second request budget and reports a continuation when more rows remain. The headless list store serves console commands and tests through `useListStore.getState()`. It keeps its existing presentation shape, cancels on a newer load or Clear, and commits only the current result. Typed YouTube channel and artist gallery operations validate references and map provider responses to list items.
 
 ## Application discovery
 
@@ -120,6 +120,10 @@ Use [the console quick reference](../../../../../docs/CONSOLE-API.md#music-colle
 [The Home hook](../../hooks/useHomeCollections.ts) owns lane requests, cover scheduling, selected detail, continuation, ordered playback, and mutation refresh. Pass the route's `active` flag and set `loadSongs: false` when existing Home song discovery already supplies the rendered shelf.
 
 The desktop shell uses the same hook with `loadSections: false` to open saved details from any route. This mode loads the local playlist list for the sheet's import controls and skips discovery requests, mix updates, and lane cover hydration.
+
+Artist details retain the albums supplied by the provider even when the artist's track request fails. Selecting an album opens it in the same sheet. Back restores the prior selection and its loaded track pages.
+
+A YouTube channel opens with `{ kind: 'provider', ref: { provider: 'youtube', kind: 'channel', id } }` and shows video rows. An artist gallery opens with `{ kind: 'artistGallery', refs }` and groups user artists, related artists, and related playlists. Pass one to twelve YouTube artist references. These targets and their gallery links read YouTube metadata directly. Track playback and playlist imports use the existing catalog and platform policy. Only provider playlists, albums, and artists support saved membership.
 
 ### Home capabilities
 
