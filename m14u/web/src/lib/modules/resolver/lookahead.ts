@@ -1,3 +1,4 @@
+import type { ExplicitAudioQuality } from '@/lib/modules/playback/audioQuality';
 import type { AudioStream, TrackItem } from '@/types/music';
 import { isJioSaavnTrack } from '@/services/jiosaavn/jiosaavn';
 import type {
@@ -28,6 +29,7 @@ export type StreamResolverFn = (
     id: string,
     prefetch?: boolean,
     signal?: AbortSignal,
+    quality?: ExplicitAudioQuality,
 ) => Promise<StreamResolutionPayload | Record<'error' | 'message', string>>;
 
 export interface LookaheadStateSnapshot {

@@ -1,6 +1,7 @@
 import { createBrowserPlaybackTransport } from '@/lib/modules/playback/browserTransport';
 import { getNativeCapabilities, isAndroid, isNative } from '@/lib/utils/platform';
-import { initializePlayerStore } from '@/stores/playerStore';
+import { initializePlayerStore, usePlayerStore } from '@/stores/playerStore';
+import { useUIStore } from '@/stores/uiStore';
 
 export async function initializePlayback(): Promise<void> {
     const dedupeSelection = !isNative();
@@ -11,4 +12,9 @@ export async function initializePlayback(): Promise<void> {
     } else {
         initializePlayerStore({ browser: createBrowserPlaybackTransport(), dedupeSelection }, storage);
     }
+    const apply = usePlayerStore.getState().applyAudioQuality;
+    await apply(useUIStore.getState().audioQuality);
+    useUIStore.subscribe((state, previous) => {
+        if (state.audioQuality !== previous.audioQuality) void apply(state.audioQuality);
+    });
 }

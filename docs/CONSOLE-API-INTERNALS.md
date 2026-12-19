@@ -70,6 +70,8 @@ web/src/lib/testing/
 - `music.saved()` and `music.setSaved(ref, saved)` use the sidebar library composition. Successful writes notify the same subscribers used for local playlist changes.
 - `music.openSavedDetail(target)` dispatches the same transient UI store action as a desktop sidebar row or an Explore channel card. The shell owns the sheet and its detail request at every viewport width.
 - **Home commands** share lane, detail, cover, and playback services with the Home hook. The mounted detail sheet owns its selection, focus, and page loading state. The console returns data for independent scripts.
+- `m14u.audioQuality(quality?)` reads and writes the same UI preference as Settings and Now Playing. The playback runtime subscribes to changes and reloads the active JioSaavn queue row.
+
 - **Theme commands** use the same store actions as the topbar and Settings and use the store's resolver for system mode.
 - **Queue commands use zero-based integer indices.** `queue.remove(index)` translates the index to a store `queueId`.
 - `androidUpdate.dismiss()` calls the same session-scoped store action as the Android APK notice.

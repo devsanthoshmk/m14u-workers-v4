@@ -55,6 +55,8 @@ Pass an exact bitrate in kbps with `?quality=96`, `?quality=160`, or `?quality=3
 
 The `/version` response advertises `data.audioQualities` on audio-enabled origins. This lists supported request values. Availability varies by track. Invalid, empty, or repeated quality values return `400`. An unavailable bitrate in song metadata returns `404`. If the CDN cannot serve the selected file, existing upstream error handling applies. Explicit requests never silently change bitrate.
 
+In M14U, choose Audio Quality in Settings or open the Stereo Audio control in Now Playing while JioSaavn is active. Auto is the default. The browser tries its audio origins at the requested bitrate, then tries Auto if those loads fail. The app keeps the saved preference for the next track. YouTube and Open Audio use their own stream selection.
+
 A client can use buffer depth, stalls, or measured throughput to pick the next bitrate. To recover from an origin or playback failure at the same bitrate, keep the query parameter and try the next origin. Vercel and the Worker may point to the same CDN, while Render relays the bytes. To change bitrate, load the new URL and seek to the saved **playback time**. Each bitrate is a different file, so do not carry byte offsets or `If-Range` validators across a bitrate switch.
 
 Successful redirect responses and Render `200`/`206` responses include `X-Audio-Quality`. Browser fetches that follow a cross-origin redirect see the final CDN response. Clients using an explicit bitrate can use their requested value to track the selection.

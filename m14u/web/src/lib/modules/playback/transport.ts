@@ -1,3 +1,4 @@
+import type { AudioQuality } from '@/lib/modules/playback/audioQuality';
 import type { AudioStream, StreamData, TrackItem } from '@/types/music';
 import type { NativeCapabilities } from '@/plugins/NativePlayback';
 import type { StreamResolverFn } from '../resolver/lookahead';
@@ -15,6 +16,11 @@ export interface BrowserPlaybackEvents {
     onError(error: string, url: string): void;
 }
 
+export interface BrowserReload {
+    position: number;
+    shouldPlay(): boolean;
+}
+
 export interface BrowserPlaybackTransport {
     bind(events: BrowserPlaybackEvents): void;
     hasSource(): boolean;
@@ -22,7 +28,7 @@ export interface BrowserPlaybackTransport {
     isActive(): boolean;
     listened(): number;
     selectPlayableStreams(streams: AudioStream[]): AudioStream[];
-    start(url: string, volume: number, muted: boolean, timeoutMs: number, signal: AbortSignal): Promise<void>;
+    start(url: string, volume: number, muted: boolean, timeoutMs: number, signal: AbortSignal, reload?: BrowserReload): Promise<void>;
     play(): Promise<void>;
     pause(): void;
     clear(): void;
@@ -78,6 +84,7 @@ export interface NativePlaybackBridgeDeps {
         quality: string,
     ) => AudioStream | undefined | Promise<AudioStream | undefined>;
     getQuality: () => string;
+    getAudioQuality: () => AudioQuality;
     idleSleepTimer: {
         isActive: boolean;
         remainingSeconds: number;
@@ -103,6 +110,7 @@ export interface NativePlaybackBridge {
     prepareForQueueReplace: () => void;
     clear: () => void;
     scheduleLookahead: () => void;
+    refreshLookahead: () => void;
     setRepeatMode: (mode: RepeatMode) => void;
     control: (action: string, value?: number) => Promise<void>;
     syncTransport: (targetPlaying: boolean) => Promise<void>;
@@ -113,6 +121,7 @@ export interface NativePlaybackBridge {
         mimeType?: string;
         data?: StreamData;
         requiresFallback?: boolean;
+        reloadPosition?: number;
     }) => Promise<boolean>;
     initialize: () => void;
 }

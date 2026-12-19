@@ -66,7 +66,8 @@ export function createAppPlaybackPort(capabilities?: NativeCapabilities, resolve
         : [];
       const sources = resolved.data.adaptiveFormats.flatMap(source => {
         if (!source.type.startsWith('audio/')) return [];
-        if (source.url.startsWith('/') && localAudioUrls.includes(source.url)) {
+        const localAudioPath = source.url.replace(/\?quality=(96|160|320)$/, '');
+        if (source.url.startsWith('/') && localAudioUrls.includes(localAudioPath)) {
           return [{ url: source.url, mimeType: source.type, expiresAtMs: null }];
         }
         let url: URL;

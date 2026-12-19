@@ -3,6 +3,7 @@ import { bundledForegroundResolverEnabled, signedForegroundResolverConfigured } 
 import { useSaavnFallbackStore } from '@/services/jiosaavn/saavnFallback';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { useListeningPreferences } from '@/stores/listeningPreferences';
+import { AudioQualitySelect } from '@/components/player/AudioQualitySelect';
 import { LanguageMultiSelect } from '@/components/ui/LanguageMultiSelect';
 import { useUIStore, type ThemePreference } from '@/stores/uiStore';
 import { isAndroid, isNative } from '@/lib/utils/platform';
@@ -262,6 +263,13 @@ export function CatalogDialog({ androidCapabilities }: { androidCapabilities: Na
                     })}
                 </div>
             </section>
+
+            {dialog === 'settings' && (
+                <section className="mt-4 space-y-1">
+                    <AudioQualitySelect />
+                    <p className="text-xs text-muted-foreground">Applies to JioSaavn playback.</p>
+                </section>
+            )}
 
             {/* Mobile App Promotion — secondary below the settings controls */}
             {!native && (

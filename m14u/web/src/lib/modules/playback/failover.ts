@@ -1,3 +1,4 @@
+import type { ExplicitAudioQuality } from './audioQuality';
 import type { StreamData, TrackItem } from '@/types/music';
 import type { NativePlaybackState } from '@/plugins/NativePlayback';
 import { isJioSaavnTrack } from '@/services/jiosaavn/jiosaavn';
@@ -114,15 +115,17 @@ export async function resolveAndRecordYouTubeFallback({
     error,
     signal,
     isStale,
+    quality,
 }: {
     song: TrackItem;
     error: unknown;
     signal: AbortSignal;
     isStale: () => boolean;
+    quality?: ExplicitAudioQuality;
 }): Promise<{ stale: true } | { stale: false; match: ResolvedTrackFallback | null }> {
     const fallbackStore = useSaavnFallbackStore.getState();
     const match = fallbackStore.enabled
-        ? await fallbackStore.resolveTrackFallback(song, { signal })
+        ? await fallbackStore.resolveTrackFallback(song, { signal, quality })
         : null;
     if (signal.aborted || isStale()) {
         return { stale: true };

@@ -1,3 +1,4 @@
+import type { ExplicitAudioQuality } from '@/lib/modules/playback/audioQuality';
 import { isNative } from '@/lib/utils/platform';
 import type { TrackItem } from '@/types/music';
 import { formatDuration } from '@/utils/format';
@@ -129,21 +130,24 @@ function candidateOrigins(): string[] {
     return [primaryMetadataBase, jioSaavnWorkerApiBase];
 }
 
-function buildAudioUrl(apiBase: string, id: string, options?: JioSaavnAccessOptions) {
+type AudioAccessOptions = JioSaavnAccessOptions & { quality?: ExplicitAudioQuality };
+
+function buildAudioUrl(apiBase: string, id: string, options?: AudioAccessOptions) {
     const rawId = id.slice(songPrefix.length);
     if ((isNative() && !options?.allowNative) || !isJioSaavnTrack(id) || !SAFE_ID_RE.test(rawId)) return null;
-    return `${apiBase}/audio/${encodeURIComponent(rawId)}`;
+    const query = options?.quality ? `?quality=${options.quality}` : '';
+    return `${apiBase}/audio/${encodeURIComponent(rawId)}${query}`;
 }
 
-export function jioSaavnAudioUrl(id: string, options?: JioSaavnAccessOptions) {
+export function jioSaavnAudioUrl(id: string, options?: AudioAccessOptions) {
     return buildAudioUrl(primaryMetadataBase, id, options);
 }
 
-export function jioSaavnWorkerAudioUrl(id: string) {
-    return buildAudioUrl(jioSaavnWorkerApiBase, id);
+export function jioSaavnWorkerAudioUrl(id: string, options?: AudioAccessOptions) {
+    return buildAudioUrl(jioSaavnWorkerApiBase, id, options);
 }
 
-export function jioSaavnFallbackAudioUrl(id: string, options?: JioSaavnAccessOptions) {
+export function jioSaavnFallbackAudioUrl(id: string, options?: AudioAccessOptions) {
     if (renderOrigin === jioSaavnSearchOrigin) return null;
     return buildAudioUrl(`${renderOrigin}/api`, id, options);
 }

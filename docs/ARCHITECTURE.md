@@ -55,6 +55,8 @@ Clients can pin a bitrate across all three JioSaavn origins and resume by playba
 
 See [Android](CAPACITOR.md) for the bridge and service, and [setup](SETUP.md) for build and hosting configuration. The [Invidious provider review](research/invidious-provider-review.md) describes a retired playback path.
 
+Settings and Now Playing share the persisted `uiStore.audioQuality` preference. Playback composition forwards changes to the player store. For JioSaavn, the store reloads the same queue occurrence, seeks to the saved playback time, and restores the play or pause state. The browser tries the existing origins at the requested bitrate before trying Auto. Now Playing displays Auto when the browser loads that fallback.
+
 ## Android playback v2 architecture and contracts
 
 Pages serves the UI, catalog policy, bounded client lookahead, the foreground resolver for devices without headless support, and the signed v2 resolver bundle (with Workers Static Assets temporarily mirroring v2 for `v1.3.1` APKs). On capable APKs, Android owns trust verification, resolver execution, the recovery probe, offline bootstrap, and Media3 playback in both foreground and background. Pages prompts for APK updates based on the installed build, and `AppUpdater` still handles native release checks. See [Android updates](CAPACITOR.md#github-releases).

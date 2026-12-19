@@ -1,3 +1,4 @@
+import type { AudioQuality } from '@/lib/modules/playback/audioQuality';
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import type { TrackItem, AudioStream, StreamData } from '@/types/music';
@@ -83,10 +84,14 @@ interface PlayerStore {
     listeningHistory: ListeningHistoryItem [];
 
     // Player actions
-    playSong: (song: TrackItem) => Promise<void>;
+    playSong: (song: TrackItem, reload?: { position: number; playing: boolean }) => Promise<void>;
     togglePlay: () => Promise<void>;
     resume: () => Promise<void>;
     pause: () => void;
+    applyAudioQuality: (quality: AudioQuality) => Promise<void>;
+    playbackTrackId: string | null;
+    activeAudioQuality: AudioQuality | null;
+    activeAudioFormat: AudioStream | null;
     retryPlayback: () => Promise<void>;
     sleepTimer: Omit<typeof idleTimer, 'preset'> & { preset: SleepPreset | null };
     startSleepTimer: (preset: SleepPreset) => void;
@@ -158,6 +163,9 @@ export const usePlayerStore = create<PlayerStore>()(
             let retryAfterAudioUrl: string | null = null;
             let timer: ReturnType<typeof setInterval> | undefined;
             let recorded = false;
+            let priorListened = 0;
+            let qualityPreference: AudioQuality = 'auto';
+            let qualityReloadPosition: number | undefined;
             let wantsPlayback = false;
             let fade = 1;
 
@@ -169,6 +177,7 @@ export const usePlayerStore = create<PlayerStore>()(
                 resolveStream: getStreamData,
                 selectStream: preferredStream,
                 getQuality: () => config.quality,
+                getAudioQuality: () => qualityPreference,
                 idleSleepTimer: idleTimer,
             };
 
@@ -225,6 +234,7 @@ export const usePlayerStore = create<PlayerStore>()(
                         try {
                             const result = await resolveAndRecordYouTubeFallback({
                                 song,
+                                quality: qualityPreference === 'auto' ? undefined : qualityPreference,
                                 error: errorMessage,
                                 signal: attempt.signal,
                                 isStale: () => activeGeneration !== nativeBridge.getGeneration(),
@@ -277,6 +287,7 @@ export const usePlayerStore = create<PlayerStore>()(
 
             const recordListening = (listened: number) => {
                 const { currentSong } = get();
+                listened += priorListened;
                 if (!recorded && currentSong && listened >= 5) {
                     recorded = true;
                     get().addToHistory(currentSong, Math.floor(listened));
@@ -389,13 +400,36 @@ export const usePlayerStore = create<PlayerStore>()(
                 favorites: [],
                 listeningHistory: [],
 
+                playbackTrackId: null,
+                activeAudioQuality: null,
+                activeAudioFormat: null,
+
                 // === Playback Actions ===
 
-                playSong: async (song: TrackItem) => {
+                applyAudioQuality: async (quality) => {
+                    if (qualityPreference === quality) return;
+                    qualityPreference = quality;
                     const state = get();
-                    recordListening(transport.browser?.listened() ?? 0);
-                    recorded = false;
-                    wantsPlayback = true;
+                    const activeRow = state.queue[state.queueIndex];
+                    const trackId = activeRow && failover.resolveEffectiveTrackId(activeRow);
+                    if (!state.currentSong || !isJioSaavnTrack(trackId)) {
+                        transport.bridge?.refreshLookahead();
+                        return;
+                    }
+                    await state.playSong(state.currentSong, {
+                        position: qualityReloadPosition ?? state.currentTime,
+                        playing: state.isPlaying || (state.isBuffering && wantsPlayback),
+                    });
+                },
+
+                playSong: async (song, reload) => {
+                    const state = get();
+                    const listened = transport.browser?.listened() ?? 0;
+                    recordListening(listened);
+                    priorListened = reload ? priorListened + listened : 0;
+                    if (!reload) recorded = false;
+                    wantsPlayback = reload?.playing ?? true;
+                    qualityReloadPosition = reload?.position;
                     resumeSeq++;
                     const retryAfterUrl = retryAfterAudioUrl;
                     retryAfterAudioUrl = null;
@@ -413,6 +447,8 @@ export const usePlayerStore = create<PlayerStore>()(
                         ? failover.getActiveMatch(activeQueueId)
                         : undefined;
                     const effectiveTrackId = mappedFailover?.matchedTrack.id ?? song.id;
+                    const saavn = isJioSaavnTrack(effectiveTrackId);
+                    const quality = saavn && qualityPreference !== 'auto' ? qualityPreference : undefined;
                     if (nativeBridge) {
                         nativeBridge.prepareForPlay(standalone);
                     }
@@ -421,19 +457,22 @@ export const usePlayerStore = create<PlayerStore>()(
                     set({
                         ...(standalone ? { queue, originalQueue: queue, queueIndex: 0, isShuffled: false } : {}),
                         currentSong: song,
+                        playbackTrackId: effectiveTrackId,
+                        activeAudioQuality: null,
+                        activeAudioFormat: null,
                         isBuffering: true,
                         bufferingSince: Date.now(),
                         isPlaying: false,
                         error: null,
-                        currentTime: 0,
-                        duration: 0,
+                        currentTime: reload?.position ?? 0,
+                        duration: reload ? state.duration : 0,
                         streamData: null,
                         status: 'Loading stream...'
                     });
 
                     try {
                         const capabilities = transport.getCapabilities ? await transport.getCapabilities() : undefined;
-                        const resolution = await resolveTrack(effectiveTrackId, { signal: attempt.signal, capabilities });
+                        const resolution = await resolveTrack(effectiveTrackId, { signal: attempt.signal, capabilities, quality });
                         if (resolution.kind === 'native') {
                             await nativeBridge?.loadStream({ attempt, generation });
                             return;
@@ -476,26 +515,35 @@ export const usePlayerStore = create<PlayerStore>()(
                                 mimeType: stream.type,
                                 data,
                                 requiresFallback: Boolean(mappedFailover),
+                                reloadPosition: reload?.position,
                             });
                             return;
                         }
 
                         if (!browser) return;
-                        const baseCandidates = isJioSaavnTrack(effectiveTrackId)
+                        const baseCandidates = saavn
                             ? [streamUrl, ...candidateStreams.map(s => s.url).filter(url => url !== streamUrl)]
                             : [streamUrl];
                         const retryIndex = retryAfterUrl ? baseCandidates.indexOf(retryAfterUrl) + 1 : 0;
                         const candidateUrls = retryIndex
                             ? [...baseCandidates.slice(retryIndex), ...baseCandidates.slice(0, retryIndex)]
-                            : baseCandidates;
+                            : [...baseCandidates];
+                        if (quality) {
+                            const auto = await getStreamData(effectiveTrackId, false, attempt.signal);
+                            if ('adaptiveFormats' in auto) {
+                                candidateUrls.push(...auto.adaptiveFormats.map(format => format.url));
+                                data.adaptiveFormats = [...data.adaptiveFormats, ...auto.adaptiveFormats];
+                            }
+                        }
 
+                        let loadedUrl = streamUrl;
                         activeAudioAttempt = attempt;
                         try {
                             let lastPlayError: unknown;
                             let started = false;
                             for (let i = 0; i < candidateUrls.length; i++) {
                                 if (attempt.signal.aborted) return;
-                                if (!wantsPlayback) {
+                                if (!wantsPlayback && !reload) {
                                     if (!get().streamData) {
                                         browser?.clear();
                                     }
@@ -509,12 +557,14 @@ export const usePlayerStore = create<PlayerStore>()(
                                 );
                                 const timeoutMs = isFallbackOrigin ? 65_000 : !isLast ? 10_000 : 45_000;
                                 try {
-                                    await browser.start(candidateUrl, get().volume * fade, get().isMuted, timeoutMs, attempt.signal);
+                                    await browser.start(candidateUrl, get().volume * fade, get().isMuted, timeoutMs, attempt.signal,
+                                        reload ? { position: reload.position, shouldPlay: () => wantsPlayback } : undefined);
+                                    loadedUrl = candidateUrl;
                                     started = true;
                                     break;
                                 } catch (playErr) {
                                     if (attempt.signal.aborted) return;
-                                    if (!wantsPlayback) {
+                                    if (!wantsPlayback && !reload) {
                                         if (!get().streamData) {
                                             browser?.clear();
                                         }
@@ -540,7 +590,7 @@ export const usePlayerStore = create<PlayerStore>()(
                             if (activeAudioAttempt === attempt) activeAudioAttempt = undefined;
                         }
                         if (attempt.signal.aborted) return;
-                        if (!wantsPlayback) {
+                        if (!wantsPlayback && !reload) {
                             if (!get().streamData) {
                                 browser?.clear();
                             }
@@ -550,6 +600,8 @@ export const usePlayerStore = create<PlayerStore>()(
                         
                         set({ 
                             streamData: data,
+                            activeAudioQuality: saavn ? (baseCandidates.includes(loadedUrl) ? quality ?? 'auto' : 'auto') : null,
+                            activeAudioFormat: data.adaptiveFormats.find(format => format.url === loadedUrl) ?? null,
                             isBuffering: false,
                             status: '' 
                         });
@@ -566,6 +618,7 @@ export const usePlayerStore = create<PlayerStore>()(
                                 failover.markAttempted(activeQueueId);
                                 const result = await resolveAndRecordYouTubeFallback({
                                     song,
+                                    quality: qualityPreference === 'auto' ? undefined : qualityPreference,
                                     error: err,
                                     signal: attempt.signal,
                                     isStale: () => generation !== nativeBridge.getGeneration(),
@@ -609,7 +662,7 @@ export const usePlayerStore = create<PlayerStore>()(
                             }
                             nativeBridge.setLoading(false);
                         }
-                        if (!wantsPlayback && browser?.hasUsableSource()) return;
+                        if (!reload && !wantsPlayback && browser?.hasUsableSource()) return;
                         wantsPlayback = false;
                         browser?.clear();
                         set({
@@ -618,6 +671,8 @@ export const usePlayerStore = create<PlayerStore>()(
                             isPlaying: false,
                             status: ''
                         });
+                    } finally {
+                        if (playbackAttempt === attempt) qualityReloadPosition = undefined;
                     }
                 },
 
@@ -662,7 +717,7 @@ export const usePlayerStore = create<PlayerStore>()(
                         await nativeBridge.syncTransport(true);
                         return;
                     }
-                    if (!browser || (isBuffering && !browser.hasSource())) return;
+                    if (!browser || qualityReloadPosition !== undefined || (isBuffering && !browser.hasSource())) return;
                     if (
                         error ||
                         !browser.hasSource() ||
@@ -842,6 +897,9 @@ export const usePlayerStore = create<PlayerStore>()(
                         queueIndex: -1,
                         originalQueue: [],
                         currentSong: null,
+                        playbackTrackId: null,
+                        activeAudioQuality: null,
+                        activeAudioFormat: null,
                         isPlaying: false,
                         isBuffering: false,
                         isShuffled: false,

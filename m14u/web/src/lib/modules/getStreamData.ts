@@ -1,3 +1,4 @@
+import type { ExplicitAudioQuality } from '@/lib/modules/playback/audioQuality';
 import { usePlayerStore } from '@/stores/playerStore';
 import type { AudioStream, StreamData } from '@/types/music';
 import { catalogApi } from '@/services/catalog/apiClient';
@@ -46,26 +47,27 @@ function cacheValid(entry: { timestamp: number; validUntil?: number }) {
 export default async function getStreamData(
   id: string,
   prefetch: boolean = false,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  quality?: ExplicitAudioQuality,
 ): Promise<StreamData | Record<'error' | 'message', string>> {
 
   signal?.throwIfAborted();
   if (isJioSaavnTrack(id)) {
-    const access = runtime.allowSaavnFallback?.() ? { allowNative: true } : undefined;
+    const access = { allowNative: runtime.allowSaavnFallback?.(), quality };
     const url = jioSaavnAudioUrl(id, access);
     const fallbackUrl = jioSaavnFallbackAudioUrl(id, access);
     if (!url) {
       return { error: 'Playback unavailable', message: 'JioSaavn playback is unavailable here' };
     }
     const adaptiveFormats: AudioStream[] = [
-      { url, type: 'audio/mp4', bitrate: '320000', encoding: 'aac' },
+      { url, type: 'audio/mp4', bitrate: quality ? `${quality}000` : '320000', encoding: 'aac' },
     ];
-    const workerUrl = jioSaavnWorkerAudioUrl(id);
+    const workerUrl = jioSaavnWorkerAudioUrl(id, { quality });
     if (workerUrl && workerUrl !== url && workerUrl !== fallbackUrl) {
-      adaptiveFormats.push({ url: workerUrl, type: 'audio/mp4', bitrate: '320000', encoding: 'aac' });
+      adaptiveFormats.push({ url: workerUrl, type: 'audio/mp4', bitrate: quality ? `${quality}000` : '320000', encoding: 'aac' });
     }
     if (fallbackUrl && fallbackUrl !== url) {
-      adaptiveFormats.push({ url: fallbackUrl, type: 'audio/mp4', bitrate: '160000', encoding: 'aac' });
+      adaptiveFormats.push({ url: fallbackUrl, type: 'audio/mp4', bitrate: quality ? `${quality}000` : '160000', encoding: 'aac' });
     }
     return { title: '', adaptiveFormats };
   }

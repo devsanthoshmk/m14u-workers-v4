@@ -1936,6 +1936,52 @@ test('Home collection console commands load real detail, page covers twice at mo
     assert.deepEqual(rows.map(song => song.id), ['jiosaavn:a', 'jiosaavn:a', 'jiosaavn:b', 'jiosaavn:c']);
 });
 
+test('audio quality console, Settings and persisted UI state share one preference', async (t) => {
+    const originalSubscribe = React.useSyncExternalStore;
+    t.mock.method(React, 'useSyncExternalStore', (sub, snapshot) => originalSubscribe(sub, snapshot, snapshot));
+    const previousPlayer = usePlayerStore.getState();
+    const previousDialog = useCatalogStore.getState().dialog;
+    const stored = new Map();
+    t.mock.method(localStorage, 'getItem', key => stored.get(key) ?? null);
+    t.mock.method(localStorage, 'setItem', (key, value) => stored.set(key, value));
+    const previousWindow = globalThis.window;
+    globalThis.window = {};
+    registerConsoleAPI();
+    const api = window.m14u;
+    t.after(() => {
+        api.audioQuality('auto');
+        usePlayerStore.setState(previousPlayer);
+        useCatalogStore.setState({ dialog: previousDialog });
+        globalThis.window = previousWindow;
+    });
+
+    assert.equal(api.audioQuality(), 'auto');
+    assert.equal(api.audioQuality('160'), '160');
+    assert.equal(api.state.ui().audioQuality, '160');
+    assert.throws(() => api.audioQuality('128'), /Audio quality must be/);
+
+    const { useUIStore } = await server.ssrLoadModule('/web/src/stores/uiStore.ts');
+    await useUIStore.persist.rehydrate();
+    assert.equal(useUIStore.getState().audioQuality, '160');
+    useCatalogStore.getState().openSettings();
+    const { CatalogDialog } = await server.ssrLoadModule('/web/src/components/layout/CatalogDialog.tsx');
+    const settings = renderToStaticMarkup(createElement(CatalogDialog, { androidCapabilities: null }));
+    assert.match(settings, /Audio Quality/);
+    assert.match(settings, /<option value="160" selected="">160 kbps<\/option>/);
+
+    const { MemoryRouter } = await import('react-router-dom');
+    const { NowPlayingPage } = await server.ssrLoadModule('/web/src/pages/NowPlayingPage.tsx');
+    usePlayerStore.setState({
+        currentSong: { id: 'youtube1234', title: 'Track', author: 'Artist', type: 'song' },
+        playbackTrackId: 'jiosaavn:abc123',
+        activeAudioQuality: 'auto',
+    });
+    const nowPlaying = renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: ['/now-playing'] },
+        createElement(NowPlayingPage)));
+    assert.match(nowPlaying, /aria-label="Stereo Audio"/);
+    assert.match(nowPlaying, /JioSaavn Fallback · Auto/);
+});
+
 test('theme console uses the store and reports explicit and resolved preferences', t => {
     const oldDocument = globalThis.document;
     globalThis.document = {

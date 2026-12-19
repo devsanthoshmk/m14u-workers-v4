@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
 import type { TrackItem } from '@/types/music';
+import type { ExplicitAudioQuality } from '@/lib/modules/playback/audioQuality';
 import { isJioSaavnTrack, type jioSaavnAudioUrl, type searchJioSaavn as legacySearchJioSaavn } from './jiosaavn';
 import { cleanArtistName } from './saavnDiscovery';
 import { normalizeSongText } from '@/lib/utils/songIdentity';
@@ -286,7 +287,7 @@ export interface SaavnFallbackState {
     dismissRestoredNotice: () => void;
     reset: () => void;
     recordYouTubeFailure: (input: RecordYouTubeFailureInput) => { opened: boolean; mode: FallbackMode };
-    resolveTrackFallback: (seed: FallbackTrackSeed, options?: { signal?: AbortSignal }) => Promise<ResolvedTrackFallback | null>;
+    resolveTrackFallback: (seed: FallbackTrackSeed, options?: { signal?: AbortSignal; quality?: ExplicitAudioQuality }) => Promise<ResolvedTrackFallback | null>;
     maybeProbeRecovery: () => Promise<boolean>;
     retryYouTube: () => Promise<boolean>;
 }
@@ -495,7 +496,7 @@ export const useSaavnFallbackStore = create<SaavnFallbackState>((set, get) => {
                 }
                 if (!matchedTrack) return null;
 
-                const streamUrl = deps.jioSaavnAudioUrl(matchedTrack.id, { allowNative: true });
+                const streamUrl = deps.jioSaavnAudioUrl(matchedTrack.id, { allowNative: true, quality: options?.quality });
                 if (!streamUrl) return null;
 
                 if (!isCurrent()) return null;

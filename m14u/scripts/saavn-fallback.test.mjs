@@ -267,14 +267,14 @@ test('resolveTrackFallback returns matched stream on Android and respects offlin
             searchCalls.push({ query, options });
             return [makeCandidate()];
         },
-        jioSaavnAudioUrl: (id, options) => (options?.allowNative ? `https://render.test/${id}` : null),
+        jioSaavnAudioUrl: (id, options) => jioSaavnAudioUrl(id, options),
     });
 
     const seed = { id: 'yt_faded', title: 'Faded', author: 'Alan Walker', durationSec: 212 };
-    const resolved = await useSaavnFallbackStore.getState().resolveTrackFallback(seed);
+    const resolved = await useSaavnFallbackStore.getState().resolveTrackFallback(seed, { quality: '96' });
     assert.ok(resolved);
     assert.equal(resolved.matchedTrack.id, 'jiosaavn:abc123');
-    assert.equal(resolved.streamUrl, 'https://render.test/jiosaavn:abc123');
+    assert.match(resolved.streamUrl, /\/api\/audio\/abc123[?]quality=96$/);
     assert.equal(resolved.mimeType, 'audio/mp4');
     assert.equal(searchCalls[0].options?.allowNative, true);
     assert.equal(useSaavnFallbackStore.getState().activeTrackNotice?.matchedTitle, 'Faded');

@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { usePlayerStore } from '@/stores/playerStore';
+import { isAudioQuality, type AudioQuality } from '@/lib/modules/playback/audioQuality';
 import { useUIStore, HOME_FILTER_IDS, resolveTheme, type HomeFilterId, type SavedLibraryTarget, type ThemePreference } from '@/stores/uiStore';
 import { getSuggestionsWithResults, searchWithResults, useSearchStore } from '@/lib/stores/search';
 import { useListStore } from '@/lib/stores/list';
@@ -447,6 +448,16 @@ const api = {
     async channel(id: string) { return actAsync('load.channel', () => list().loadChannel(id), id); },
   },
 
+  audioQuality(quality?: AudioQuality) {
+    return act('audioQuality', () => {
+      if (quality !== undefined) {
+        if (!isAudioQuality(quality)) throw new Error('Audio quality must be auto, 320, 160, or 96');
+        ui().setAudioQuality(quality);
+      }
+      return ui().audioQuality;
+    }, quality);
+  },
+
   theme(preference?: ThemePreference) {
     return act('theme', () => {
       if (preference !== undefined) {
@@ -623,7 +634,7 @@ const api = {
       'music.importInto(id, source, context?)', 'music.editPlaylist(id, edit)',
       'androidUpdate.dismiss()',
       'fallback.status()', 'fallback.retryYouTube()', 'fallback.setEnabled(enabled)', 'fallback.reset()',
-      'theme(preference?)', 'toggleTheme()', 'diagnostics()', 'help()', 'version()',
+      'audioQuality(quality?)', 'theme(preference?)', 'toggleTheme()', 'diagnostics()', 'help()', 'version()',
     ];
     console.log('%cm14u Console API', 'font-size:16px;font-weight:bold;color:#ff3b6b');
     console.log('Commands:', cmds.join('\n  m14u.'));

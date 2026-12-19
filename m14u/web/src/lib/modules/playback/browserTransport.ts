@@ -60,7 +60,7 @@ export function createBrowserPlaybackTransport(): BrowserPlaybackTransport {
             if (!playable.length) throw new BrowserUnsupportedPlaybackError();
             return playable;
         },
-        async start(url, volume, muted, timeoutMs, signal) {
+        async start(url, volume, muted, timeoutMs, signal, reload) {
             signal.throwIfAborted();
             element.src = url;
             element.volume = volume;
@@ -78,9 +78,22 @@ export function createBrowserPlaybackTransport(): BrowserPlaybackTransport {
                     timeoutMs,
                 );
             });
+            let onMetadata = () => {};
             try {
+                if (reload) {
+                    const metadata = new Promise<void>(resolve => {
+                        onMetadata = resolve;
+                        element.addEventListener('loadedmetadata', onMetadata, { once: true });
+                    });
+                    element.load();
+                    await Promise.race([interruption, metadata]);
+                    signal.throwIfAborted();
+                    element.currentTime = Math.min(reload.position, element.duration);
+                    if (!reload.shouldPlay()) return;
+                }
                 await Promise.race([interruption, element.play()]);
             } finally {
+                element.removeEventListener('loadedmetadata', onMetadata);
                 clearTimeout(timer);
                 element.removeEventListener('error', onError);
                 signal.removeEventListener('abort', onAbort);

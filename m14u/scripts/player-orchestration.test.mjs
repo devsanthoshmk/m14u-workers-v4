@@ -11,6 +11,7 @@ let audioSrcAssignments = [];
 class FakeAudio extends EventTarget {
     _src = '';
     currentTime = 0;
+    duration = 180;
     paused = true;
     muted = false;
     volume = 1;
@@ -22,7 +23,10 @@ class FakeAudio extends EventTarget {
     }
     getAttribute(name) { return name === 'src' ? (this._src || null) : null; }
     removeAttribute(name) { if (name === 'src') this._src = ''; }
-    load() { this.played = { length: 0 }; }
+    load() {
+        this.played = { length: 0 };
+        if (this._src) queueMicrotask(() => this.dispatchEvent(new Event('loadedmetadata')));
+    }
     pause() { this.paused = true; }
     async play() {
         audioPlayCount += 1;
@@ -320,6 +324,52 @@ test('shared playback and catalog policy depend on runtime contracts only', asyn
             ts.forEachChild(node, visit);
         };
         visit(parsed);
+    }
+});
+
+test('browser bitrate change keeps the row, seek position and paused state after Auto fallback', async (t) => {
+    const { createBrowserPlaybackTransport } =
+        await server.ssrLoadModule('/web/src/lib/modules/playback/browserTransport.ts');
+    const { initializePlayerStore } = await server.ssrLoadModule('/web/src/stores/playerStore.ts');
+    const browser = createBrowserPlaybackTransport();
+    const start = browser.start;
+    t.mock.method(browser, 'start', async (url, ...args) => {
+        if (url.endsWith('?quality=96')) throw new Error('Bitrate unavailable');
+        return start(url, ...args);
+    });
+    initializePlayerStore({ browser, dedupeSelection: true }, () => localStorage);
+    const current = usePlayerStore.getState;
+    globalThis.__testResolveStream = async (_id, _prefetch, _signal, quality) => ({
+        title: 'Track',
+        adaptiveFormats: [{
+            url: 'https://audio.example.test/api/audio/track' + (quality ? `?quality=${quality}` : ''),
+            type: 'audio/mp4',
+            bitrate: '160000',
+        }],
+    });
+    try {
+        const track = { ...ytTracks[0], id: 'jiosaavn:track' };
+        await current().setQueue([track], 0);
+        const row = current().queue[0];
+        current().seek(34);
+        await current().applyAudioQuality('160');
+        assert.equal(current().isPlaying, true);
+        assert.equal(current().activeAudioQuality, '160');
+        assert.equal(current().currentTime, 34);
+
+        current().pause();
+        const history = current().listeningHistory;
+        await current().applyAudioQuality('96');
+        assert.equal(current().queue[0], row);
+        assert.equal(current().listeningHistory, history);
+        assert.equal(current().currentTime, 34);
+        assert.equal(current().isPlaying, false);
+        assert.equal(current().activeAudioQuality, 'auto');
+        assert.equal(audioSrcAssignments.at(-1), 'https://audio.example.test/api/audio/track');
+    } finally {
+        current().clearQueue();
+        await current().applyAudioQuality('auto');
+        await initializeTestPlayback(server);
     }
 });
 
@@ -1455,9 +1505,9 @@ test('getStreamData allows jiosaavn: on Android when fallback is enabled and rej
                 resolverAbi: 'androidx-js-1',
             }),
         });
-        globalThis.__testResolveStream = async (id, prefetch, signal) => {
+        globalThis.__testResolveStream = async (id, prefetch, signal, quality) => {
             if (id.startsWith('jiosaavn:')) {
-                return getStreamDataReal(id, prefetch, signal);
+                return getStreamDataReal(id, prefetch, signal, quality);
             }
             return {
                 title: id,
@@ -1472,6 +1522,7 @@ test('getStreamData allows jiosaavn: on Android when fallback is enabled and rej
             };
         };
 
+        await usePlayerStore.getState().applyAudioQuality('160');
         await usePlayerStore.getState().setQueue(
             [
                 { id: 'pIWaVJPl0-c', title: 'Track 1', author: 'Artist 1', type: 'song' },
@@ -1489,9 +1540,19 @@ test('getStreamData allows jiosaavn: on Android when fallback is enabled and rej
         });
         assert.equal(
             pushCall.args[0].entries[0].source.url,
-            'https://m14u-jiosaavn.vercel.app/api/audio/abc123',
+            'https://m14u-jiosaavn.vercel.app/api/audio/abc123?quality=160',
         );
+
+        await usePlayerStore.getState().playFromQueue(1);
+        const before = nativeCalls.findLast(call => call.method === 'loadQueue').args[0];
+        await usePlayerStore.getState().applyAudioQuality('96');
+        const after = nativeCalls.findLast(call => call.method === 'loadQueue').args[0];
+        assert.ok(after.generation > before.generation);
+        assert.equal(after.queue[1].queueId, before.queue[1].queueId);
+        assert.match(after.queue[1].source.url, /[?]quality=96$/);
     } finally {
+        usePlayerStore.getState().clearQueue();
+        await usePlayerStore.getState().applyAudioQuality('auto');
         await streamServer.close();
     }
 });

@@ -172,6 +172,10 @@ Access via `window.m14u` in browser console.
 
 List commands use bare IDs for YouTube. Use `jiosaavn:<id>` for JioSaavn albums, artists, and playlists. `load.playlist(id, true)` follows available continuation pages up to the [list compatibility budget](../m14u/web/src/services/music/README.md#list-compatibility).
 
+## Audio quality
+
+`m14u.audioQuality()` returns the saved preference. Pass `'auto'`, `'320'`, `'160'`, or `'96'` to change it. For example, `m14u.audioQuality('160')` requests 160 kbps for JioSaavn. Read the preference at `m14u.state.ui().audioQuality`. Inspect `m14u.state.player().activeAudioQuality` for the mode loaded in the browser.
+
 ## Theme
 
 | Function | Contract |

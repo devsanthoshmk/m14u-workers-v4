@@ -42,6 +42,10 @@ import { useSleepTimer } from '@/hooks/useSleepTimer';
 import { formatDuration } from '@/utils/format';
 import { trackProviderUrl, trackShareUrl } from '@/utils/trackShare';
 import { trackArtworkUrls } from '@/utils/trackArtwork';
+import { AudioQualitySelect } from '@/components/player/AudioQualitySelect';
+import { audioQualityLabel } from '@/lib/modules/playback/audioQuality';
+import { OPEN_AUDIO_PREFIX_RE } from '@/lib/modules/playback/failover';
+import { isJioSaavnTrack } from '@/services/jiosaavn/jiosaavn';
 import { ProgressBar } from '@/components/player/ProgressBar';
 import { PlayerControls } from '@/components/player/PlayerControls';
 import { LyricsPanel } from '@/components/lyrics/LyricsPanel';
@@ -50,6 +54,7 @@ import { SlowLoadingNotice } from '@/components/player/SlowLoadingNotice';
 import { QueuePanel } from '@/components/queue/QueuePanel';
 import * as Slider from '@radix-ui/react-slider';
 import * as Dialog from '@radix-ui/react-dialog';
+import { isAndroid } from '@/lib/utils/platform';
 import { cn } from '@/lib/utils';
 import type { TrackItem } from '@/types/music';
 import { useRestoreRouteScroll } from '@/lib/utils/routeScrollState';
@@ -65,6 +70,17 @@ const TIMER_PRESETS: { label: string; value: number | 'end_of_song' }[] = [
 export function NowPlayingPage() {
     const navigate = useNavigate();
     const currentSong = usePlayerStore(s => s.currentSong);
+    const playbackTrackId = usePlayerStore(s => s.playbackTrackId) ?? currentSong?.id;
+    const activeAudioQuality = usePlayerStore(s => s.activeAudioQuality);
+    const activeAudioFormat = usePlayerStore(s => s.activeAudioFormat);
+    const audioQuality = useUIStore(s => s.audioQuality);
+    const isSaavn = isJioSaavnTrack(playbackTrackId);
+    const provider = isSaavn
+        ? (isAndroid() || currentSong?.id !== playbackTrackId ? 'JioSaavn Fallback' : 'JioSaavn')
+        : OPEN_AUDIO_PREFIX_RE.test(playbackTrackId ?? '') ? 'Open Audio' : 'YouTube';
+    const format = isSaavn ? 'AAC' : activeAudioFormat?.encoding || activeAudioFormat?.type;
+    const qualityLabel = isSaavn ? audioQualityLabel(activeAudioQuality ?? audioQuality) : format;
+    const streamLabel = qualityLabel ? `${provider} · ${qualityLabel}` : provider;
     const isPlaying = usePlayerStore(s => s.isPlaying);
     const currentTime = usePlayerStore(s => s.currentTime);
     const duration = usePlayerStore(s => s.duration);
@@ -355,15 +371,15 @@ export function NowPlayingPage() {
                                 <div className="flex justify-between items-center text-[11px] font-mono text-muted-foreground tabular-nums">
                                     <span>{formatDuration(currentTime)}</span>
 
-                                    <button
+                                    <Dialog.Trigger
                                         type="button"
                                         className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-card hover:bg-surface-hover active:scale-95 border border-[var(--border-strong)] text-[10px] font-semibold text-primary tracking-wider uppercase transition-all cursor-pointer"
-                                        title="Stereo Audio"
+                                        title={streamLabel}
                                         aria-label="Stereo Audio"
                                     >
                                         <Radio className="size-2.5 text-[var(--progress-accent)]" />
-                                        <span>Stereo Audio</span>
-                                    </button>
+                                        <span>{streamLabel}</span>
+                                    </Dialog.Trigger>
 
                                     <span>{formatDuration(duration)}</span>
                                 </div>
@@ -543,15 +559,15 @@ export function NowPlayingPage() {
                                 <ProgressBar />
                                 <div className="flex justify-between items-center text-xs font-mono text-muted-foreground tabular-nums mt-1">
                                     <span>{formatDuration(currentTime)}</span>
-                                    <button
+                                    <Dialog.Trigger
                                         type="button"
                                         className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-card hover:bg-surface-hover active:scale-95 border border-[var(--border-strong)] text-[10px] font-semibold text-primary tracking-wider uppercase transition-all cursor-pointer"
-                                        title="Stereo Audio"
+                                        title={streamLabel}
                                         aria-label="Stereo Audio"
                                     >
                                         <Radio className="size-2.5 text-[var(--progress-accent)]" />
-                                        <span>Stereo Audio</span>
-                                    </button>
+                                        <span>{streamLabel}</span>
+                                    </Dialog.Trigger>
                                     <span>{formatDuration(duration)}</span>
                                 </div>
                             </div>
@@ -774,7 +790,7 @@ export function NowPlayingPage() {
                         <div className="pt-2 border-t border-border flex items-center justify-between">
                             <div className="flex items-center gap-2">
                                 <Radio className="size-3.5 text-[var(--progress-accent)]" />
-                                <span className="text-xs text-muted-foreground">Stereo Web Audio · 44.1 kHz</span>
+                                <span className="text-xs text-muted-foreground">{streamLabel}</span>
                             </div>
                             <button
                                 type="button"
@@ -1051,9 +1067,23 @@ export function NowPlayingPage() {
                                 </div>
                             )}
                             <div className="flex justify-between py-1 border-b border-border">
-                                <span className="text-muted-foreground">Format</span>
-                                <span className="font-mono text-primary">Stereo Web Audio</span>
+                                <span className="text-muted-foreground">Provider</span>
+                                <span className="font-medium text-foreground">{provider}</span>
                             </div>
+                            {format && (
+                                <div className="flex justify-between py-1 border-b border-border">
+                                    <span className="text-muted-foreground">Format</span>
+                                    <span className="font-mono text-primary">{format}</span>
+                                </div>
+                            )}
+                            {isSaavn && (
+                                <>
+                                    <AudioQualitySelect />
+                                    {activeAudioQuality === 'auto' && audioQuality !== 'auto' && (
+                                        <p className="text-muted-foreground">Playing in Auto. The requested quality could not be loaded.</p>
+                                    )}
+                                </>
+                            )}
                             <div className="flex justify-between py-1 border-b border-border">
                                 <span className="text-muted-foreground">Duration</span>
                                 <span className="font-mono text-foreground">{formatDuration(duration)}</span>

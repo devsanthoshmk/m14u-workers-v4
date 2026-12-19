@@ -3,6 +3,7 @@
  */
 
 import { create } from 'zustand';
+import { isAudioQuality, type AudioQuality } from '@/lib/modules/playback/audioQuality';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { SavedRef } from '@/services/music';
 import type { ChannelRef } from '@/services/music/domain';
@@ -103,6 +104,8 @@ interface UIStore {
     userLocale: string;
     onboardingDone: boolean;
     themePreference: ThemePreference;
+    audioQuality: AudioQuality;
+    setAudioQuality: (quality: AudioQuality) => void;
     setThemePreference: (theme: ThemePreference) => void;
     toggleTheme: () => void;
 
@@ -151,7 +154,7 @@ interface UIStore {
 
 export const useUIStore = create<UIStore>()(
     persist(
-        (set) => ({
+        (set, get) => ({
             isQueueOpen: false,
             isLyricsOpen: false,
             isHistoryOpen: false,
@@ -166,6 +169,10 @@ export const useUIStore = create<UIStore>()(
             userLocale: '',
             onboardingDone: false,
             themePreference: readInitialThemePreference(),
+            audioQuality: 'auto',
+            setAudioQuality: (quality) => {
+                if (isAudioQuality(quality) && get().audioQuality !== quality) set({ audioQuality: quality });
+            },
             recentSearches: [],
             searchViewMode: 'list',
             isNowPlayingExpanded: false,
@@ -267,10 +274,16 @@ export const useUIStore = create<UIStore>()(
                 userLocale: state.userLocale,
                 onboardingDone: state.onboardingDone,
                 themePreference: state.themePreference,
+                audioQuality: state.audioQuality,
                 recentSearches: state.recentSearches,
                 sidebarWidth: state.sidebarWidth,
                 rightPanelWidth: state.rightPanelWidth,
             }),
+            merge: (persisted, current) => {
+                const saved = persisted as Partial<UIStore> | undefined;
+                const audioQuality = isAudioQuality(saved?.audioQuality) ? saved.audioQuality : 'auto';
+                return { ...current, ...saved, audioQuality, setAudioQuality: current.setAudioQuality };
+            },
             onRehydrateStorage: () => (state) => {
                 if (state) {
                     applyThemePreference(state.themePreference);

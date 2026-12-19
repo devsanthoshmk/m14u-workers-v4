@@ -21,6 +21,7 @@ export function createNativePlaybackBridge(
         resolveStream,
         selectStream,
         getQuality,
+        getAudioQuality,
         idleSleepTimer,
     } = deps;
 
@@ -56,7 +57,10 @@ export function createNativePlaybackBridge(
                 isActive: nativeLoaded && !nativeLoading,
             };
         },
-        resolveStream,
+        resolveStream: (id, prefetch, signal) => {
+            const quality = getAudioQuality();
+            return resolveStream(id, prefetch, signal, quality === 'auto' ? undefined : quality);
+        },
         shouldResolve: (id) => !usesNativeYouTube(id, getCachedNativeCapabilities()),
         selectStream,
         getQuality,
@@ -186,6 +190,8 @@ export function createNativePlaybackBridge(
         setPlayerState({
             queueIndex,
             currentSong,
+            playbackTrackId: failover.resolveEffectiveTrackId(state.queue[queueIndex]),
+            ...(previousQueueId !== snapshot.queueId ? { activeAudioFormat: null, activeAudioQuality: null, streamData: null } : {}),
             currentTime: Math.floor(snapshot.position),
             duration: Math.floor(snapshot.duration),
             isPlaying: effectivePlaying,
@@ -209,6 +215,7 @@ export function createNativePlaybackBridge(
         mimeType,
         data,
         requiresFallback = false,
+        reloadPosition,
     }: {
         attempt: AbortController;
         generation: number;
@@ -216,13 +223,13 @@ export function createNativePlaybackBridge(
         mimeType?: string;
         data?: StreamData;
         requiresFallback?: boolean;
+        reloadPosition?: number;
     }): Promise<boolean> {
         const capabilities = await getNativeCapabilities();
         if (attempt.signal.aborted || generation !== queueGeneration) return false;
 
         const source = buildNativeTrackSource(streamUrl, mimeType);
-        const wantsPlaySnapshot = getWantsPlayback();
-        let sentPlay = wantsPlaySnapshot;
+        let sentPlay = false;
         let sentQueue: QueueItem[] = getPlayerState().queue;
         let sentDisableRevision = fallbackDisableRevision;
 
@@ -230,7 +237,7 @@ export function createNativePlaybackBridge(
             if (attempt.signal.aborted || generation !== queueGeneration) return null;
             const current = getPlayerState();
             sentQueue = current.queue;
-            sentPlay = getWantsPlayback();
+            sentPlay = reloadPosition === undefined && getWantsPlayback();
             const activeRow = current.queue[current.queueIndex];
             if (requiresFallback && (!activeRow || !failover.getActiveMatch(activeRow.queueId))) {
                 throw new Error('JioSaavn fallback is no longer active');
@@ -242,7 +249,7 @@ export function createNativePlaybackBridge(
                 resolveTrackId: (row) => failover.resolveEffectiveTrackId(row),
             });
             sentDisableRevision = fallbackDisableRevision;
-            return NativePlayback.loadQueue({
+            const loaded = await NativePlayback.loadQueue({
                 queue: nativeItems,
                 index: current.queueIndex,
                 repeat: NATIVE_REPEAT[current.repeatMode],
@@ -250,11 +257,15 @@ export function createNativePlaybackBridge(
                 play: sentPlay,
                 generation,
             });
+            if (reloadPosition === undefined || reloadPosition === 0 || loaded.error ||
+                attempt.signal.aborted || generation !== queueGeneration) return loaded;
+            return NativePlayback.control({ action: 'seek', value: reloadPosition });
         });
         if (!snapshot || attempt.signal.aborted || generation !== queueGeneration) return false;
 
         nativeLoading = false;
-        nativeListening.id = '';
+        if (reloadPosition === undefined) nativeListening.id = '';
+        else nativeListening.playing = false;
         const latest = getPlayerState();
         const activeRow = latest.queue[latest.queueIndex];
         if (capabilities.sourceRefresh && activeRow && source?.expiresAtMs) {
@@ -262,14 +273,19 @@ export function createNativePlaybackBridge(
             lookahead.markFresh(generation, activeRow.queueId, effectiveTrackId, source.expiresAtMs);
         }
         const latestWantsPlayback = getWantsPlayback();
-        const transportMismatch = sentPlay !== latestWantsPlayback;
+        const transportMismatch = !snapshot.error && sentPlay !== latestWantsPlayback;
         if (transportMismatch) {
             pendingTransportTarget = latestWantsPlayback;
         }
         const needsQueueSync =
             getPlayerState().queue !== sentQueue || sentDisableRevision !== fallbackDisableRevision;
         applyNativeState(snapshot, needsQueueSync);
-        if (generation === queueGeneration) setPlayerState({ streamData: data ?? null });
+        if (generation === queueGeneration) {
+            setPlayerState({
+                streamData: data ?? null,
+                activeAudioFormat: data?.adaptiveFormats.find(format => format.url === streamUrl) ?? null,
+            });
+        }
         if (transportMismatch) void syncTransport(latestWantsPlayback);
         if (needsQueueSync) {
             void enqueueNativeMutation(async () => {
@@ -419,6 +435,10 @@ export function createNativePlaybackBridge(
             void control('clear');
         },
         scheduleLookahead,
+        refreshLookahead: () => {
+            lookahead.reset();
+            scheduleLookahead();
+        },
         setRepeatMode: mode => { void control('repeat', NATIVE_REPEAT[mode]); },
         control,
         syncTransport,
