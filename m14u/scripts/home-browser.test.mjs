@@ -549,3 +549,97 @@ test('Home drills into artist albums and mobile Explore opens YouTube details wi
   await galleryDetails.waitFor();
   assert.equal(await page.evaluate(() => window.m14u.state.list().currentList), null);
 });
+
+test('Batch D UI polish: modal focus, single /search box, Open Audio Home & NowPlaying tab sync', { timeout: 60_000 }, async t => {
+  const openTracks = [
+    { id: 'audius:open-1', title: 'Open Track One', author: 'Indie One', authorId: 'o1', duration: '3:01', type: 'song', licenseLabel: 'CC BY 4.0' },
+    { id: 'openverse:open-2', title: 'Open Track Two', author: 'Indie Two', authorId: 'o2', duration: '2:45', type: 'song', licenseLabel: 'CC0' },
+    { id: 'freetouse:open-3', title: 'Open Track Three', author: 'Indie Three', authorId: 'o3', duration: '3:20', type: 'song', licenseLabel: 'Free To Use' },
+    { id: 'audius:open-4', title: 'Open Track Four', author: 'Indie Four', authorId: 'o4', duration: '4:00', type: 'song', licenseLabel: 'CC BY-SA 4.0' },
+  ];
+  const jioFixture = populatedFixture(4);
+  const page = await openHome(t, await startHomeBrowser(t), 1440, (url, origin) => {
+    if (url.origin === origin && url.pathname === '/api/search-discovery') {
+      return { json: { openCatalog: true, tracks: openTracks } };
+    }
+    if (url.origin === 'https://lrclib.net') {
+      return { status: 404, json: { message: 'Not found' } };
+    }
+    return jioFixture.respond(url, origin);
+  });
+
+  // 1. HelpDialog and CatalogDialog must not land initial focus on Close × button
+  await page.getByRole('button', { name: 'Keyboard shortcuts and playback guide' }).click();
+  await page.getByRole('dialog', { name: 'M14U Shortcuts & Guide' }).waitFor();
+  assert.notEqual(
+    await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+    'Close help',
+  );
+  await page.getByRole('button', { name: 'Close help' }).click();
+
+  await page.getByRole('banner').getByRole('button', { name: 'Settings', exact: true }).click();
+  const settingsDialog = page.getByRole('dialog', { name: 'Settings' });
+  await settingsDialog.waitFor();
+  assert.notEqual(
+    await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+    'Close',
+  );
+
+  // Switch to Open Audio
+  await settingsDialog.getByText('Open Audio', { exact: true }).click();
+  await settingsDialog.getByRole('button', { name: 'Done', exact: true }).click();
+
+  // 2. Open Audio Home: no Languages filter pill, no duplicate For You / Quick picks rows, no arrows on 2-card For You
+  assert.equal(await page.getByRole('button', { name: /Tamil/ }).count(), 0);
+  const forYouRegion = page.getByRole('region', { name: 'For You', exact: true });
+  const quickPicksRegion = page.getByRole('region', { name: 'Quick picks', exact: true });
+  await forYouRegion.getByText('Open Track One', { exact: true }).waitFor();
+  await quickPicksRegion.getByText('Open Track Three', { exact: true }).waitFor();
+  assert.equal(await forYouRegion.getByText('Open Track Three', { exact: true }).count(), 0);
+  assert.equal(await quickPicksRegion.getByText('Open Track One', { exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /^Scroll For You/ }).count(), 0);
+
+  // 3. Mobile 390x844: header shows Open Audio badge and Quick picks subtitle does not clip mid-word
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Active catalog: Open Audio. Open settings' }).waitFor();
+  const quickPicksSubtitleOk = await page.evaluate(() => {
+    const heading = document.getElementById('heading-quick-picks');
+    const subtitle = heading?.nextElementSibling;
+    return Boolean(subtitle && subtitle.scrollHeight <= subtitle.clientHeight + 1);
+  });
+  assert.equal(quickPicksSubtitleOk, true);
+
+  // 4. Desktop /search has only one searchbox
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await page.waitForURL('**/search');
+  await page.getByRole('searchbox', { name: 'Search music', exact: true }).waitFor();
+  assert.equal(await page.getByRole('searchbox').count(), 1);
+
+  // 5. NowPlayingPage: Track ID label & openLyrics tab sync
+  await page.evaluate(async track => {
+    const { usePlayerStore } = await import('/src/stores/playerStore.ts');
+    usePlayerStore.setState({ currentSong: track, playbackTrackId: track.id, isPlaying: false });
+  }, openTracks[0]);
+  await page.evaluate(() => window.m14u.route('/now-playing'));
+  await page.waitForURL('**/now-playing');
+  await page.getByRole('button', { name: 'Track info' }).click();
+  await page.getByText('Track ID', { exact: true }).waitFor();
+  assert.equal(await page.getByText('Video ID', { exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Close track info' }).click();
+
+  // Wait for unavailable-lyrics auto-fallback to Up Next, then openLyrics() must switch back to Synced Lyrics
+  await page.waitForFunction(() => {
+    const upNext = Array.from(document.querySelectorAll('[role="tab"]')).find(el => el.textContent?.includes('Up Next'));
+    return upNext?.getAttribute('aria-selected') === 'true';
+  });
+  await page.evaluate(() => window.m14u.panels.openLyrics());
+  assert.equal(await page.getByRole('tab', { name: /Synced Lyrics/ }).getAttribute('aria-selected'), 'true');
+  assert.equal(await page.getByRole('tab', { name: /Up Next/ }).getAttribute('aria-selected'), 'false');
+
+  await page.evaluate(() => window.m14u.panels.openQueue());
+  assert.equal(await page.getByRole('tab', { name: /Up Next/ }).getAttribute('aria-selected'), 'true');
+  await page.evaluate(() => window.m14u.panels.openLyrics());
+  assert.equal(await page.getByRole('tab', { name: /Synced Lyrics/ }).getAttribute('aria-selected'), 'true');
+  assert.equal(await page.getByRole('tab', { name: /Up Next/ }).getAttribute('aria-selected'), 'false');
+});

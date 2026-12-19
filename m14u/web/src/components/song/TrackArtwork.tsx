@@ -103,7 +103,13 @@ export function TrackArtwork({ seed, sources, className, lazy }: {
     }, [deferArtwork, loadArtwork, src]);
 
     if (src && deferArtwork && !loadArtwork) {
-        return <span ref={placeholderRef} aria-hidden="true" className={`block bg-surface ${className ?? ''}`} />;
+        return (
+            <span
+                ref={placeholderRef}
+                aria-hidden="true"
+                className={`block bg-gradient-to-br from-surface via-card/65 to-surface ${className ?? ''}`}
+            />
+        );
     }
 
     return src ? <img key={src} src={src} alt="" className={className} loading={lazy && !deferArtwork ? 'lazy' : undefined} decoding={lazy ? 'async' : undefined}

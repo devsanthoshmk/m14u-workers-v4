@@ -55,12 +55,12 @@ export function ProgressBar({ className }: { className?: string } = {}) {
                 onPointerCancel={() => setIsSeeking(false)}
             >
                 <Slider.Track className="relative h-1.5 group-hover:h-2 transition-all w-full rounded-full bg-[var(--progress-track)] overflow-hidden">
-                    <Slider.Range className="absolute h-full rounded-full bg-[var(--progress-accent)]" />
+                    <Slider.Range className="absolute h-full rounded-full bg-primary" />
                 </Slider.Track>
                 <Slider.Thumb
                     aria-label="Playback position"
                     aria-valuetext={canSeek ? `${formatDuration(displayTime)} of ${formatDuration(duration)}` : 'Duration unavailable'}
-                    className="block size-3.5 rounded-full bg-card border-2 border-[var(--progress-accent)] shadow-sm opacity-0 group-hover:opacity-100 motion-safe:transition-all focus:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    className="block size-3.5 rounded-full bg-card border-2 border-primary shadow-sm opacity-0 group-hover:opacity-100 motion-safe:transition-all focus:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 />
             </Slider.Root>
 

@@ -423,7 +423,7 @@
   display: block;
   border-radius: 50%;
   background: hsl(var(--card));
-  border: 2px solid var(--progress-accent);
+  border: 2px solid hsl(var(--primary));
   box-shadow: 0 1px 4px rgba(10, 14, 22, 0.35);
   cursor: pointer;
   transition: transform 0.15s ease;

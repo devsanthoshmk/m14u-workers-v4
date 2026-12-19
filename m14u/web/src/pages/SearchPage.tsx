@@ -111,6 +111,12 @@ export function SearchPage() {
     useEffect(() => () => clearUiSearch(), [clearUiSearch]);
 
     useEffect(() => {
+        if ((location.state as { focusSearch?: boolean } | null)?.focusSearch) {
+            inputRef.current?.focus();
+        }
+    }, [location.key, location.state]);
+
+    useEffect(() => {
         if (isNative() || provider !== 'open-audio') return;
         const request = new AbortController();
         void catalogApi.searchDiscovery(request.signal)

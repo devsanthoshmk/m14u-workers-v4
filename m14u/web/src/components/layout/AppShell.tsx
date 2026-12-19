@@ -105,12 +105,15 @@ export function AppShell({ children }: { children?: ReactNode }) {
 
     const isCatalogDialogOpen = useCatalogStore(s => s.dialog !== null);
     const openSettings = useCatalogStore(s => s.openSettings);
+    const catalogProvider = useCatalogStore(s => s.provider);
     const sidebarWidth = useUIStore(s => s.sidebarWidth);
     const rightPanelWidth = useUIStore(s => s.rightPanelWidth);
     const setSidebarWidth = useUIStore(s => s.setSidebarWidth);
     const setRightPanelWidth = useUIStore(s => s.setRightPanelWidth);
     const currentSong = usePlayerStore(s => s.currentSong);
+    const playerError = usePlayerStore(s => s.error);
     const androidApp = isNative() && isAndroid();
+    const activeCatalogLabel = androidApp ? 'YouTube' : catalogProvider === 'open-audio' ? 'Open Audio' : 'JioSaavn';
     const [androidCapabilities, setAndroidCapabilities] = useState(getCachedNativeCapabilities);
     useEffect(() => {
         if (!androidApp) return;
@@ -153,7 +156,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
     };
     const exploreSavedMusic = () => {
         focusSearchOnRoute.current = true;
-        navigate('/search');
+        navigate('/search', { state: { focusSearch: true } });
     };
     useEffect(() => {
         if (focusSearchOnRoute.current && isSearchRoute) {
@@ -280,11 +283,33 @@ export function AppShell({ children }: { children?: ReactNode }) {
         { id: 'history', label: 'History' },
     ];
 
+    const mobileDockRef = useRef<HTMLDivElement>(null);
+    const [measuredMobileDockHeight, setMeasuredMobileDockHeight] = useState(0);
+
+    useEffect(() => {
+        const dock = mobileDockRef.current;
+        if (isNowPlaying || viewportWidth >= 768 || !dock) {
+            return;
+        }
+        const measure = () => {
+            const height = Math.ceil(dock.getBoundingClientRect().height);
+            setMeasuredMobileDockHeight(prev => (prev === height ? prev : height));
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(measure);
+        observer.observe(dock);
+        return () => observer.disconnect();
+    }, [isNowPlaying, viewportWidth, currentSong, playerError]);
+
+    const fallbackMobileClearance = currentSong
+        ? (playerError ? 'calc(252px + env(safe-area-inset-bottom))' : 'calc(176px + env(safe-area-inset-bottom))')
+        : 'calc(96px + env(safe-area-inset-bottom))';
     const mobileBottomClearance = isNowPlaying
         ? '0px'
-        : currentSong
-            ? 'calc(152px + env(safe-area-inset-bottom))'
-            : 'calc(84px + env(safe-area-inset-bottom))';
+        : viewportWidth < 768 && measuredMobileDockHeight > 0
+            ? `${measuredMobileDockHeight + 16}px`
+            : fallbackMobileClearance;
 
     return (
         <>
@@ -338,10 +363,10 @@ export function AppShell({ children }: { children?: ReactNode }) {
                 {!isNowPlaying && (
                     <header className="flex h-[54px] md:h-[60px] shrink-0 items-center justify-between gap-3 bg-background px-3.5 md:px-5 z-30">
                         <div className="flex min-w-0 flex-1 items-center gap-4">
-                            {/* Brand + ? Shortcuts button */}
+                            {/* Brand + ? Shortcuts button + Mobile active catalog badge */}
                             <div
                                 style={viewportWidth >= 768 ? { width: Math.max(140, effectiveSidebarWidth - 20) } : undefined}
-                                className="flex shrink-0 items-center gap-2"
+                                className="flex shrink-0 items-center gap-1.5 sm:gap-2"
                             >
                                 <Link
                                     to="/"
@@ -359,38 +384,50 @@ export function AppShell({ children }: { children?: ReactNode }) {
                                 >
                                     ?
                                 </button>
+                                <button
+                                    type="button"
+                                    onClick={openSettings}
+                                    aria-label={`Active catalog: ${activeCatalogLabel}. Open settings`}
+                                    title={`Catalog: ${activeCatalogLabel}`}
+                                    className="inline-flex md:hidden items-center gap-1 rounded-full border border-[var(--border-strong)] bg-card px-2 py-0.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-primary"
+                                >
+                                    <span className="size-1.5 rounded-full bg-primary shrink-0" aria-hidden="true" />
+                                    <span className="truncate max-w-[78px]">{activeCatalogLabel}</span>
+                                </button>
                             </div>
 
-                            {/* Desktop Search Pill */}
-                            <form
-                                role="search"
-                                onSubmit={handleTopbarSearchSubmit}
-                                className="relative hidden flex-1 max-w-[380px] md:block"
-                            >
-                                <Search
-                                    className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-                                    aria-hidden="true"
-                                />
-                                <input
-                                    ref={topbarSearchRef}
-                                    type="search"
-                                    value={topbarQuery}
-                                    onChange={(e) => handleTopbarSearchChange(e.target.value)}
-                                    placeholder="Search tracks, artists, mixes..."
-                                    aria-label="Search tracks and artists"
-                                    className="h-[38px] w-full rounded-full border border-[var(--border-strong)] bg-card pl-9 pr-9 text-[13.5px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-primary focus:outline-none focus:ring-3 focus:ring-[var(--brand-soft)] [&::-webkit-search-cancel-button]:hidden"
-                                />
-                                {topbarQuery && (
-                                    <button
-                                        type="button"
-                                        aria-label="Clear search"
-                                        onClick={() => handleTopbarSearchChange('')}
-                                        className="absolute right-2 top-1/2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-surface hover:text-foreground"
-                                    >
-                                        <X className="size-3.5" aria-hidden="true" />
-                                    </button>
-                                )}
-                            </form>
+                            {/* Desktop Search Pill (hidden on /search where SearchPage owns the search input) */}
+                            {!isSearchRoute && (
+                                <form
+                                    role="search"
+                                    onSubmit={handleTopbarSearchSubmit}
+                                    className="relative hidden flex-1 max-w-[380px] md:block"
+                                >
+                                    <Search
+                                        className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                                        aria-hidden="true"
+                                    />
+                                    <input
+                                        ref={topbarSearchRef}
+                                        type="search"
+                                        value={topbarQuery}
+                                        onChange={(e) => handleTopbarSearchChange(e.target.value)}
+                                        placeholder="Search tracks, artists, mixes..."
+                                        aria-label="Search tracks and artists"
+                                        className="h-[38px] w-full rounded-full border border-[var(--border-strong)] bg-card pl-9 pr-9 text-[13.5px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-primary focus:outline-none focus:ring-3 focus:ring-[var(--brand-soft)] [&::-webkit-search-cancel-button]:hidden"
+                                    />
+                                    {topbarQuery && (
+                                        <button
+                                            type="button"
+                                            aria-label="Clear search"
+                                            onClick={() => handleTopbarSearchChange('')}
+                                            className="absolute right-2 top-1/2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-surface hover:text-foreground"
+                                        >
+                                            <X className="size-3.5" aria-hidden="true" />
+                                        </button>
+                                    )}
+                                </form>
+                            )}
                         </div>
 
                         {/* Topbar Right Actions (Theme + Mobile History + Settings) */}
@@ -599,7 +636,10 @@ export function AppShell({ children }: { children?: ReactNode }) {
 
                 {/* Persistent Player bar & Mobile floating bottom nav */}
                 {!isNowPlaying && (
-                    <div className="fixed inset-x-0 bottom-0 z-35 flex flex-col items-center bg-transparent pointer-events-none md:static md:block md:w-full md:shrink-0 md:pointer-events-auto">
+                    <div
+                        ref={mobileDockRef}
+                        className="fixed inset-x-0 bottom-0 z-35 flex flex-col items-center bg-transparent pointer-events-none md:static md:block md:w-full md:shrink-0 md:pointer-events-auto"
+                    >
                         {currentSong && <PlayerBar />}
 
                         <div className="relative z-40 block w-full md:hidden">
