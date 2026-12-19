@@ -174,7 +174,9 @@ List commands use bare IDs for YouTube. Use `jiosaavn:<id>` for JioSaavn albums,
 
 ## Audio quality
 
-`m14u.audioQuality()` returns the saved preference. Pass `'auto'`, `'320'`, `'160'`, or `'96'` to change it. For example, `m14u.audioQuality('160')` requests 160 kbps for JioSaavn. Read the preference at `m14u.state.ui().audioQuality`. Inspect `m14u.state.player().activeAudioQuality` for the mode loaded in the browser.
+`m14u.audioQuality()` returns the saved JioSaavn quality preference. Pass `'auto'`, `'320'`, `'160'`, or `'96'` to change it. For example, `m14u.audioQuality('160')` requests 160 kbps. You can also read the preference at `m14u.state.ui().audioQuality`.
+
+`m14u.state.player().activeAudioQuality` reports the mode of the JioSaavn source that the browser loaded or that Android reports opening for the current queue row and generation. The value is `'auto'`, `'320'`, `'160'`, or `'96'`, or `null` when the player has no effective JioSaavn quality to report. Older APKs may omit quality reporting. `m14u.state.player().audioQualityAutoFallback` is `true` when playback reports using Auto after a specific bitrate request. See the [Android bridge guide](CAPACITOR.md#foreground-js-extraction-and-native-bridge).
 
 ## Theme
 
