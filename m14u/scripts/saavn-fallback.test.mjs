@@ -2177,3 +2177,52 @@ test('release approval requires VITE_JIOSAAVN_DISCOVERY=true plus the Vercel dep
         await envServer.close();
     }
 });
+
+test('recommendSaavnTracks skips YouTube fallback whenever JioSaavn suggestions or artist lookup yield usable tracks', async (t) => {
+    t.mock.method(Capacitor, 'isNativePlatform', () => false);
+    const { readJioSaavnTrackArtists } = await server.ssrLoadModule('/web/src/services/jiosaavn/jiosaavn.ts');
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', async (input) => {
+        const url = new URL(String(input), 'https://app.test');
+        const path = canonicalMetadataPath(url);
+        calls.push(path);
+        if (path === '/api/version') {
+            return Response.json({
+                success: true,
+                data: {
+                    contractVersion: 1,
+                    commit: 'skip-yt-sha',
+                    mode: 'redirect',
+                    capabilities: ['search', 'version', 'trending', 'browse', 'suggestions'],
+                },
+            });
+        }
+        if (path === '/api/songs/seed-sparse/suggestions') {
+            return Response.json({
+                success: true,
+                meta: { entitiesDecoded: true },
+                data: [{ id: 'sug-1', name: 'Sparse Suggestion', artists: { primary: [{ id: 'ar-1', name: 'Seed Artist' }] } }],
+            });
+        }
+        if (path === '/api/search/songs') {
+            return Response.json({
+                success: true,
+                meta: { entitiesDecoded: true },
+                data: {
+                    results: [{ id: 'art-1', name: 'Sparse Artist Match', artists: { primary: [{ id: 'ar-1', name: 'Seed Artist' }] } }],
+                },
+            });
+        }
+        throw new Error(`Unexpected YouTube or extra fetch: ${url.href}`);
+    });
+
+    const tracks = await recommendSaavnTracks(
+        { id: 'jiosaavn:seed-sparse', title: 'Seed Song', artist: 'Seed Artist' },
+        new AbortController().signal,
+    );
+    assert.deepEqual(tracks.map(track => track.id), ['jiosaavn:sug-1', 'jiosaavn:art-1']);
+    assert.equal(tracks[0].authorId, 'ar-1');
+    assert.deepEqual(readJioSaavnTrackArtists(tracks[0]), [{ id: 'ar-1', name: 'Seed Artist' }]);
+    assert.equal(calls.includes('/api/search'), false);
+    assert.equal(calls.includes('/api/up-next'), false);
+});

@@ -29,16 +29,29 @@ function ref<K extends Kind>(provider: Provider, kind: K, id: unknown): Ref<K> |
   return validId(provider, kind, id) ? { provider, kind, id } : null;
 }
 
+const NON_MUSICAL_ROLES = new Set(['starring', 'actor', 'actress']);
+
 function artistCredits(item: ReturnType<typeof row>, provider: Provider, decode: boolean): ArtistCredit[] {
   const groups = row(item.artists);
+  const primary = Array.isArray(groups.primary) && groups.primary.length ? groups.primary : null;
+  const all = Array.isArray(groups.all) && groups.all.length ? groups.all : null;
   const artists = Array.isArray(item.artists) ? item.artists
-    : Array.isArray(groups.all) && groups.all.length ? groups.all
-      : Array.isArray(groups.primary) ? groups.primary : [];
-  const credits = artists.flatMap(value => {
+    : primary ?? (all ? all.filter(value => !NON_MUSICAL_ROLES.has((text(row(value).role) ?? '').toLowerCase())) : []);
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
+  const credits: ArtistCredit[] = [];
+  for (const value of artists) {
     const artist = row(value);
     const name = display(artist.name, decode);
-    return name ? [{ name, ref: ref(provider, 'artist', artist.id), role: text(artist.role) }] : [];
-  });
+    if (!name) continue;
+    const artistRef = ref(provider, 'artist', artist.id);
+    const idKey = artistRef?.id;
+    const nameKey = name.toLowerCase();
+    if ((idKey && seenIds.has(idKey)) || seenNames.has(nameKey)) continue;
+    if (idKey) seenIds.add(idKey);
+    seenNames.add(nameKey);
+    credits.push({ name, ref: artistRef, role: text(artist.role) });
+  }
   const author = display(item.author ?? item.primaryArtists ?? item.singers, decode);
   return credits.length || !author
     ? credits
@@ -102,12 +115,18 @@ export function normalizeEntity<K extends Kind>(
       entity = { ...entityBase('playlist'), description, tracks, ...(language && { language }), ...(author && { author }) };
       break;
     }
-    case 'artist': entity = {
-      ...entityBase('artist'), description, ...(tracks && { tracks }),
-      ...(Array.isArray(item.albums) && {
-        albums: item.albums.map(album => normalizeEntity(provider, 'album', album, decode)).filter(album => album !== null),
-      }),
-    }; break;
+    case 'artist': {
+      const rawAlbums = Array.isArray(item.albums) && item.albums.length ? item.albums
+        : Array.isArray(item.topAlbums) ? item.topAlbums
+          : Array.isArray(item.albums) ? item.albums : null;
+      entity = {
+        ...entityBase('artist'), description, ...(tracks && { tracks }),
+        ...(rawAlbums && {
+          albums: rawAlbums.map(album => normalizeEntity(provider, 'album', album, decode)).filter(album => album !== null),
+        }),
+      };
+      break;
+    }
   }
   // The same kind supplies the discriminant, reference and switch branch.
   return entity as Entities[K];

@@ -120,7 +120,7 @@ export async function recommendSaavnTracks(
         signal.throwIfAborted();
     }
     tracks = dedupeBatch([...tracks, ...artistTracks]);
-    if (tracks.length >= RECOMMENDATION_BATCH_SIZE) return tracks;
+    if (tracks.length > 0) return tracks;
 
     const enrichTimeout = timeoutAbortSignal(15_000);
     const enrichCombined = anyAbortSignal([signal, enrichTimeout.signal]);

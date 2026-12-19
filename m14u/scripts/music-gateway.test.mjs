@@ -933,3 +933,276 @@ test('Home category search retains a first-language failure after a clean empty 
   assert.ok(queries.some(([kind, query]) => kind === 'song' && query === 'hindi romantic'));
   assert.deepEqual(result.moods, unavailable);
 });
+
+test('JioSaavn artist details read topAlbums and prefer primary musical artist credits without duplicates', async () => {
+  const { gateway } = fixture(request => {
+    if (request.pathname === '/api/artists/artist-a') {
+      return success({
+        id: 'artist-a',
+        name: 'A.R. Rahman',
+        topAlbums: [{ id: 'al-1', name: 'Roja', year: '1992' }],
+      });
+    }
+    if (request.pathname === '/api/songs/song-primary') {
+      return success([{
+        id: 'song-primary',
+        name: 'Pudhu Vellai Mazhai',
+        artists: {
+          primary: [
+            { id: 'artist-a', name: 'A.R. Rahman', role: 'music' },
+            { id: 'artist-a', name: 'A.R. Rahman', role: 'singer' },
+            { id: 'artist-b', name: 'sujatha', role: 'singer' },
+            { id: 'artist-c', name: 'Sujatha', role: 'singer' },
+          ],
+          all: [
+            { id: 'artist-a', name: 'A.R. Rahman', role: 'music' },
+            { id: 'actor-1', name: 'Arvind Swamy', role: 'starring' },
+          ],
+        },
+      }]);
+    }
+    if (request.pathname === '/api/songs/song-all-only') {
+      return success([{
+        id: 'song-all-only',
+        name: 'All Credits Song',
+        artists: {
+          primary: [],
+          all: [
+            { id: 'actor-1', name: 'Lead Actor', role: 'Starring' },
+            { id: 'actor-2', name: 'Co Actor', role: 'actor' },
+            { id: 'artist-m', name: 'Composer', role: 'music' },
+            { id: 'artist-m', name: 'Composer', role: 'singer' },
+          ],
+        },
+      }]);
+    }
+    throw new Error(`Unexpected request: ${request.href}`);
+  });
+
+  const artist = data(await gateway.getArtist({ provider: 'jiosaavn', kind: 'artist', id: 'artist-a' }));
+  assert.deepEqual(artist.albums?.map(album => [album.ref.id, album.name]), [['al-1', 'Roja']]);
+
+  const primarySong = data(await gateway.getSong({ provider: 'jiosaavn', kind: 'song', id: 'song-primary' }));
+  assert.deepEqual(primarySong.artists.map(credit => credit.name), ['A.R. Rahman', 'sujatha']);
+
+  const allOnlySong = data(await gateway.getSong({ provider: 'jiosaavn', kind: 'song', id: 'song-all-only' }));
+  assert.deepEqual(allOnlySong.artists, [
+    { name: 'Composer', ref: { provider: 'jiosaavn', kind: 'artist', id: 'artist-m' }, role: 'music' },
+  ]);
+});
+
+test('JioSaavn search caps up to 3 supported languages, scopes cursors by languages, and preserves YouTube locale', async () => {
+  const { gateway, calls } = fixture(request => {
+    const pageParam = request.searchParams.get('page');
+    return success({
+      results: [{ id: pageParam === '2' ? 'song-2' : 'song-1', name: 'Song' }],
+    }, { page: Number(pageParam), hasMore: pageParam === '0', nextPage: pageParam === '0' ? 2 : null });
+  });
+
+  const initial = data(await gateway.search({
+    query: 'melody',
+    kind: 'song',
+    languages: ['Tamil', 'korean', 'Hindi', 'Telugu', 'Malayalam'],
+  }));
+  assert.equal(calls[0].searchParams.get('languages'), 'tamil,hindi,telugu');
+  assert.ok(initial.nextCursor);
+
+  const mismatched = await gateway.search({
+    query: 'melody',
+    kind: 'song',
+    languages: ['hindi'],
+    cursor: initial.nextCursor,
+  });
+  assert.equal(mismatched.error.code, 'invalid-input');
+
+  const continued = data(await gateway.search({
+    query: 'melody',
+    kind: 'song',
+    languages: ['tamil', 'hindi', 'telugu'],
+    cursor: initial.nextCursor,
+  }));
+  assert.equal(continued.items[0].ref.id, 'song-2');
+  assert.equal(calls[1].searchParams.get('languages'), 'tamil,hindi,telugu');
+  assert.equal(calls[1].searchParams.get('page'), '2');
+
+  const ytFixture = fixture(() => ({
+    status: 200,
+    body: { items: [{ id: ytSong.id, title: 'YT Song' }], nextCursor: null, completeness: 'complete' },
+  }), { policy: androidMusicPolicy });
+  await ytFixture.gateway.search({ query: 'melody', kind: 'song', languages: ['tamil'] }, { locale: { language: 'ta', region: 'IN' } });
+  assert.equal(ytFixture.calls[0].searchParams.get('hl'), 'ta');
+  assert.equal(ytFixture.calls[0].searchParams.get('gl'), 'IN');
+  assert.equal(ytFixture.calls[0].searchParams.has('languages'), false);
+});
+
+test('gateway.suggest deduplicates repeated trailing parenthetical and bracketed suffixes', async () => {
+  const saavn = fixture(() => success({
+    results: [
+      { id: 's1', name: 'Believe (2024 Remaster) (2024 Remaster)' },
+      { id: 's2', name: 'Believe (2024 Remaster)' },
+      { id: 's3', name: 'Track [Live] [live]' },
+      { id: 's4', name: 'Track (Live) (2024 Remaster)' },
+    ],
+  }, { hasMore: false }));
+  assert.deepEqual(data(await saavn.gateway.suggest('Believe')), [
+    'Believe (2024 Remaster)',
+    'Track [Live]',
+    'Track (Live) (2024 Remaster)',
+  ]);
+
+  const ytSuggest = fixture(() => ({
+    status: 200,
+    body: [
+      'Believe (2024 Remaster) (2024 Remaster)',
+      'Believe (2024 Remaster)',
+    ],
+  }), { policy: androidMusicPolicy });
+  assert.deepEqual(data(await ytSuggest.gateway.suggest('Believe')), ['Believe (2024 Remaster)']);
+});
+
+test('application lyrics falls back to primary artist when comma-separated artist returns 404 or empty search', async t => {
+  const { appMusic } = await vite.ssrLoadModule('/web/src/services/music/appCollections.ts');
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    requests.push(`${url.pathname}${url.search}`);
+    if (url.pathname === '/api/get') {
+      if (url.searchParams.get('artist_name') === 'Primary Singer') {
+        return Response.json({
+          trackName: 'Duet Song',
+          artistName: 'Primary Singer',
+          duration: 180,
+          instrumental: false,
+          plainLyrics: 'Exact primary lyrics',
+          syncedLyrics: null,
+        });
+      }
+      return new Response(null, { status: 404 });
+    }
+    if (url.pathname === '/api/search') {
+      if (url.searchParams.get('q') === 'Duet Song Primary Singer') {
+        return Response.json([{
+          trackName: 'Duet Song',
+          artistName: 'Primary Singer',
+          duration: 180,
+          instrumental: false,
+          plainLyrics: 'Searched primary lyrics',
+          syncedLyrics: '[00:05.00]Searched primary lyrics',
+        }]);
+      }
+      return Response.json([]);
+    }
+    throw new Error(`Unexpected URL: ${url.href}`);
+  });
+
+  const exactFallback = await appMusic.lyrics('Duet Song', 'Primary Singer, Featured Guest', 'Album', 180, 'aaaaaaa0001');
+  assert.equal(exactFallback.unsynced, 'Exact primary lyrics');
+  assert.equal(requests.length, 2);
+
+  requests.length = 0;
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    requests.push(`${url.pathname}${url.search}`);
+    if (url.pathname === '/api/get') return new Response(null, { status: 404 });
+    if (url.searchParams.get('q') === 'Duet Song Primary Singer') {
+      return Response.json([{
+        trackName: 'Duet Song',
+        artistName: 'Primary Singer',
+        duration: 180,
+        instrumental: false,
+        plainLyrics: 'Searched primary lyrics',
+        syncedLyrics: '[00:05.00]Searched primary lyrics',
+      }]);
+    }
+    return Response.json([]);
+  });
+
+  const searchFallback = await appMusic.lyrics('Duet Song', 'Primary Singer, Featured Guest', 'Album', 180, 'aaaaaaa0001');
+  assert.deepEqual(searchFallback.synced, [{ time: 5, text: 'Searched primary lyrics' }]);
+  assert.equal(requests.length, 4);
+});
+
+test('Home artists lane derives real artist records from active-language trending songs without querying music artists', async t => {
+  const { homeSectionLoaders } = await vite.ssrLoadModule('/web/src/services/music/homeCollections.ts');
+  const { useCatalogStore } = await vite.ssrLoadModule('/web/src/stores/catalogStore.ts');
+  const { setJioSaavnDiscoveryReleaseApprovalForTest, resetJioSaavnDiscoveryGateForTest, resetJioSaavnVersionCacheForTest } =
+    await vite.ssrLoadModule('/web/src/services/jiosaavn/jiosaavn.ts');
+  const previous = useCatalogStore.getState().provider;
+  t.after(() => {
+    useCatalogStore.setState({ provider: previous });
+    resetJioSaavnDiscoveryGateForTest();
+    resetJioSaavnVersionCacheForTest();
+  });
+
+  useCatalogStore.setState({ provider: 'jiosaavn' });
+  setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'artists-lane-test' });
+  resetJioSaavnVersionCacheForTest();
+  const requests = [];
+  let includeArtistIds = true;
+
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input, 'https://catalog.test');
+    requests.push(`${url.pathname}${url.search}`);
+    if (url.pathname.endsWith('/version')) {
+      return Response.json(success({
+        commit: 'artists-lane-test',
+        contractVersion: 1,
+        mode: 'redirect',
+        capabilities: ['trending', 'browse', 'suggestions', 'artists'],
+      }).body);
+    }
+    if (url.pathname.endsWith('/trending')) {
+      return Response.json(success({
+        songs: includeArtistIds ? [{
+          id: 't-1',
+          name: 'Tamil Hit',
+          duration: 190,
+          language: 'tamil',
+          artists: {
+            primary: [
+              { id: 'ar-1', name: 'Anirudh', image: [{ url: 'https://cdn.test/anirudh.jpg' }] },
+              { id: 'ar-2', name: 'Sid Sriram', image: [{ url: 'https://cdn.test/sid.jpg' }] },
+            ],
+          },
+        }] : [{ id: 't-2', name: 'No ID Hit', duration: 190, language: 'tamil', primaryArtists: 'Unknown' }],
+        playlists: [],
+        albums: [],
+      }).body);
+    }
+    if (url.pathname.endsWith('/artists/ar-1')) {
+      return Response.json(success({
+        id: 'ar-1',
+        name: 'Anirudh Ravichander',
+        image: [{ url: 'https://cdn.test/anirudh-full.jpg' }],
+        topAlbums: [{ id: 'al-ani', name: 'Vikram' }],
+      }).body);
+    }
+    if (url.pathname.endsWith('/artists/ar-2')) {
+      return Response.json(success({
+        id: 'ar-2',
+        name: 'Sid Sriram',
+        image: [{ url: 'https://cdn.test/sid-full.jpg' }],
+      }).body);
+    }
+    if (url.pathname.endsWith('/search/artists')) {
+      assert.equal(url.searchParams.get('query'), 'tamil top artists');
+      return Response.json(success({
+        results: [{ id: 'ar-fb', name: 'Fallback Artist' }],
+      }, { hasMore: false }).body);
+    }
+    throw new Error(`Unexpected URL: ${url.href}`);
+  });
+
+  const derived = data(await homeSectionLoaders.artists(['tamil'], new AbortController().signal));
+  assert.deepEqual(derived.map(item => [item.entity.ref.id, item.entity.name]), [
+    ['ar-1', 'Anirudh Ravichander'],
+    ['ar-2', 'Sid Sriram'],
+  ]);
+  assert.equal(derived[0].entity.albums?.[0].ref.id, 'al-ani');
+  assert.equal(requests.some(req => req.includes('music+artists') || req.includes('music%20artists')), false);
+
+  includeArtistIds = false;
+  requests.length = 0;
+  const fallback = data(await homeSectionLoaders.artists(['tamil'], new AbortController().signal));
+  assert.deepEqual(fallback.map(item => item.entity.ref.id), ['ar-fb']);
+});

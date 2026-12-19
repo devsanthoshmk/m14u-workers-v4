@@ -80,7 +80,7 @@ export function createCachedMusicProvider(provider: MusicProvider, options: Cach
   const { searchBlended, suggest } = provider;
   const chartPlaylists = provider.chartPlaylists;
   return {
-    search: (request, signal) => load(JSON.stringify(['search', request.kind, request.query, request.cursor, request.limit, request.locale?.language, request.locale?.region]), signal,
+    search: (request, signal) => load(JSON.stringify(['search', request.kind, request.query, request.cursor, request.limit, request.locale?.language, request.locale?.region, request.languages]), signal,
       shared => provider.search(request, shared)),
     ...(provider.channel && { channel: provider.channel }),
     ...(provider.gallery && { gallery: provider.gallery }),

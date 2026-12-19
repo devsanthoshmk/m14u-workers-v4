@@ -69,9 +69,15 @@ async function actAsync<T>(name: string, fn: () => Promise<T>, payload?: unknown
 }
 
 // Both tracks and list results pass through this display-only projection.
-function simpleSong(s: Partial<Pick<TrackItem, 'id' | 'videoId' | 'title' | 'name' | 'author' | 'artist' | 'duration'>> | null) {
+function simpleSong(s: Partial<Pick<TrackItem, 'id' | 'videoId' | 'title' | 'name' | 'author' | 'artist' | 'duration' | 'img'>> | null) {
   if (!s) return null;
-  return { id: s.id || s.videoId, title: s.title || s.name, author: s.author || s.artist?.name, duration: s.duration };
+  return {
+    id: s.id || s.videoId,
+    title: s.title || s.name,
+    author: s.author || s.artist?.name,
+    duration: s.duration,
+    ...(s.img && { img: s.img }),
+  };
 }
 
 function isQueueIndex(index: number, length: number) {
@@ -89,11 +95,13 @@ function simpleQueue() {
 }
 
 const api = {
-  catalog(section: 'open-audio' | 'jiosaavn') {
+  catalog(section?: 'open-audio' | 'jiosaavn') {
     return act('catalog', () => {
       if (isNative()) throw new Error('Catalog settings are only available on the website');
+      if (section === undefined) return useCatalogStore.getState().provider;
       if (section !== 'open-audio' && section !== 'jiosaavn') throw new Error(`Unknown catalog: ${section}`);
       useCatalogStore.getState().choose(section);
+      return useCatalogStore.getState().provider;
     }, section);
   },
   catalogSettings(open = true) {
@@ -604,7 +612,7 @@ const api = {
   },
   help() {
     const cmds = [
-      'route(path)', 'currentRoute()', 'catalog(provider)', 'catalogSettings(open?)', 'musicLanguage(language?)', 'musicLanguages(languages?)', 'globalTopFilter(language?)', 'homeFilters(filters?)', 'completeListeningSetup()', 'search(q, filter?)', 'searchMore()', 'suggest(q)', 'clearSearch()',
+      'route(path)', 'currentRoute()', 'catalog(provider?)', 'catalogSettings(open?)', 'musicLanguage(language?)', 'musicLanguages(languages?)', 'globalTopFilter(language?)', 'homeFilters(filters?)', 'completeListeningSetup()', 'search(q, filter?)', 'searchMore()', 'suggest(q)', 'clearSearch()',
       'play(songOrIndex?)', 'playSearchResult(index)', 'playAlternative(index)', 'pause()', 'toggle()', 'next()', 'prev()', 'seek(s)', 'nowPlaying()',
       'volume(level?)', 'mute()', 'unmute()', 'toggleMute()',
       'queue.list()', 'queue.add(song)', 'queue.addNext(song)', 'queue.remove(i)', 'queue.clear()',

@@ -5,6 +5,7 @@ export interface RequestContext {
   signal?: AbortSignal;
   provider?: Provider;
   locale?: MusicLocale;
+  languages?: readonly string[];
 }
 
 export interface MusicLocale {
@@ -15,6 +16,7 @@ export interface MusicLocale {
 export interface SearchRequest<K extends Kind> extends PageRequest {
   query: string;
   kind: K;
+  languages?: readonly string[];
 }
 
 export interface PageRequest {

@@ -15,14 +15,14 @@ This folder owns catalog requests and search routing for the browser and Android
   - `android-youtube` — Android default routes to `catalogApi` with `catalog=youtube`.
   - `web-jiosaavn` — web default (`useCatalogStore`) searches JioSaavn directly and runs optional parallel discovery.
   - `web-open-audio` — web Open Audio (`useCatalogStore`) searches the Worker's `MUSIC_CATALOG=open` catalog.
-- [`search.ts`](search.ts) (`createCatalogSearchClient`): Executes the captured gateway route, applies `rankSongsByLanguage`, and starts non-blocking `enrichSaavnSearch` (`saavnDiscovery.ts`) on `web-jiosaavn`, reporting enrichment pending/settled status via `onEnrichmentStateChange` without delaying primary results.
+- [`search.ts`](search.ts) (`createCatalogSearchClient`): Executes the captured gateway route, forwards optional `languages` on typed search requests, applies `rankSongsByLanguage`, awaits primary results first, and starts nonblocking `enrichSaavnSearch` (`saavnDiscovery.ts`) on `web-jiosaavn` song searches only when the first page has fewer than 5 songs, reporting enrichment pending or settled status via `onEnrichmentStateChange`.
 - [`types.ts`](types.ts) & [`index.ts`](index.ts): Shared search client types and barrel exports.
 
 ## Explore pages
 
-`appMusic.explore` returns ranked `items`, `nextCursor`, and `completeness`. Typed search forwards the requested `locale` and cursor to the gateway. Use `loadNext(signal)` when present to reuse the same gateway, query, filter, and locale. The cursor stays opaque to callers. Typed YouTube search applies the locale. The blended YouTube route returns its existing mixed results in one response. Suggestions use a separate request and the existing provider endpoints.
+`appMusic.explore` returns ranked `items`, `nextCursor`, and `completeness`. Typed search forwards the requested `locale`, `languages`, and `cursor` to the gateway. Use `loadNext(signal)` when present to reuse the same gateway, query, filter, and locale. The cursor stays opaque to callers. Typed YouTube search applies the locale. The blended YouTube route returns its existing mixed results in one response. Suggestions use a separate request and the existing provider endpoints.
 
-The store uses the first listening language as the default search locale and ranks each page using all selected languages. The first JioSaavn song page can start nonblocking discovery. Load more appends new rows in page order, keeps existing rows on failure, and retries from the same cursor.
+The store uses the first listening language as the default search locale, forwards all selected listening languages for provider search, and ranks each page using all selected languages. The first JioSaavn song page starts nonblocking YouTube discovery only when primary results are empty or have fewer than 5 songs. Load more appends new rows in page order, keeps existing rows on failure, and retries from the same cursor.
 
 ## Main callers and docs
 

@@ -118,6 +118,15 @@ export interface ExploreSearchPage extends Pick<Page<CatalogSearchItem>, 'items'
   loadNext?: (signal: AbortSignal) => Promise<ExploreSearchPage>;
 }
 
+function parseSearchLanguages(languages: string | readonly string[] | undefined): string[] | undefined {
+  if (!languages) return undefined;
+  const parts = typeof languages === 'string'
+    ? languages.split(',')
+    : languages;
+  const cleaned = parts.map(part => part.trim()).filter(Boolean);
+  return cleaned.length ? cleaned : undefined;
+}
+
 export function createCatalogSearchClient(
   capture: () => { route: CatalogSearchRoute['kind']; gateway: ExploreGateway },
   enrichment?: Enrichment,
@@ -139,9 +148,13 @@ export function createCatalogSearchClient(
     }
 
     const kind = isKind(filter) ? filter : 'song';
+    const requestLanguages = parseSearchLanguages(languages);
     async function readPage(requestSignal: AbortSignal, pageCursor?: string): Promise<ExploreSearchPage> {
       requestSignal.throwIfAborted();
-      const result = await gateway.search({ kind, query, locale, cursor: pageCursor }, { signal: requestSignal });
+      const result = await gateway.search(
+        { kind, query, locale, cursor: pageCursor, ...(requestLanguages && { languages: requestLanguages }) },
+        { signal: requestSignal },
+      );
       requestSignal.throwIfAborted();
       if (!result.ok) throw new Error(result.error.message);
       const { items, nextCursor, completeness } = result.data;
@@ -153,30 +166,22 @@ export function createCatalogSearchClient(
       };
     }
 
-    const primary = readPage(signal, cursor);
-    let seed: ReturnType<typeof SaavnDiscovery.findYouTubeSong> | undefined;
-    let seedRequest: AbortController | undefined;
-    if (enrichment && cursor === undefined && route === 'web-jiosaavn' && kind === 'song') {
-      const seedTimeout = timeoutAbortSignal(8000);
-      seedRequest = new AbortController();
-      const seedCombined = anyAbortSignal([signal, seedTimeout.signal, seedRequest.signal]);
-      seed = enrichment.findYouTubeSong(query, seedCombined.signal)
-        .catch(() => undefined)
-        .finally(() => {
-          seedCombined.cleanup();
-          seedTimeout.cleanup();
-        });
-    }
-
-    const page = await primary.catch(error => {
-      seedRequest?.abort();
-      throw error;
-    });
+    const page = await readPage(signal, cursor);
     signal.throwIfAborted();
-    if (enrichment && seed) {
+    if (enrichment && cursor === undefined && route === 'web-jiosaavn' && kind === 'song') {
       const tracks = page.items.filter((item): item is TrackItem => item.type === 'song');
-      onEnrichmentStateChange?.(true);
-      void enrichSaavnSearch(enrichment, seed, tracks, signal, { onMatch, onDiscovery, onEnrichmentStateChange });
+      if (tracks.length < 5) {
+        const seedTimeout = timeoutAbortSignal(8000);
+        const seedCombined = anyAbortSignal([signal, seedTimeout.signal]);
+        const seed = enrichment.findYouTubeSong(query, seedCombined.signal)
+          .catch(() => undefined)
+          .finally(() => {
+            seedCombined.cleanup();
+            seedTimeout.cleanup();
+          });
+        onEnrichmentStateChange?.(true);
+        void enrichSaavnSearch(enrichment, seed, tracks, signal, { onMatch, onDiscovery, onEnrichmentStateChange });
+      }
     }
     return page;
   }

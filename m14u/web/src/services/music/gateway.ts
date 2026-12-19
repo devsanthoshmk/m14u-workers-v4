@@ -20,6 +20,24 @@ const validPage = ({ limit, cursor, locale }: PageRequest) =>
   (limit === undefined || (Number.isSafeInteger(limit) && limit >= 1 && limit <= 100)) &&
   (cursor === undefined || (typeof cursor === 'string' && cursor.length > 0 && cursor.length <= 20_000));
 
+const validLanguages = (languages: readonly string[] | undefined) =>
+  languages === undefined || (Array.isArray(languages) && languages.every(item => typeof item === 'string'));
+
+function dedupeSuggestionSuffix(value: string): string {
+  let cleaned = value.trim();
+  while (true) {
+    const match = cleaned.match(/^(.*?)(\s*(\([^()]+\)|\[[^[\]]+\]))\s*(\([^()]+\)|\[[^[\]]+\])$/);
+    if (!match) break;
+    const [, prefix, firstWithSpace, first, second] = match;
+    if (first.trim().toLowerCase() !== second.trim().toLowerCase()) break;
+    cleaned = `${prefix}${firstWithSpace}`.trim();
+  }
+  return cleaned;
+}
+
+const cleanSuggestions = (items: readonly string[]) =>
+  [...new Set(items.map(dedupeSuggestionSuffix).filter(Boolean))].slice(0, 8);
+
 export function createMusicGateway({ providers, policy, playback, repository, timeoutMs = 8_000 }: GatewayOptions) {
   function request<T>(
     provider: Provider,
@@ -36,8 +54,14 @@ export function createMusicGateway({ providers, policy, playback, repository, ti
   async function search<K extends Kind>(input: SearchRequest<K>, context?: RequestContext): Promise<Result<Page<Entities[K]>>> {
     const query = input.query.trim();
     const provider = context?.provider ?? policy.defaultProvider;
-    const page = { ...input, locale: context?.locale ?? input.locale };
-    if (!isProvider(provider) || !isKind(input.kind) || !query || query.length > (provider === 'jiosaavn' ? 300 : 160) || !validPage(page)) {
+    const languages = context?.languages ?? input.languages;
+    const page = {
+      ...input,
+      locale: context?.locale ?? input.locale,
+      ...(languages !== undefined && { languages }),
+    };
+    if (!isProvider(provider) || !isKind(input.kind) || !query || query.length > (provider === 'jiosaavn' ? 300 : 160) ||
+        !validPage(page) || !validLanguages(languages)) {
       return fail('invalid-input', 'Invalid music search');
     }
     return request(provider, context, (adapter, signal) => adapter.search({ ...page, query }, signal));
@@ -59,10 +83,10 @@ export function createMusicGateway({ providers, policy, playback, repository, ti
     return request(provider, context, async (adapter, signal) => {
       if (adapter.suggest) {
         const suggestions = await adapter.suggest(query, signal);
-        return suggestions.ok ? ok([...new Set(suggestions.data)].slice(0, 8), suggestions.warnings) : suggestions;
+        return suggestions.ok ? ok(cleanSuggestions(suggestions.data), suggestions.warnings) : suggestions;
       }
       const songs = await adapter.search({ kind: 'song', query, limit: 8 }, signal);
-      return songs.ok ? ok([...new Set(songs.data.items.map(song => song.name))].slice(0, 8), songs.warnings) : songs;
+      return songs.ok ? ok(cleanSuggestions(songs.data.items.map(song => song.name)), songs.warnings) : songs;
     });
   }
 

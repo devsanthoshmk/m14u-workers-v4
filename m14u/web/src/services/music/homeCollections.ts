@@ -1,10 +1,11 @@
 import { resolveCatalogSearchRoute, type CatalogSearchRoute } from '@/services/catalog/policy';
+import { readJioSaavnTrackArtists } from '@/services/jiosaavn/jiosaavn';
 import type { TrackItem } from '@/types/music';
 import { appMusic, appUserPlaylists, getAppMusicCollections, getHomeBrowseCollections } from './appCollections';
 import { appSongRef, toPlayerTrack } from './appAdapters';
 import { collectionArtwork, entityArtwork, type ArtworkDescriptor } from './artwork';
 import type { EntityRef, PresentedEntity, TrackCollectionRef, UserPlaylist } from './collections';
-import { fail, ok, refKey, type Album, type ArtistGallery, type ChannelRef, type MusicError, type Provider, type Ref, type Result, type Song } from './domain';
+import { fail, ok, refKey, validId, type Album, type ArtistGallery, type ChannelRef, type MusicError, type Provider, type Ref, type Result, type Song } from './domain';
 import { searchHomeCategories, type HomeCategory } from './homeCategorySearch';
 import { normalizeEntity } from './normalize';
 
@@ -52,8 +53,11 @@ export function homeSongRef(track: TrackItem): Ref<'song'> | null {
 
 const typedTracks = (tracks: TrackItem[], provider: Song['ref']['provider']): PresentedEntity<'song'>[] =>
   tracks.flatMap(track => {
+    const credits = provider === 'jiosaavn' ? readJioSaavnTrackArtists(track) : [];
     const entity = normalizeEntity(provider, 'song', {
-      ...track, id: provider === 'jiosaavn' ? track.id.replace(/^jiosaavn:/, '') : track.id,
+      ...track,
+      id: provider === 'jiosaavn' ? track.id.replace(/^jiosaavn:/, '') : track.id,
+      ...(credits.length > 0 && { artists: { primary: credits } }),
     });
     return entity ? [{ entity, cover: entityArtwork(entity) }] : [];
   }).slice(0, 12);
@@ -71,7 +75,7 @@ export const homeSectionLoaders: {
     const result = await gateway.discoverSongs({ languages }, signal);
     return result.ok ? ok(result.data.items.map(entity => ({ entity, cover: entityArtwork(entity) })), result.warnings) : result;
   },
-  artists: (languages, signal) => searchLane('artist', languages, signal),
+  artists: (languages, signal) => loadArtistsLane(languages, signal),
   albums: (languages, signal) => searchLane('album', languages, signal),
   providerPlaylists: async (languages, signal) => (await loadHomeBrowseSections(languages, signal)).providerPlaylists,
   charts: async (languages, signal) => (await loadHomeBrowseSections(languages, signal, false, 'charts')).charts,
@@ -166,9 +170,120 @@ async function generateHomeMixes(signal?: AbortSignal): Promise<Result<HomeMix[]
   }]);
 }
 
+interface DerivedArtistCredit {
+  id: string;
+  name: string;
+  image?: string;
+}
+
+function collectSaavnArtistCredits(tracks: readonly TrackItem[]): DerivedArtistCredit[] {
+  const seen = new Set<string>();
+  const credits: DerivedArtistCredit[] = [];
+  const push = (credit: DerivedArtistCredit) => {
+    if (!credit.name || !validId('jiosaavn', 'artist', credit.id) || seen.has(credit.id)) return;
+    seen.add(credit.id);
+    credits.push(credit);
+  };
+  for (const track of tracks) {
+    const linked = readJioSaavnTrackArtists(track);
+    if (linked.length > 0) {
+      for (const credit of linked) push(credit);
+      continue;
+    }
+    const fallbackId = track.artist?.artistId || track.authorId;
+    const fallbackName = track.artist?.name || track.author?.split(',')[0]?.trim() || '';
+    if (fallbackId && fallbackName) push({ id: fallbackId, name: fallbackName });
+  }
+  return credits;
+}
+
+function collectSongArtistCredits(songs: readonly Song[], provider: Provider): DerivedArtistCredit[] {
+  const seen = new Set<string>();
+  const credits: DerivedArtistCredit[] = [];
+  for (const song of songs) {
+    for (const credit of song.artists) {
+      if (!credit.ref || credit.ref.provider !== provider || seen.has(credit.ref.id)) continue;
+      seen.add(credit.ref.id);
+      credits.push({ id: credit.ref.id, name: credit.name });
+    }
+  }
+  return credits;
+}
+
+async function resolveDerivedArtists(
+  provider: Provider,
+  credits: readonly DerivedArtistCredit[],
+  gateway: ReturnType<typeof getAppMusicCollections>,
+  signal: AbortSignal,
+): Promise<Result<PresentedEntity<'artist'>[]>> {
+  const unique = credits.slice(0, 12);
+  const resolved: (PresentedEntity<'artist'> | null)[] = new Array(unique.length).fill(null);
+  let nextIndex = 0;
+  async function worker() {
+    while (nextIndex < unique.length) {
+      if (signal.aborted) return;
+      const i = nextIndex++;
+      const credit = unique[i];
+      const detail = await gateway.details({ provider, kind: 'artist', id: credit.id }, {}, { signal });
+      if (signal.aborted) return;
+      if (detail.ok && detail.data.entity.kind === 'artist') {
+        resolved[i] = { entity: detail.data.entity, cover: detail.data.cover };
+      } else {
+        const fallback = normalizeEntity(provider, 'artist', {
+          id: credit.id,
+          name: credit.name,
+          ...(credit.image && { image: credit.image }),
+        });
+        if (fallback) resolved[i] = { entity: fallback, cover: entityArtwork(fallback) };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, unique.length) }, () => worker()));
+  if (signal.aborted) return fail('cancelled', 'Home artists cancelled');
+  return ok(resolved.filter((item): item is PresentedEntity<'artist'> => item !== null));
+}
+
+async function loadArtistsLane(languages: string[], signal: AbortSignal): Promise<Result<PresentedEntity<'artist'>[]>> {
+  if (signal.aborted) return fail('cancelled', 'Home artists cancelled');
+  const gateway = getAppMusicCollections();
+  if (gateway.provider === 'open-audio') {
+    return fail('unsupported', 'Open Audio does not expose artist pages');
+  }
+
+  let credits: DerivedArtistCredit[] = [];
+  try {
+    if (gateway.provider === 'jiosaavn') {
+      const shelfTracks = languages.length > 0
+        ? (await appMusic.home.languageShelves(languages, signal)).flatMap(shelf => shelf.tracks)
+        : [];
+      const tracks = shelfTracks.length > 0
+        ? shelfTracks
+        : await appMusic.home.topTracks(languages[0], signal);
+      if (signal.aborted) return fail('cancelled', 'Home artists cancelled');
+      credits = collectSaavnArtistCredits(tracks);
+    } else {
+      const songsResult = await gateway.discoverSongs({ languages }, signal);
+      if (signal.aborted) return fail('cancelled', 'Home artists cancelled');
+      if (songsResult.ok) {
+        credits = collectSongArtistCredits(songsResult.data.items, gateway.provider);
+      }
+    }
+  } catch {
+    if (signal.aborted) return fail('cancelled', 'Home artists cancelled');
+    credits = [];
+  }
+
+  if (credits.length > 0) {
+    const resolved = await resolveDerivedArtists(gateway.provider, credits, gateway, signal);
+    if (!resolved.ok || resolved.data.length > 0) return resolved;
+  }
+
+  return searchLane('artist', languages, signal);
+}
+
 async function searchLane<K extends 'song' | 'album' | 'artist' | 'playlist'>(kind: K, languages: string[], signal: AbortSignal) {
   const language = languages[0] ?? '';
-  const query = kind === 'artist' ? `${language} music artists` : `${language} top ${kind}s`;
+  const query = `${language} top ${kind}s`;
   const result = await getAppMusicCollections().search({ kind, query: query.trim(), limit: 12 }, { signal });
   return result.ok ? ok(result.data.items.slice(0, 12), result.warnings) : result;
 }

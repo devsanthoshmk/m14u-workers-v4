@@ -1,3 +1,4 @@
+import { JIOSAAVN_DISCOVERY_LANGUAGES, normalizeJioSaavnLanguageList } from '@/services/jiosaavn/jiosaavn';
 import { fail, ok, type Entities, type Kind, type Page, type Ref, type Result, type Song, type Total } from './domain';
 import { createHttpProvider, normalizePage, unpaged, type HttpProviderOptions } from './http';
 import { count, normalizeEntity, row, text } from './normalize';
@@ -37,6 +38,18 @@ function pageQuery(query: Query) {
   };
 }
 
+function searchLanguagesParam(languages?: readonly string[]): string | undefined {
+  if (!languages?.length) return undefined;
+  const supported: string[] = [];
+  for (const language of normalizeJioSaavnLanguageList(languages)) {
+    if (JIOSAAVN_DISCOVERY_LANGUAGES.has(language) && !supported.includes(language)) {
+      supported.push(language);
+      if (supported.length >= 3) break;
+    }
+  }
+  return supported.length ? supported.join(',') : undefined;
+}
+
 export function createJioSaavnMusicProvider(options: HttpProviderOptions, canReadLyrics = () => true): MusicProvider {
   const get = createHttpProvider(options);
 
@@ -55,8 +68,16 @@ export function createJioSaavnMusicProvider(options: HttpProviderOptions, canRea
   }
 
   return {
-    search({ query, kind, cursor, limit = 20 }, signal) {
-      const params = { ...defaults, pagination: 'gateway-v1', query, page: 0, limit: Math.min(limit, 40) };
+    search({ query, kind, cursor, limit = 20, languages }, signal) {
+      const languageCsv = searchLanguagesParam(languages);
+      const params = {
+        ...defaults,
+        pagination: 'gateway-v1',
+        query,
+        page: 0,
+        limit: Math.min(limit, 40),
+        ...(languageCsv && { languages: languageCsv }),
+      };
       return get(`search/${kind}s`, params, signal, (payload, scope, token) => {
         const response = unpack(payload);
         const results = row(response?.data).results;

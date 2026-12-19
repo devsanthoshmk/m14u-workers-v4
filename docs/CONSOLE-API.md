@@ -12,7 +12,7 @@ Access via `window.m14u` in browser console.
 
 | Function | Description | Example |
 |---|---|---|
-| `catalog(provider)` | Choose `open-audio` or `jiosaavn` without navigating. Cancels pending search and suggestions. | `m14u.catalog('jiosaavn')` |
+| `catalog(provider?)` | Read the active catalog or choose `'open-audio'` or `'jiosaavn'` without navigating. Switching cancels pending search and suggestions. | `m14u.catalog()` or `m14u.catalog('jiosaavn')` |
 | `catalogSettings(open?)` | Open Settings on web or Android, or close it with `false`. | `m14u.catalogSettings()` |
 | `musicLanguage(language?)` | Read or set the listening language. Pass an empty string for no preference. | `m14u.musicLanguage('tamil')` |
 | `musicLanguages(languages?)` | Read or set multiple listening languages. Pass an empty array or string for no preference. | `m14u.musicLanguages(['tamil', 'telugu'])` |
@@ -21,12 +21,12 @@ Access via `window.m14u` in browser console.
 | `homeFilters(filters?)` | Read or set Home attribute filters (`'liked'`, `'alreadyPlayed'`, `'inQueue'`, `'trending'`). Pass `[]` to clear. | `m14u.homeFilters(['liked'])` |
 | `completeListeningSetup()` | Mark first-run listening setup complete locally. | `m14u.completeListeningSetup()` |
 
-`catalog(provider)` throws on Android. `favorites.list()` and `history()` read the saved library across catalogs, unlike the filtered website views.
+`catalog(provider?)` throws on Android. `favorites.list()` and `history()` read the saved library across catalogs, unlike the filtered website views.
 
 ## Search
 | Function | Description | Example |
 |---|---|---|
-| `search(query, filter?)` | Run a console-owned search (persists across UI route exits) and return its results, or `[]` if canceled | `await m14u.search('believer')` |
+| `search(query, filter?)` | Run a console-owned search (persists across UI route exits) and return display summaries (`id`, `title`, `author`, `duration`, and `img` when present), or `[]` if canceled | `await m14u.search('believer')` |
 | `searchMore()` | Append the next page of the current console-owned search to `state.search().results`. Resolves without a value when no page is available or a page is already loading. On failure it rejects and keeps the rows and cursor for retry. | `await m14u.searchMore()` |
 | `suggest(query)` | Run a console-owned suggestion query (persists across UI route exits) and return results, or `[]` if canceled | `await m14u.suggest('bel')` |
 | `clearSearch()` | Clear both UI and console search state and cancel pending searches and suggestions | `m14u.clearSearch()` |

@@ -65,14 +65,14 @@ export async function getLyrics(
     } : lrclib;
 }
 
-async function getLRCLibLyrics(
+async function fetchExactLRCLib(
     trackName: string,
     artistName: string,
     albumName: string | undefined,
     duration: number | null | undefined,
+    matches: (candidate: unknown) => candidate is LRCLibResponse,
     signal: AbortSignal,
-): Promise<LyricsData> {
-    const matches = recordingMatcher(trackName, artistName, albumName, duration);
+): Promise<LyricsData | null> {
     try {
         const params = new URLSearchParams({
             track_name: trackName,
@@ -83,24 +83,21 @@ async function getLRCLibLyrics(
         if (duration) params.set('duration', String(Math.round(duration)));
 
         const res = await fetch(`${LRCLIB_BASE_URL}/api/get?${params.toString()}`, { signal });
-        if (res.ok) {
-            const exact: unknown = await res.json();
-            if (matches(exact)) return transformResponse(exact);
-        }
+        if (!res.ok) return null;
+        const exact: unknown = await res.json();
+        return matches(exact) ? transformResponse(exact) : null;
     } catch {
         signal.throwIfAborted();
+        return null;
     }
-
-    return searchAndGetLyrics(trackName, artistName, matches, signal);
 }
 
-/**
- * Fallback: search LRCLIB for lyrics when exact match fails.
- */
-async function searchAndGetLyrics(
-    trackName: string, artistName: string,
-    matches: (candidate: unknown) => candidate is LRCLibResponse, signal: AbortSignal,
-): Promise<LyricsData> {
+async function fetchSearchLRCLib(
+    trackName: string,
+    artistName: string,
+    matches: (candidate: unknown) => candidate is LRCLibResponse,
+    signal: AbortSignal,
+): Promise<LyricsData | null> {
     try {
         const query = `${trackName} ${artistName}`;
         const res = await fetch(
@@ -108,16 +105,61 @@ async function searchAndGetLyrics(
         );
 
         if (!res.ok) {
-            return emptyLyrics();
+            return null;
         }
 
         const results: unknown = await res.json();
         const candidates = Array.isArray(results) ? results.filter(matches) : [];
         const best = candidates.find(candidate => candidate.syncedLyrics) ?? candidates[0];
-        return best ? transformResponse(best) : emptyLyrics();
+        return best ? transformResponse(best) : null;
     } catch {
-        return emptyLyrics();
+        signal.throwIfAborted();
+        return null;
     }
+}
+
+async function getLRCLibLyrics(
+    trackName: string,
+    artistName: string,
+    albumName: string | undefined,
+    duration: number | null | undefined,
+    signal: AbortSignal,
+): Promise<LyricsData> {
+    const matches = recordingMatcher(trackName, artistName, albumName, duration);
+    const primaryArtist = artistName.split(',')[0].trim();
+    const hasPrimaryFallback = Boolean(primaryArtist && primaryArtist !== artistName.trim());
+
+    const exact = await fetchExactLRCLib(trackName, artistName, albumName, duration, matches, signal);
+    if (exact) return exact;
+
+    if (hasPrimaryFallback) {
+        const primaryExact = await fetchExactLRCLib(trackName, primaryArtist, albumName, duration, matches, signal);
+        if (primaryExact) return primaryExact;
+    }
+
+    return searchAndGetLyrics(trackName, artistName, primaryArtist, hasPrimaryFallback, matches, signal);
+}
+
+/**
+ * Fallback: search LRCLIB for lyrics when exact match fails.
+ */
+async function searchAndGetLyrics(
+    trackName: string,
+    artistName: string,
+    primaryArtist: string,
+    hasPrimaryFallback: boolean,
+    matches: (candidate: unknown) => candidate is LRCLibResponse,
+    signal: AbortSignal,
+): Promise<LyricsData> {
+    const found = await fetchSearchLRCLib(trackName, artistName, matches, signal);
+    if (found) return found;
+
+    if (hasPrimaryFallback) {
+        const primaryFound = await fetchSearchLRCLib(trackName, primaryArtist, matches, signal);
+        if (primaryFound) return primaryFound;
+    }
+
+    return emptyLyrics();
 }
 
 function recordingMatcher(

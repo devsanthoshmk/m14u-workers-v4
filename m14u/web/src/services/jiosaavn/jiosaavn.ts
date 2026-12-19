@@ -240,6 +240,18 @@ function resolveDiscoveryLanguageFilter(
     return supported.length === 0 ? { skip: true, langs: [] } : { skip: false, langs: supported };
 }
 
+export interface JioSaavnTrackArtistCredit {
+    id: string;
+    name: string;
+    image?: string;
+}
+
+const trackArtistCredits = new WeakMap<object, JioSaavnTrackArtistCredit[]>();
+
+export function readJioSaavnTrackArtists(track: TrackItem): JioSaavnTrackArtistCredit[] {
+    return trackArtistCredits.get(track) ?? [];
+}
+
 function normalizeSaavnSongs(items: unknown, decode: boolean, excludeRawIds?: Set<string>): TrackItem[] {
     const seen = new Set<string>(excludeRawIds);
     return rows(items).flatMap(song => {
@@ -250,16 +262,29 @@ function normalizeSaavnSongs(items: unknown, decode: boolean, excludeRawIds?: Se
         const duration = Number(song.duration);
         const durationSec = duration > 0 && Number.isFinite(duration) ? duration : null;
         const img = extractBestImage(song.image);
-        const rawAuthor = rows(row(song.artists).primary).map(artist => text(artist.name)).filter(Boolean).join(', ')
+        const primaryRows = rows(row(song.artists).primary);
+        const credits: JioSaavnTrackArtistCredit[] = [];
+        const seenArtistIds = new Set<string>();
+        for (const artistRow of primaryRows) {
+            const artistId = text(artistRow.id);
+            const artistName = maybeDecode(text(artistRow.name), decode);
+            if (!SAFE_ID_RE.test(artistId) || !artistName || seenArtistIds.has(artistId)) continue;
+            seenArtistIds.add(artistId);
+            const image = extractBestImage(artistRow.image);
+            credits.push({ id: artistId, name: artistName, ...(image && { image }) });
+        }
+        const rawAuthor = primaryRows.map(artist => text(artist.name)).filter(Boolean).join(', ')
             || text(song.primaryArtists) || text(song.singers);
         const author = maybeDecode(rawAuthor, decode);
         const albumName = maybeDecode(text(row(song.album).name), decode);
         const shareUrl = text(song.url);
-        return [{
+        const firstArtist = credits[0];
+        const track = {
             id: `${songPrefix}${id}`,
             title,
             author,
-            authorId: '',
+            authorId: firstArtist?.id ?? '',
+            ...(firstArtist && { artist: { name: firstArtist.name, artistId: firstArtist.id } }),
             type: 'song' as const,
             duration: formatDuration(durationSec),
             language: normalizeJioSaavnLanguage(song.language) || undefined,
@@ -267,7 +292,9 @@ function normalizeSaavnSongs(items: unknown, decode: boolean, excludeRawIds?: Se
             img,
             album: albumName ? { name: albumName, albumId: '' } : null,
             shareUrl: shareUrl.startsWith('https://') ? shareUrl : undefined,
-        }];
+        };
+        if (credits.length > 0) trackArtistCredits.set(track, credits);
+        return [track];
     });
 }
 
