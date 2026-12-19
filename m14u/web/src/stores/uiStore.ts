@@ -5,6 +5,8 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { SavedRef } from '@/services/music';
+import type { ChannelRef } from '@/services/music/domain';
+import type { ArtistGalleryTarget } from '@/services/music/homeCollections';
 import { STORAGE_KEYS } from '@/utils/constants';
 
 export const PANEL_WIDTHS = {
@@ -22,7 +24,8 @@ export function clampPanelWidth(width: number, min: number, max: number): number
     return Math.min(max, Math.max(min, Math.round(width)));
 }
 
-export type SavedLibraryTarget = { kind: 'provider'; ref: SavedRef } | { kind: 'local'; id: string };
+export type SavedLibraryTarget = { kind: 'provider'; ref: SavedRef | ChannelRef } |
+    { kind: 'local'; id: string } | ArtistGalleryTarget;
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';

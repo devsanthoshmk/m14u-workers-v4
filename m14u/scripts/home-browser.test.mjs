@@ -459,3 +459,93 @@ test('Home search-backed Moods opens collections and queues a matching song', { 
   await moods.getByRole('button', { name: 'Play song Tamil love song' }).click();
   await page.waitForFunction(() => window.m14u?.queue.list().some(row => row.id === 'jiosaavn:romance-track'));
 });
+
+test('Home drills into artist albums and mobile Explore opens YouTube details with web playback disabled', { timeout: 45_000 }, async t => {
+  const fixture = populatedFixture(2);
+  const artist = { id: 'covered-artist', name: 'Fixture covered artist', image: coverUrl };
+  const album = { id: 'artist-album', name: 'Fixture artist album', songCount: 1 };
+  const artistTrack = song('artist-song', 'Fixture artist song');
+  const moreArtistTrack = song('more-artist-song', 'Fixture artist continuation');
+  const albumTrack = song('album-song', 'Fixture album song');
+  const channel = { id: 'UC_fixture', name: 'Fixture channel', items: [
+    { id: 'aaaaaaa0001', title: 'Fixture channel video', author: 'Fixture uploader' },
+  ] };
+  const galleryArtist = { id: 'UC_gallery_artist', name: 'Fixture gallery artist' };
+  const galleryPlaylist = { id: 'PL_gallery', name: 'Fixture related playlist' };
+  const success = (data, pagination = { hasMore: false }) => ({ json: { success: true, data, meta: { pagination } } });
+  const page = await openHome(t, await startHomeBrowser(t), 1440, (url, origin) => {
+    switch (url.pathname) {
+      case '/__local/vercel/api/artists/covered-artist':
+        return success({ ...artist, albums: [album] });
+      case '/__local/vercel/api/artists/covered-artist/songs':
+        return url.searchParams.get('page') === '1'
+          ? success({ songs: [moreArtistTrack] })
+          : success({ songs: [artistTrack] }, { hasMore: true, nextPage: 1 });
+      case '/__local/vercel/api/albums':
+        assert.equal(url.searchParams.get('id'), album.id);
+        return success({ ...album, songs: [albumTrack] });
+      case '/api/channel':
+        assert.equal(url.searchParams.get('id'), channel.id);
+        return { json: channel };
+      case '/api/gallery':
+        assert.equal(url.searchParams.get('id'), galleryArtist.id);
+        return { json: { userArtists: [galleryArtist], relatedArtists: [], relatedPlaylists: [galleryPlaylist] } };
+      case '/api/artist':
+        assert.equal(url.searchParams.get('id'), galleryArtist.id);
+        return { json: galleryArtist };
+      case '/api/music/artist-songs':
+        return { json: { items: [], nextCursor: null, completeness: 'complete' } };
+      default:
+        return fixture.respond(url, origin);
+    }
+  });
+
+  await page.getByRole('button', { name: `Open artist ${artist.name}` }).click();
+  const artistDetails = page.getByRole('dialog', { name: artist.name });
+  await artistDetails.getByText(artistTrack.name, { exact: true }).waitFor();
+  await artistDetails.getByRole('button', { name: 'Load more', exact: true }).click();
+  await artistDetails.getByText(moreArtistTrack.name, { exact: true }).waitFor();
+  await artistDetails.getByRole('region', { name: 'Albums' }).getByRole('button', { name: `Open album ${album.name}` }).click();
+  const albumDetails = page.getByRole('dialog', { name: album.name });
+  await albumDetails.getByText(albumTrack.name, { exact: true }).waitFor();
+  await albumDetails.getByRole('button', { name: 'Back', exact: true }).click();
+  await artistDetails.getByText(artistTrack.name, { exact: true }).waitFor();
+  await artistDetails.getByText(moreArtistTrack.name, { exact: true }).waitFor();
+  await artistDetails.getByRole('button', { name: 'Close collection details' }).click();
+
+  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await page.waitForURL('**/search');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const search = page.getByRole('searchbox', { name: 'Search music', exact: true });
+  await search.fill('Fixture channel');
+  // Web search uses JioSaavn. Seed the normalized mixed-search row to exercise the UI on web.
+  await page.evaluate(async channel => {
+    const { useSearchStore } = await import('/src/lib/stores/search.ts');
+    useSearchStore.setState({
+      query: channel.name,
+      searchOwner: 'ui',
+      results: [{ type: 'channel', id: channel.id, name: channel.name, img: '' }],
+    });
+  }, channel);
+  const galleryTarget = { kind: 'artistGallery', refs: [{ provider: 'youtube', kind: 'artist', id: galleryArtist.id }] };
+  await page.getByRole('region', { name: 'YouTube channels' }).getByRole('button', { name: channel.name }).click();
+  const channelDetails = page.getByRole('dialog', { name: channel.name });
+  await channelDetails.getByText(channel.items[0].title, { exact: true }).waitFor();
+  assert.equal(await channelDetails.getByRole('button', { name: 'Save to library' }).count(), 0);
+  assert.equal(await channelDetails.getByRole('button', { name: 'Play loaded', exact: true }).isDisabled(), true);
+  assert.equal(await channelDetails.getByRole('button', { name: `Play ${channel.items[0].title} by Fixture uploader` }).isDisabled(), true);
+  await channelDetails.getByText('YouTube playback is available on the Android app.').waitFor();
+  await channelDetails.getByRole('button', { name: 'Close collection details' }).click();
+
+  await page.evaluate(target => window.m14u.music.openSavedDetail(target), galleryTarget);
+  const galleryDetails = page.getByRole('dialog', { name: 'Your Library', exact: true });
+  await galleryDetails.getByRole('region', { name: 'Related playlists' })
+    .getByRole('button', { name: `Open playlist ${galleryPlaylist.name}` }).waitFor();
+  await galleryDetails.getByRole('region', { name: 'Your artists' })
+    .getByRole('button', { name: `Open artist ${galleryArtist.name}` }).click();
+  const galleryArtistDetails = page.getByRole('dialog', { name: galleryArtist.name });
+  await galleryArtistDetails.getByText('0 loaded tracks').waitFor();
+  await galleryArtistDetails.getByRole('button', { name: 'Back', exact: true }).click();
+  await galleryDetails.waitFor();
+  assert.equal(await page.evaluate(() => window.m14u.state.list().currentList), null);
+});

@@ -1,7 +1,7 @@
 /** SearchPage — Debounced music search and playback from results. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Search, X, Clock, Loader2, MoreHorizontal } from 'lucide-react';
+import { Search, X, Clock, Loader2, MoreHorizontal, Tv } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useUIStore } from '@/stores/uiStore';
 import { useSearchStore } from '@/lib/stores/search';
@@ -64,6 +64,7 @@ export function SearchPage() {
     const setUiDebounce = useSearchStore(s => s.setUiDebounce);
     const clearUiDebounce = useSearchStore(s => s.clearUiDebounce);
     const clearUiSearch = useSearchStore(s => s.clearUiSearch);
+    const openDetail = useUIStore(s => s.openSavedLibraryDetail);
     const viewMode = useUIStore(s => s.searchViewMode);
     const setViewMode = useUIStore(s => s.setSearchViewMode);
     const recentSearches = useUIStore(s => s.recentSearches);
@@ -166,20 +167,22 @@ export function SearchPage() {
     const current = Boolean(term && uiOwned && searchedTerm === term);
     const isDebounceScheduled = Boolean(term && uiDebounce?.term === term && uiDebounce.generation === searchGeneration);
     const songs = current ? results.filter((r): r is TrackItem => r.type === 'song' || r.type === 'video') : [];
+    const channels = current ? results.filter(result => result.type === 'channel') : [];
+    const resultCount = songs.length + channels.length;
     const pending = Boolean(term && !consoleTookOver && (isDebounceScheduled || (current && loading)));
     const searchClearedIdle = Boolean(term && !pending && !consoleTookOver && !current);
     const slowSearch = useSlowLoading(current && loading, term);
     const slowDiscovery = useSlowLoading(current && Boolean(songDiscovery?.loading), term);
     const searchStatus = slowSearch ? 'Still searching. The music service may be waking up.' : 'Searching…';
     const failed = current && Boolean(error);
-    const empty = current && !loading && !failed && !nextCursor && songs.length === 0;
-    const resultsLabel = current && songDiscovery ? 'JioSaavn results' : `${songs.length} ${songs.length === 1 ? 'result' : 'results'}`;
+    const empty = current && !loading && !failed && !nextCursor && resultCount === 0;
+    const resultsLabel = current && songDiscovery ? 'JioSaavn results' : `${resultCount} ${resultCount === 1 ? 'result' : 'results'}`;
     const announcement = pending ? searchStatus
         : consoleTookOver ? `Console search ran for “${searchedTerm}”. Search again to show results for “${term}”.`
         : searchClearedIdle ? `Search results cleared. Search again for “${term}”.`
         : failed ? 'Search couldn’t load.'
         : empty ? `No songs found for “${term}”.`
-        : songs.length ? `${resultsLabel} for “${term}”.`
+        : resultCount ? `${resultsLabel} for “${term}”.`
         : '';
 
     const openDiscoveryNeeded = !isNative() && provider === 'open-audio' && (!term || empty);
@@ -430,11 +433,31 @@ export function SearchPage() {
                     </section>
                 )}
 
+                {channels.length > 0 && (
+                    <section aria-labelledby="channel-results-heading" className="mb-6">
+                        <h2 id="channel-results-heading" className="mb-3 font-heading text-base font-bold">YouTube channels</h2>
+                        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {channels.map(channel => (
+                                <li key={channel.id} className="min-w-0">
+                                    <button
+                                        type="button"
+                                        onClick={() => openDetail({ kind: 'provider', ref: { provider: 'youtube', kind: 'channel', id: channel.id } })}
+                                        className={`flex min-h-11 w-full items-center gap-3 rounded-xl bg-surface p-3 text-left text-sm font-semibold hover:bg-surface-hover ${focusRing}`}
+                                    >
+                                        <Tv aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+                                        <span className="min-w-0 wrap-anywhere">{channel.name}</span>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )}
+
                 {songs.length > 0 && (
                     <section aria-labelledby="search-results-heading">
                         <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                             <h2 id="search-results-heading" className="font-heading text-base font-bold">
-                                {resultsLabel}
+                                {channels.length ? 'Tracks' : resultsLabel}
                             </h2>
                             <div role="group" aria-label="Results layout" className="flex gap-1 rounded-lg bg-surface p-1">
                                 {(['list', 'grid'] as const).map(mode => (

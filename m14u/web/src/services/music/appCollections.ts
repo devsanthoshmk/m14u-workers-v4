@@ -131,6 +131,10 @@ const explore = createCatalogSearchClient(() => {
 /** Application entry points for current screens and the typed collection API. */
 export const appMusic = {
   collections: getAppMusicGateway,
+  youtubeDetails: {
+    channel: youtube.getChannel, artistGallery: youtube.getArtistGallery,
+    details: youtube.details, tracks: youtube.tracks,
+  },
   explore: explore.search,
   recommendSaavn: saavnDiscovery.recommendSaavnTracks,
   recommendOpen: requestOpenQueueRecommendations,

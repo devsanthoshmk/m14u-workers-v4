@@ -17,7 +17,7 @@ import { normalizeMusicLanguage } from '@/lib/utils/musicLanguage';
 import { playCatalogSelection } from '@/services/catalogPlayback';
 import { useSaavnFallbackStore } from '@/services/jiosaavn/saavnFallback';
 import type { EntityRef, ImportSource, Kind, PageRequest, PlaylistEdit, Ref, RequestContext, SavedRef, SearchRequest, Song, TrackCollectionRef } from '@/services/music';
-import { isKind, isProvider, validId } from '@/services/music/domain';
+import { isKind, isProvider, validId, type ChannelRef } from '@/services/music/domain';
 
 import type { HomeSectionKey, HomeTarget } from '@/services/music/homeCollections';
 
@@ -517,11 +517,19 @@ const api = {
           return ui().openSavedLibraryDetail(target);
         }
         if (target?.kind === 'provider') {
-          const ref: Ref | undefined = target.ref;
+          const ref: Ref | ChannelRef | undefined = target.ref;
+          if (ref?.kind === 'channel' && ref.provider === 'youtube' && validId('youtube', 'artist', ref.id)) {
+            return ui().openSavedLibraryDetail(target);
+          }
           if (ref && isProvider(ref.provider) && isKind(ref.kind) && ref.kind !== 'song' &&
               validId(ref.provider, ref.kind, ref.id)) return ui().openSavedLibraryDetail(target);
         }
-        throw new Error('Pass a local playlist ID or a saved playlist, album, or artist reference');
+        if (target?.kind === 'artistGallery' && Array.isArray(target.refs) &&
+            target.refs.length >= 1 && target.refs.length <= 12 &&
+            [...target.refs].every(ref => ref?.provider === 'youtube' && ref.kind === 'artist' && validId('youtube', 'artist', ref.id))) {
+          return ui().openSavedLibraryDetail(target);
+        }
+        throw new Error('Pass a local playlist, provider collection, YouTube channel, or artist gallery target');
       }, target);
     },
     createPlaylist(name: string) {
@@ -620,6 +628,7 @@ const api = {
     console.log('%cm14u Console API', 'font-size:16px;font-weight:bold;color:#ff3b6b');
     console.log('Commands:', cmds.join('\n  m14u.'));
     console.log('Notes: search()/suggest() retain console ownership across UI route exits; clearSearch() clears both UI and console lanes.');
+    console.log('music.openSavedDetail works on mobile and desktop and accepts YouTube channel refs or artistGallery targets with 1–12 YouTube artist refs.');
     console.log('List IDs: use a bare YouTube ID, or jiosaavn:<id> for albums, artists, and playlists.');
     return cmds;
   },

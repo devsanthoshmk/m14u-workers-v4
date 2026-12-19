@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
     AlertCircle,
     ArrowDown,
+    ArrowLeft,
     ArrowUp,
     Check,
     Disc3,
@@ -29,8 +30,12 @@ import {
     type Song,
     type UserPlaylist,
 } from '@/services/music';
+import { resolveCatalogSearchRoute } from '@/services/catalog/policy';
+import { canPlayHomeProvider } from '@/services/music/homeCollections';
 import type { useHomeCollections } from '@/hooks/useHomeCollections';
 import { useSavedLibrary } from '@/hooks/useSavedLibrary';
+import { homeTargetKey } from '@/services/music/homeCollections';
+import { entityArtwork } from '@/services/music/artwork';
 import { appSavedLibrary } from '@/services/music/appCollections';
 import { CollectionArtwork } from './CollectionArtwork';
 import { useCollectionSheetImport, type CollectionSheetFeedback } from './useCollectionSheetImport';
@@ -67,12 +72,6 @@ export function HomeCollectionSheet(props: HomeCollectionSheetProps) {
 
     if (!selection) return null;
 
-    const targetKey =
-        selection.target.kind === 'local'
-            ? `local:${selection.target.id}`
-            : selection.target.kind === 'mix'
-                ? `mix:${selection.target.id}`
-                : `provider:${refKey(selection.target.ref)}`;
 
     return (
         <dialog
@@ -87,7 +86,7 @@ export function HomeCollectionSheet(props: HomeCollectionSheetProps) {
             aria-labelledby="home-collection-title"
             className="mx-auto mt-4 mb-auto sm:mt-[min(8dvh,3.5rem)] max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-5rem)] w-[calc(100%-1.25rem)] max-w-2xl overflow-hidden flex flex-col rounded-2xl border border-[var(--border-strong)] bg-card text-foreground shadow-[0_22px_54px_rgba(8,12,20,0.32)] backdrop:bg-[#0c1018]/60"
         >
-            <HomeCollectionSheetBody key={targetKey} {...props} selection={selection} />
+            <HomeCollectionSheetBody key={homeTargetKey(selection.target)} {...props} selection={selection} />
         </dialog>
     );
 }
@@ -114,33 +113,26 @@ function HomeCollectionSheetBody({
     const [savingEdit, setSavingEdit] = useState(false);
     const [startingPlay, setStartingPlay] = useState(false);
 
+    const route = resolveCatalogSearchRoute().kind;
+    const canPlayLoaded = selection.tracks.every(song => canPlayHomeProvider(song.ref.provider, route));
+    const hasUnavailableYouTube = !canPlayHomeProvider('youtube', route) &&
+        selection.tracks.some(song => song.ref.provider === 'youtube');
+
     const isLocal = selection.target.kind === 'local';
     const isMix = selection.target.kind === 'mix';
     const providerRef = selection.target.kind === 'provider' ? selection.target.ref : null;
-    const savedRef = providerRef && providerRef.kind !== 'song' ? providerRef : null;
+    const savedRef = providerRef && providerRef.kind !== 'song' && providerRef.kind !== 'channel' ? providerRef : null;
     const collectionSaved = savedRef ? savedLibrary.has(savedRef) : false;
     const localId = selection.target.kind === 'local' ? selection.target.id : null;
-    const seedKey =
-        isLocal
-            ? (localId ?? selection.name)
-            : selection.target.kind === 'mix'
-                ? `mix:${selection.target.id}`
-                : refKey(providerRef!);
+    const seedKey = localId ?? (providerRef && providerRef.kind !== 'channel'
+        ? refKey(providerRef) : homeTargetKey(selection.target));
     const isPartial =
         selection.status === 'ready' &&
         (selection.completeness !== 'complete' || selection.nextCursor !== null || selection.rowsOmitted);
 
-    const kindLabel = isLocal
-        ? 'Your playlist'
-        : isMix
-            ? 'Generated mix'
-            : providerRef?.kind === 'artist'
-                ? 'Artist'
-                : providerRef?.kind === 'album'
-                    ? 'Album'
-                    : providerRef?.kind === 'song'
-                        ? 'Track'
-                        : 'Playlist';
+    const providerLabels = { artist: 'Artist', album: 'Album', song: 'Track', playlist: 'Playlist', channel: 'Channel' };
+    const kindLabel = providerRef ? providerLabels[providerRef.kind]
+        : isLocal ? 'Your playlist' : isMix ? 'Generated mix' : 'Artist gallery';
 
     const collectionImportSource: ImportSource | null =
         providerRef && (providerRef.kind === 'album' || providerRef.kind === 'playlist' || providerRef.kind === 'song')
@@ -312,7 +304,7 @@ function HomeCollectionSheetBody({
                             </h2>
                         )}
 
-                        {selection.status === 'ready' && (
+                        {selection.status === 'ready' && !selection.gallery && (
                             <p className="text-xs text-muted-foreground">
                                 {selection.tracks.length} {selection.tracks.length === 1 ? 'loaded track' : 'loaded tracks'}
                                 {selection.rowsOmitted ? ' · Some tracks unavailable on provider' : ''}
@@ -333,6 +325,13 @@ function HomeCollectionSheetBody({
 
             {/* Scrollable Body */}
             <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 scrollbar-thin">
+                {selection.goBack && (
+                    <button type="button" onClick={selection.goBack} autoFocus
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-sm hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-primary">
+                        <ArrowLeft className="size-4" aria-hidden="true" />
+                        Back
+                    </button>
+                )}
                 {savedRef && (selection.status === 'ready' || collectionSaved) && (
                     <button type="button" aria-pressed={collectionSaved}
                         disabled={savingCollection || savedLibrary.status !== 'ready'}
@@ -354,7 +353,7 @@ function HomeCollectionSheetBody({
                         {selection.tracks.length > 0 && (
                             <button
                                 type="button"
-                                disabled={startingPlay}
+                                disabled={startingPlay || !canPlayLoaded}
                                 onClick={() => void handlePlay(0)}
                                 className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-4 text-xs sm:text-[13px] font-semibold text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-60"
                             >
@@ -365,6 +364,12 @@ function HomeCollectionSheetBody({
                                 )}
                                 <span>{isPartial ? 'Play loaded' : 'Play all'}</span>
                             </button>
+                        )}
+
+                        {!canPlayLoaded && (
+                            <p className="text-xs text-muted-foreground">
+                                {hasUnavailableYouTube ? 'YouTube playback is available on the Android app.' : 'Some tracks are unavailable on this device or catalog.'}
+                            </p>
                         )}
 
                         {collectionImportSource && (
@@ -504,6 +509,17 @@ function HomeCollectionSheetBody({
                     </div>
                 )}
 
+                {providerRef?.kind === 'artist' && (
+                    <RelatedCollections title="Albums" items={selection.albums ?? []} onOpen={selection.openRelated} />
+                )}
+                {selection.gallery && (
+                    <>
+                        <RelatedCollections title="Your artists" items={selection.gallery.userArtists} onOpen={selection.openRelated} />
+                        <RelatedCollections title="Related artists" items={selection.gallery.relatedArtists} onOpen={selection.openRelated} />
+                        <RelatedCollections title="Related playlists" items={selection.gallery.relatedPlaylists} onOpen={selection.openRelated} />
+                    </>
+                )}
+
                 {/* Main Content State */}
                 {selection.status === 'loading' ? (
                     <div className="space-y-2.5 py-2">
@@ -533,6 +549,9 @@ function HomeCollectionSheetBody({
                             </button>
                         )}
                     </div>
+                ) : selection.gallery ? (
+                    selection.gallery.userArtists.length + selection.gallery.relatedArtists.length + selection.gallery.relatedPlaylists.length === 0 &&
+                        <p className="text-sm text-muted-foreground">No collections were returned for this gallery.</p>
                 ) : selection.tracks.length === 0 && selection.error ? (
                     <div className="rounded-xl border border-border bg-surface/70 p-5 text-center space-y-3">
                         <p className="text-sm text-secondary-foreground">
@@ -568,6 +587,7 @@ function HomeCollectionSheetBody({
                                 canMoveUp={isLocal && index > 0}
                                 canMoveDown={isLocal && index < selection.tracks.length - 1}
                                 disabledEdit={savingEdit}
+                                disabledPlay={onPlayRow ? !canPlayHomeProvider(song.ref.provider, route) : !canPlayLoaded}
                                 onPlay={() => void handlePlayRow(index)}
                                 onMoveUp={() => void handleMoveRow(index, -1)}
                                 onMoveDown={() => void handleMoveRow(index, 1)}
@@ -604,6 +624,37 @@ function HomeCollectionSheetBody({
     );
 }
 
+type RelatedItem = HomeSelection['albums'][number] |
+    NonNullable<HomeSelection['gallery']>['relatedArtists' | 'relatedPlaylists'][number];
+
+function RelatedCollections({ title, items, onOpen }: {
+    title: string;
+    items: RelatedItem[];
+    onOpen: HomeSelection['openRelated'];
+}) {
+    if (!items.length) return null;
+    return (
+        <section aria-label={title} className="space-y-2">
+            <h3 className="font-heading text-sm font-semibold">{title}</h3>
+            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {items.map((item, index) => (
+                    <li key={`${refKey(item.ref)}-${index}`} className="min-w-0">
+                        <button type="button" onClick={() => void onOpen(item.ref)}
+                            aria-label={`Open ${item.kind} ${item.name}`}
+                            className="flex w-full items-center gap-2.5 rounded-lg p-2 text-left hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-primary">
+                            <div className="size-10 shrink-0">
+                                <CollectionArtwork cover={item.artwork ? { kind: 'image', shape: item.kind === 'artist' ? 'round' : 'square', url: item.artwork }
+                                    : entityArtwork(item)} seed={refKey(item.ref)} alt="" />
+                            </div>
+                            <span className="min-w-0 break-words text-sm font-medium">{item.name}</span>
+                        </button>
+                    </li>
+                ))}
+            </ul>
+        </section>
+    );
+}
+
 function CollectionTrackRow({
     song,
     index,
@@ -612,6 +663,7 @@ function CollectionTrackRow({
     canMoveUp,
     canMoveDown,
     disabledEdit,
+    disabledPlay,
     onPlay,
     onMoveUp,
     onMoveDown,
@@ -625,6 +677,7 @@ function CollectionTrackRow({
     canMoveUp: boolean;
     canMoveDown: boolean;
     disabledEdit: boolean;
+    disabledPlay: boolean;
     onPlay: () => void;
     onMoveUp: () => void;
     onMoveDown: () => void;
@@ -639,6 +692,7 @@ function CollectionTrackRow({
             <button
                 type="button"
                 onClick={onPlay}
+                disabled={disabledPlay}
                 aria-label={`Play ${song.name} by ${artistNames}`}
                 className="flex min-w-0 flex-1 items-center gap-2.5 text-left rounded-lg focus-visible:outline-2 focus-visible:outline-primary"
             >

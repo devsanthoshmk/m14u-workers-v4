@@ -181,7 +181,7 @@ List commands use bare IDs for YouTube. Use `jiosaavn:<id>` for JioSaavn albums,
 
 ## Music collections
 
-Access these commands through `m14u.music`. For async data commands, read `result.data` after checking `result.ok`. References have `{ provider, kind, id }`, with provider IDs as returned by search. The selected catalog controls metadata requests.
+Access these commands through `m14u.music`. For async data commands, read `result.data` after checking `result.ok`. References have `{ provider, kind, id }`, with provider IDs as returned by search. The selected catalog controls metadata requests. YouTube channels and artist galleries read YouTube metadata directly.
 
 | Function | Contract |
 |---|---|
@@ -191,13 +191,13 @@ Access these commands through `m14u.music`. For async data commands, read `resul
 | `homeBrowse(languages?, signal?)` | Rollout-gated JioSaavn charts, featured playlists, moods, and genres for the website catalog. |
 | `homeSection(key, languages?, signal?)` | Load one Home lane. Keys are `songs`, `artists`, `albums`, `providerPlaylists`, `charts`, `moods`, `genres`, `mixes`, and `userPlaylists`. |
 | `homeSongRef(track)` | Resolve a legacy shelf track to an importable reference for the active catalog, or return null. |
-| `homeDetails(target, signal?)` | Load the same Home detail data as a card. Target is `{ kind: 'provider', ref }`, `{ kind: 'local', id }`, or `{ kind: 'mix', id }`. |
+| `homeDetails(target, signal?)` | Load the same Home detail data as a card. Accepts provider, channel, local playlist, and artist gallery targets from `openSavedDetail`, plus `{ kind: 'mix', id }`. |
 | `homeCover(ref, signal?)` | Hydrate the four-slot album or playlist cover, with up to two track requests. |
 | `playTracks(tracks, index?)` | Send loaded song rows to the normal player, starting at the selected zero-based index. Pass `homeDetails(...).data.tracks` or rows from `tracks(...)`. |
 | `playlists()` | Read local playlists with occurrence IDs and covers. |
 | `saved()` | Read saved provider references and local playlists from one local snapshot. |
 | `setSaved(ref, saved)` | Save or remove a provider playlist, album, or artist. Pass `true` to save and `false` to remove. |
-| `openSavedDetail(target)` | Request the desktop sidebar's detail sheet. Pass `{ kind: 'provider', ref }` for a saved playlist, album, or artist, or `{ kind: 'local', id }` for a local playlist. Invalid targets throw before the shell loads data. |
+| `openSavedDetail(target)` | Open the detail sheet from any route at mobile and desktop widths. Use `{ kind: 'provider', ref }` for a playlist, album, artist, or YouTube channel, `{ kind: 'local', id }` for a local playlist, or `{ kind: 'artistGallery', refs }` for one to twelve YouTube artist references. Invalid targets throw before the shell loads data. |
 | `createPlaylist(name)` | Create an empty persistent user playlist. |
 | `importInto(id, source, context?)` | Import a song or expand a provider album or playlist into song entries. Skip existing provider-qualified songs and report added and skipped counts. |
 | `editPlaylist(id, edit)` | Rename with `{ kind: 'rename', name }`, remove with `{ kind: 'remove', occurrenceId }`, or move with `{ kind: 'move', occurrenceId, beforeOccurrenceId }`. Pass `null` to move to the end. |

@@ -135,21 +135,20 @@ export function AppShell({ children }: { children?: ReactNode }) {
     const topbarQuery = isSearchRoute ? routeSearchQuery : searchDraft;
     const topbarSearchRef = useRef<HTMLInputElement>(null);
     const focusSearchOnRoute = useRef(false);
-    const sidebarDetailsActive = viewportWidth >= 768;
-    // This instance owns sidebar details only; it loads no discovery lanes.
+    // The shell loads collection details without loading discovery lanes.
     const savedDetailRequest = useUIStore(state => state.savedLibraryDetailRequest);
-    const sidebarCollections = useHomeCollections({ active: sidebarDetailsActive, loadSongs: false, loadSections: false });
-    const selectSidebarCollection = sidebarCollections.select;
+    const detailCollections = useHomeCollections({ loadSongs: false, loadSections: false });
+    const selectDetailCollection = detailCollections.select;
     useEffect(() => {
-        if (!savedDetailRequest || !sidebarDetailsActive) return;
+        if (!savedDetailRequest) return;
         let cancelled = false;
         queueMicrotask(() => {
-            if (!cancelled) void selectSidebarCollection(savedDetailRequest.target);
+            if (!cancelled) void selectDetailCollection(savedDetailRequest.target);
         });
         return () => { cancelled = true; };
-    }, [savedDetailRequest, sidebarDetailsActive, selectSidebarCollection]);
+    }, [savedDetailRequest, selectDetailCollection]);
     const closeSavedDetail = () => {
-        sidebarCollections.closeSelection();
+        detailCollections.closeSelection();
         useUIStore.getState().closeSavedLibraryDetail();
     };
     const exploreSavedMusic = () => {
@@ -295,20 +294,20 @@ export function AppShell({ children }: { children?: ReactNode }) {
                 </Suspense>
             )}
             <HelpDialog />
-            {sidebarDetailsActive && sidebarCollections.selection && <Suspense fallback={null}>
+            {detailCollections.selection && <Suspense fallback={null}>
                 <HomeCollectionSheet
-                    selection={sidebarCollections.selection}
-                    userPlaylists={sidebarCollections.sections.userPlaylists.items}
+                    selection={detailCollections.selection}
+                    userPlaylists={detailCollections.sections.userPlaylists.items}
                     onClose={closeSavedDetail}
-                    onPlay={sidebarCollections.play}
-                    onPlayRow={sidebarCollections.playRow}
-                    onLoadMore={sidebarCollections.loadMore}
+                    onPlay={detailCollections.play}
+                    onPlayRow={detailCollections.playRow}
+                    onLoadMore={detailCollections.loadMore}
                     onRetrySelection={() => {
-                        if (sidebarCollections.selection) void sidebarCollections.select(sidebarCollections.selection.target);
+                        if (detailCollections.selection) void detailCollections.select(detailCollections.selection.target);
                     }}
-                    onCreatePlaylist={sidebarCollections.createPlaylist}
-                    onEditPlaylist={sidebarCollections.editPlaylist}
-                    onImportInto={sidebarCollections.importInto}
+                    onCreatePlaylist={detailCollections.createPlaylist}
+                    onEditPlaylist={detailCollections.editPlaylist}
+                    onImportInto={detailCollections.importInto}
                     onOpenLocalPlaylist={id => useUIStore.getState().openSavedLibraryDetail({ kind: 'local', id })}
                 />
             </Suspense>}
@@ -461,7 +460,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
                             style={{ width: effectiveSidebarWidth }}
                             className="relative hidden md:block shrink-0"
                         >
-                            <Sidebar active={sidebarDetailsActive} onSelect={target => useUIStore.getState().openSavedLibraryDetail(target)} onExplore={exploreSavedMusic} />
+                            <Sidebar active={viewportWidth >= 768} onSelect={target => useUIStore.getState().openSavedLibraryDetail(target)} onExplore={exploreSavedMusic} />
                             <div
                                 aria-hidden="true"
                                 data-sidebar-divider="faded"
