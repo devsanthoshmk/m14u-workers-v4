@@ -2040,7 +2040,7 @@ test('CollectionArtwork preserves round artists and 2x2 row-major collage slots 
     assert.doesNotMatch(collageHtml, /metadata-leak/);
 });
 
-test('Home browse follows the active catalog and distinguishes empty, unsupported, and unavailable lanes', async (t) => {
+test('Home browse follows the active catalog and searches missing mood and genre lanes', async (t) => {
     const { loadHomeBrowseSections, homeSectionLoaders } = await server.ssrLoadModule('/web/src/services/music/homeCollections.ts');
     const { useCatalogStore } = await server.ssrLoadModule('/web/src/stores/catalogStore.ts');
     const { useSaavnFallbackStore } = await server.ssrLoadModule('/web/src/services/jiosaavn/saavnFallback.ts');
@@ -2063,12 +2063,30 @@ test('Home browse follows the active catalog and distinguishes empty, unsupporte
     const playlist = { id: 'PLhomeChart', name: 'Global chart' };
     const saavnPlaylist = { id: '12345', title: 'JioSaavn playlist' };
     const category = { id: 'category', name: 'Category', items: [saavnPlaylist] };
+    const youtubeItems = {
+        playlist: { id: 'PLhomeCategory' },
+        album: { id: 'MPhomeCategory' },
+        song: { id: 'category123' },
+    };
     t.mock.method(Capacitor, 'isNativePlatform', () => native);
     t.mock.method(globalThis, 'fetch', async (input) => {
         const url = new URL(input, 'https://m14u.test');
         if (url.pathname.endsWith('/music/charts')) {
             chartRegions.push(url.searchParams.get('region'));
             return Response.json({ region: 'ZZ', playlists: [playlist] });
+        }
+        if (url.pathname.endsWith('/music/search')) {
+            const query = url.searchParams.get('q');
+            const kind = url.searchParams.get('f');
+            assert.match(query, /^tamil (romantic|workout|pop music|hip hop)$/);
+            assert.ok(Object.hasOwn(youtubeItems, kind), kind);
+            const items = ['tamil romantic', 'tamil pop music'].includes(query)
+                ? [{ ...youtubeItems[kind], name: query, title: query }]
+                : [];
+            return Response.json({ items, nextCursor: null, completeness: 'complete' });
+        }
+        if (/\/search\/(playlists|albums|songs)$/.test(url.pathname)) {
+            return Response.json({ success: true, data: { results: [] } });
         }
         if (url.pathname.endsWith('/version')) {
             return Response.json({
@@ -2103,16 +2121,20 @@ test('Home browse follows the active catalog and distinguishes empty, unsupporte
     lanes = await load();
     assert.deepEqual(chartRegions, ['ZZ']);
     assert.equal(lanes.charts.data?.[0].entity.ref.provider, 'youtube');
-    assert.deepEqual(lanes.moods.data, []);
-    assert.deepEqual(lanes.genres.data, []);
+    for (const [key, id] of [['moods', 'romance'], ['genres', 'pop']]) {
+        assert.equal(lanes[key].ok, true, JSON.stringify(lanes[key]));
+        assert.deepEqual(lanes[key].data.map(group => group.id), [id]);
+        assert.deepEqual(lanes[key].data[0].items.map(({ entity }) => entity.ref),
+            Object.entries(youtubeItems).map(([kind, item]) => ({ provider: 'youtube', kind, id: item.id })));
+    }
 
     useCatalogStore.setState({ provider: 'jiosaavn' });
     native = false;
     setJioSaavnDiscoveryReleaseApprovalForTest(null);
     lanes = await load();
-    for (const key of ['charts', 'moods', 'genres']) {
-        assert.equal(lanes[key].error?.code, 'unavailable');
-    }
+    assert.equal(lanes.charts.error?.code, 'unavailable');
+    assert.deepEqual(lanes.moods.data, []);
+    assert.deepEqual(lanes.genres.data, []);
 
     setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'fixture' });
     for (const isNative of [false, true]) {

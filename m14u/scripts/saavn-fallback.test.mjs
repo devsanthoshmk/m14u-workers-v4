@@ -993,7 +993,7 @@ test('Home uses search before release approval even when both origins serve disc
     assert.equal(browseFailover.ok, true);
     assert.equal(browseFailover.charts[0].id, 'ch-1');
 
-    // Filtered browse accepts charts-only responses. Full Home browse requires every category.
+    // Partial Home browse keeps the populated lanes. Filtered browse still returns charts.
     primaryBrowseStatus = 200;
     const savedBrowsePayload = primaryBrowsePayload;
     for (const partialBrowse of [
@@ -1003,7 +1003,14 @@ test('Home uses search before release approval even when both origins serve disc
     ]) {
         primaryBrowsePayload = { ...savedBrowsePayload, data: partialBrowse };
         secondaryBrowsePayload = primaryBrowsePayload;
-        assert.equal((await getJioSaavnBrowseDiscovery(['tamil'])).ok, false);
+        const partial = await getJioSaavnBrowseDiscovery(['tamil']);
+        assert.equal(partial.ok, true);
+        assert.equal(partial.charts[0].id, 'ch-1');
+        assert.deepEqual(partial.moods.map(group => group.id), partialBrowse.moods.map(group => group.id));
+        assert.deepEqual(partial.genres.map(group => [group.id, group.items.length]),
+            partialBrowse.genres.map(group => [group.id, group.items.length]));
+        assert.deepEqual(partial.featuredPlaylists.map(playlist => playlist.id),
+            partialBrowse.featuredPlaylists.map(playlist => playlist.id));
         assert.equal((await getJioSaavnBrowse({ languages: ['tamil'], type: 'charts' }))?.charts[0].id, 'ch-1');
     }
 

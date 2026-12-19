@@ -1,3 +1,4 @@
+import { bundledForegroundResolverEnabled, signedForegroundResolverConfigured } from '@/lib/modules/resolver/foregroundConfig';
 import { API_BASE_URL } from '@/utils/constants';
 import { getCachedNativeCapabilities, isNative } from '@/lib/utils/platform';
 import type { NativeCapabilities } from '@/plugins/NativePlayback';
@@ -38,13 +39,13 @@ export function getDiagnostics(provider: WebCatalog): ResolverDiagnostics {
 
     const baseUrl = API_BASE_URL.replace(/\/+$/, '') || '(relative /api)';
 
-    // Live resolver check
-    const manifestUrl = import.meta.env.VITE_RESOLVER_MANIFEST_URL;
-    const publicKey = import.meta.env.VITE_RESOLVER_PUBLIC_KEY;
+    const caps = native ? getCachedNativeCapabilities() : undefined;
     let liveResolverStatus = 'Not configured';
     let liveResolverVersion: number | undefined;
 
-    if (manifestUrl && publicKey) {
+    if (caps?.nativeYouTube) {
+        liveResolverStatus = 'Managed by the Android playback service (v2)';
+    } else if (native && signedForegroundResolverConfigured) {
         liveResolverStatus = 'Configured';
         try {
             const cached = localStorage.getItem('m14u.live-resolver.v1');
@@ -63,8 +64,6 @@ export function getDiagnostics(provider: WebCatalog): ResolverDiagnostics {
     }
 
     if (native) {
-        const caps = getCachedNativeCapabilities();
-        const jsResolverEnabled = import.meta.env.VITE_YOUTUBE_JS_RESOLVER !== 'false';
         const engineDetails = caps
             ? `Media3 / ExoPlayer (NativePlayback v${caps.abiVersion}${caps.headlessResolver ? ', headless JS' : ''})`
             : 'Media3 / ExoPlayer (NativePlayback)';
@@ -74,10 +73,12 @@ export function getDiagnostics(provider: WebCatalog): ResolverDiagnostics {
             catalogSourceUrl: `${baseUrl}/api/*?catalog=youtube`,
             listeningLanguage: langLabel,
             streamPrimary: caps?.nativeYouTube
-                ? 'Native signed resolver → NewPipe fallback'
-                : jsResolverEnabled
-                ? 'Foreground JS resolver (youtubei.js) → NewPipe fallback'
-                : 'Bundled NewPipe Extractor (StreamExtractor plugin)',
+                ? 'Native signed resolver (v2 headless)'
+                : bundledForegroundResolverEnabled
+                ? 'Foreground JS resolver (youtubei.js)'
+                : signedForegroundResolverConfigured
+                ? 'Signed foreground JS resolver (v1)'
+                : 'YouTube resolver unavailable',
             liveResolverStatus,
             liveResolverVersion,
             audioEngine: engineDetails,
