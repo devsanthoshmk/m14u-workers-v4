@@ -1,4 +1,4 @@
-import { YTNodes } from 'youtubei.js';
+import { YTNodes } from 'youtubei.js/cf-worker';
 import { getClient, formatDuration, parsePublished } from './utils.js';
 import { MAX_BATCH_IDS, type ProviderBudget } from '../providerBudget.js';
 

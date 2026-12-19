@@ -25,7 +25,7 @@ The dev browser uses these paths even when the environment specifies hosted API 
 
 Run the project commands in the rest of this guide from `m14u/` unless a section specifies another directory.
 
-Default song search mixes Audius, Openverse's Jamendo music index, and non-premium Free To Use tracks (`MUSIC_CATALOG=open`). Free To Use is subject to its separate [license](https://freetouse.com/license), including creator credit and noncommercial restrictions. Saved Archive and Commons tracks still resolve for playback. Set `MUSIC_CATALOG=archive` for Archive only or `MUSIC_CATALOG=youtube` to restore YouTube search. See the [provider research](research/open-music-api-research.md).
+Default song search mixes Audius, Openverse's Jamendo music index, and non-premium Free To Use tracks (`MUSIC_CATALOG=open`). When those providers return no tracks, search falls back to Internet Archive CC0 and Public Domain Mark tracks. Set `OPENVERSE_ACCESS_TOKEN` as an optional Worker secret if Openverse rate-limits anonymous Workers egress. Free To Use is subject to its separate [license](https://freetouse.com/license), including creator credit and noncommercial restrictions. Saved Archive and Commons tracks still resolve for playback. Set `MUSIC_CATALOG=archive` for Archive only or `MUSIC_CATALOG=youtube` to restore YouTube search. See the [provider research](research/open-music-api-research.md).
 
 ## Build-time environment
 

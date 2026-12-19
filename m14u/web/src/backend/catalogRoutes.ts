@@ -13,14 +13,15 @@ import getUpNext from './youtube/getUpNext.js';
 import { searchArchive, suggestArchive } from './open/archiveCatalog.js';
 import { featuredOpen, recommendOpen, resolveOpen, searchOpen, suggestOpen } from './open/openCatalog.js';
 import { validId } from '../services/music/domain.js';
+import { InvalidCatalogRequest, TrackNotFound } from './catalogErrors.js';
 import type { ProviderBudget } from './providerBudget.js';
 
 export interface CatalogEnv {
   MUSIC_CATALOG?: string;
+  OPENVERSE_ACCESS_TOKEN?: string;
 }
 
-export class InvalidCatalogRequest extends Error {}
-export class TrackNotFound extends Error {}
+export { InvalidCatalogRequest, TrackNotFound };
 
 export interface CatalogDispatchResult {
   data: unknown;
@@ -91,31 +92,35 @@ const CATALOG_ROUTES = new Map<string, CatalogRouteHandler>([
   ['playlist', ({ searchParams, budget }) =>
     getPlaylist(budget, requireParam(searchParams, 'id'), searchParams.get('all') === 'true')
   ],
-  ['search', ({ searchParams, budget, archiveSearch, federatedSearch }) => {
+  ['search', ({ searchParams, budget, archiveSearch, federatedSearch, env }) => {
     const q = requireQuery(searchParams, archiveSearch);
     const f = searchParams.get('f');
     return archiveSearch && (!f || f === 'all' || f === 'song')
-      ? (federatedSearch ? searchOpen : searchArchive)(budget, q.trim())
+      ? (federatedSearch
+        ? searchOpen(budget, q.trim(), { openverseToken: env?.OPENVERSE_ACCESS_TOKEN })
+        : searchArchive(budget, q.trim()))
       : getSearch(budget, { q, f: f || undefined });
   }],
-  ['search-suggestions', ({ searchParams, budget, archiveSearch, federatedSearch }) => {
+  ['search-suggestions', ({ searchParams, budget, archiveSearch, federatedSearch, env }) => {
     const q = requireQuery(searchParams, archiveSearch);
     const music = searchParams.get('music') === 'true';
     return archiveSearch
-      ? (federatedSearch ? suggestOpen : suggestArchive)(budget, q.trim())
+      ? (federatedSearch
+        ? suggestOpen(budget, q.trim(), { openverseToken: env?.OPENVERSE_ACCESS_TOKEN })
+        : suggestArchive(budget, q.trim()))
       : getSearchSuggestions(budget, { q, music });
   }],
-  ['search-discovery', async ({ budget, archiveSearch, federatedSearch }) => ({
+  ['search-discovery', async ({ budget, archiveSearch, federatedSearch, env }) => ({
     openCatalog: archiveSearch,
-    tracks: federatedSearch ? await featuredOpen(budget) : [],
+    tracks: federatedSearch ? await featuredOpen(budget, { openverseToken: env?.OPENVERSE_ACCESS_TOKEN }) : [],
   })],
-  ['open-recommendations', async ({ searchParams, budget, federatedSearch }) => {
+  ['open-recommendations', async ({ searchParams, budget, federatedSearch, env }) => {
     const id = requireOpenAudioId(searchParams);
-    return federatedSearch ? recommendOpen(budget, id) : [];
+    return federatedSearch ? recommendOpen(budget, id, { openverseToken: env?.OPENVERSE_ACCESS_TOKEN }) : [];
   }],
-  ['stream', async ({ searchParams, budget }) => {
+  ['stream', async ({ searchParams, budget, env }) => {
     const id = requireParam(searchParams, 'id');
-    const data = await resolveOpen(budget, id);
+    const data = await resolveOpen(budget, id, { openverseToken: env?.OPENVERSE_ACCESS_TOKEN });
     if (!data) throw new TrackNotFound();
     return data;
   }],

@@ -1,4 +1,4 @@
-import { YTNodes } from 'youtubei.js';
+import { YTNodes } from 'youtubei.js/cf-worker';
 import { getClient } from './utils.js';
 
 import type { ProviderBudget } from '../providerBudget.js';

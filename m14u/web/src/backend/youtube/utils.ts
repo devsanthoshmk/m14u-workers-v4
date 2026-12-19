@@ -1,19 +1,30 @@
-import { Innertube, UniversalCache, YTNodes, type Helpers, Log } from 'youtubei.js';
+import { Innertube, YTNodes, type Helpers, Log, Utils } from 'youtubei.js/cf-worker';
 import type { YTItem, YTListItem } from '@/types/music';
-import type { ProviderBudget } from '../providerBudget.js';
+import { ProviderTimeout, type ProviderBudget } from '../providerBudget.js';
 
 // Suppress youtubei.js warning logs (set to ERROR level to hide warnings)
 Log.setLevel(Log.Level.ERROR);
 
 export function getClient(budget: ProviderBudget, locale?: { lang: string; location: string; visitor_data?: string }): Promise<Innertube> {
-  // Session setup can perform I/O. Keep its client and cache in this request.
+  // Session setup can perform I/O. Keep its client in this request without cross-request cache I/O.
   return Innertube.create({
-    cache: new UniversalCache(false),
+    enable_session_cache: false,
     generate_session_locally: true,
     retrieve_player: false,
     ...locale,
     fetch: budget.fetch
   });
+}
+
+export function isTimeoutError(err: unknown, budget: ProviderBudget): boolean {
+  return budget.expired || err instanceof ProviderTimeout ||
+    (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError'));
+}
+
+export function isNotFoundError(err: unknown): boolean {
+  if (err instanceof Utils.ChannelError) return true;
+  if (!(err instanceof Error)) return false;
+  return /\bstatus code 404\b|does not exist|this channel is not available|this playlist does not exist|invalid channel|invalid playlist/i.test(err.message);
 }
 
 export function stringField(value: unknown, key: string): string | undefined {
