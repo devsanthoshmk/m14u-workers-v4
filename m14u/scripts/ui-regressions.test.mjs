@@ -1403,7 +1403,7 @@ test('Android APK update notice handles missing and outdated versions and rememb
     const originalSubscribe = React.useSyncExternalStore;
     t.mock.method(React, 'useSyncExternalStore', (sub, snapshot) => originalSubscribe(sub, snapshot, snapshot));
 
-    const current = { ...DEFAULT_V2_CAPABILITIES, versionCode: 7, versionName: '1.4.0' };
+    const current = { ...DEFAULT_V2_CAPABILITIES, versionCode: 7, versionName: '2.0.0' };
     const old = { ...DEFAULT_V2_CAPABILITIES, versionCode: 6 };
     const notice = capabilities => renderToStaticMarkup(createElement(AndroidAppUpdateNotice, { capabilities }));
     const assertLinks = html => {
@@ -1427,7 +1427,7 @@ test('Android APK update notice handles missing and outdated versions and rememb
     useCatalogStore.setState({ dialog: 'settings' });
     const settings = renderToStaticMarkup(createElement(CatalogDialog, { androidCapabilities: current }));
     assert.match(settings, /Android App Updates/);
-    assert.match(settings, /Installed version: 1\.4\.0 \(build 7\)/);
+    assert.match(settings, /Installed version: 2\.0\.0 \(build 7\)/);
     assertLinks(settings);
 });
 

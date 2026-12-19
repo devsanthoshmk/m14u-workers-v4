@@ -342,7 +342,7 @@ test('v2 defaults cover rejection/missing getCapabilities and does not downgrade
     // Negotiated v2 capabilities must NOT downgrade when normal playback control errors occur.
     resetNativeCapabilitiesCacheForTest();
     setupMockBridge({
-        getCapabilities: async () => ({ abiVersion: 2, versionCode: 7, versionName: '1.4.0' }),
+        getCapabilities: async () => ({ abiVersion: 2, versionCode: 7, versionName: '2.0.0' }),
         control: async () => {
             throw new Error('Transient player error');
         },
@@ -350,7 +350,7 @@ test('v2 defaults cover rejection/missing getCapabilities and does not downgrade
     const v2Caps = await getNativeCapabilities();
     assert.equal(v2Caps.abiVersion, 2);
     assert.equal(v2Caps.versionCode, 7);
-    assert.equal(v2Caps.versionName, '1.4.0');
+    assert.equal(v2Caps.versionName, '2.0.0');
     await usePlayerStore.getState().setQueue(ytTracks, 0);
     await flush();
     usePlayerStore.getState().seek(10);
