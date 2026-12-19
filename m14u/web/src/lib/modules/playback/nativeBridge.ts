@@ -1,92 +1,19 @@
-import type { AudioStream, StreamData, TrackItem } from '@/types/music';
+import type { StreamData } from '@/types/music';
 import { usesNativeYouTube } from '@/lib/modules/resolveTrack';
 import { getCachedNativeCapabilities, getNativeCapabilities } from '@/lib/utils/platform';
 import { useSaavnFallbackStore } from '@/services/jiosaavn/saavnFallback';
 import NativePlayback, { type NativePlaybackState } from '@/plugins/NativePlayback';
 import {
     createLookaheadManager,
-    type StreamResolverFn,
 } from '@/lib/modules/resolver/lookahead';
-import type { RowFailoverTracker } from './failover';
 import { NATIVE_REPEAT, buildNativeQueue, buildNativeTrackSource } from './nativeQueue';
-import type { QueueItem, RepeatMode } from './queue';
-
-export interface PlayerBridgeStateSnapshot {
-    queue: QueueItem[];
-    queueIndex: number;
-    currentSong: TrackItem | null;
-    repeatMode: RepeatMode;
-    volume: number;
-    isMuted: boolean;
-    sleepTimer: { preset: number | 'end_of_song' | null };
-    addToHistory: (song: TrackItem, listenedDuration: number) => void;
-}
-
-export type NativeRowFailoverHandler = (
-    queueId: string,
-    queueIndex: number,
-    song: TrackItem,
-    expectedGeneration: number,
-    errorMessage: string,
-) => void;
-
-export interface NativePlaybackBridgeDeps {
-    androidPlayback: boolean;
-    getPlayerState: () => PlayerBridgeStateSnapshot;
-    setPlayerState: (partial: Record<string, unknown>) => void;
-    subscribePlayerStore: (
-        listener: (state: PlayerBridgeStateSnapshot, previous: PlayerBridgeStateSnapshot) => void,
-    ) => () => void;
-    failover: RowFailoverTracker;
-    resolveStream: StreamResolverFn;
-    selectStream: (
-        streams: AudioStream[],
-        quality: string,
-    ) => AudioStream | undefined | Promise<AudioStream | undefined>;
-    getQuality: () => string;
-    idleSleepTimer: {
-        isActive: boolean;
-        remainingSeconds: number;
-        totalSeconds: number;
-        preset: null;
-    };
-}
-
-export interface NativePlaybackBridge {
-    bindPlaybackHandlers: (handlers: {
-        getWantsPlayback: () => boolean;
-        getFade: () => number;
-        onRowFailover: NativeRowFailoverHandler;
-    }) => void;
-    getGeneration: () => number;
-    nextGeneration: () => number;
-    isLoading: () => boolean;
-    isLoaded: () => boolean;
-    setLoading: (loading: boolean) => void;
-    isListeningPlaying: () => boolean;
-    prepareForPlay: (standalone: boolean) => void;
-    prepareForFailover: () => void;
-    prepareForQueueReplace: () => void;
-    clear: () => void;
-    scheduleLookahead: () => void;
-    control: (action: string, value?: number) => Promise<void>;
-    syncTransport: (targetPlaying: boolean) => Promise<void>;
-    loadStream: (params: {
-        attempt: AbortController;
-        generation: number;
-        streamUrl?: string;
-        mimeType?: string;
-        data?: StreamData;
-        requiresFallback?: boolean;
-    }) => Promise<boolean>;
-    initialize: () => void;
-}
+import type { QueueItem } from './queue';
+import type { NativePlaybackBridge, NativePlaybackBridgeDeps, NativeRowFailoverHandler } from './transport';
 
 export function createNativePlaybackBridge(
     deps: NativePlaybackBridgeDeps,
 ): NativePlaybackBridge {
     const {
-        androidPlayback,
         getPlayerState,
         setPlayerState,
         subscribePlayerStore,
@@ -126,7 +53,7 @@ export function createNativePlaybackBridge(
                 queueIndex: s.queueIndex,
                 repeatMode: s.repeatMode,
                 generation: queueGeneration,
-                isActive: androidPlayback && nativeLoaded && !nativeLoading,
+                isActive: nativeLoaded && !nativeLoading,
             };
         },
         resolveStream,
@@ -144,7 +71,7 @@ export function createNativePlaybackBridge(
     });
 
     function scheduleLookahead(): void {
-        if (!androidPlayback || !nativeLoaded || nativeLoading) return;
+        if (!nativeLoaded || nativeLoading) return;
         const gen = queueGeneration;
         const caps = getCachedNativeCapabilities();
         if (caps) {
@@ -218,7 +145,6 @@ export function createNativePlaybackBridge(
         }
 
         if (
-            androidPlayback &&
             onNativeRowFailover &&
             failover.canTriggerNativeRowFailover(snapshot, state.queue[queueIndex].song.id)
         ) {
@@ -370,7 +296,7 @@ export function createNativePlaybackBridge(
     }
 
     function initialize(): void {
-        if (!androidPlayback || nativeInitialized) return;
+        if (nativeInitialized) return;
         nativeInitialized = true;
 
         const syncQueue = () => {
@@ -493,6 +419,7 @@ export function createNativePlaybackBridge(
             void control('clear');
         },
         scheduleLookahead,
+        setRepeatMode: mode => { void control('repeat', NATIVE_REPEAT[mode]); },
         control,
         syncTransport,
         loadStream,

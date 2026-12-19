@@ -15,7 +15,7 @@ Follow the repository's [documentation lifecycle](../AGENTS.md#documentation-lif
 
 - Keep new and modified core logic platform-independent. Do not add platform checks such as `isNative()` or `isAndroid()`, Capacitor imports, or browser and DOM globals to shared core modules. Use typed interfaces for behavior that varies, with concrete browser and Android adapters selected at the application boundary.
 - Reuse existing adapters and keep each business rule in one place. Fix errors at their owning layer and preserve useful failure signals. Avoid inline adapter bypasses and masked errors. Document any temporary workaround with its scope, reason, and removal condition.
-- Keep existing platform dependencies, including those in `playerStore.ts`, from spreading. Use the [platform boundary migration proposal](../docs/PLATFORM-BOUNDARY-PLAN.md) when planning their removal and get maintainer approval before implementing the migration.
+- **Playback and catalog runtime.** Follow the [implemented platform boundaries](../docs/PLATFORM-BOUNDARY-PLAN.md#implemented-boundaries) when changing the player, catalog selection, or fallback. Keep the targeted dependency check in `scripts/player-orchestration.test.mjs` aligned with shared core ownership.
 
 - Keep shared code readable for manual maintenance. Use names that describe the behavior, keep ownership clear, and explain compatibility constraints near the code that enforces them.
 - Check which runtimes execute changed code. For shared playback, trace browser and Android paths, including older APK capabilities when changing the bridge or its payloads. For service changes, trace the affected Vercel, Worker, and Render profiles.

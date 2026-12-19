@@ -6,7 +6,12 @@ import { Capacitor } from '@capacitor/core';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 
+let playbackAudio;
 class FakeAudio extends EventTarget {
+    constructor() {
+        super();
+        playbackAudio ??= this;
+    }
     src = '';
     currentTime = 0;
     paused = true;
@@ -96,6 +101,11 @@ const { getAndroidRecommendations, getOpenAudioFeatured, FALLBACK_OPEN_TRACKS } 
 const { useListeningPreferences } = await server.ssrLoadModule('/web/src/stores/listeningPreferences.ts');
 const { matchesCatalog, useCatalogStore } = await server.ssrLoadModule('/web/src/stores/catalogStore.ts');
 const { usePlayerStore } = await server.ssrLoadModule('/web/src/stores/playerStore.ts');
+const { initializePlayback } = await server.ssrLoadModule('/web/src/playbackRuntime.ts');
+const { initializeSaavnFallback } = await server.ssrLoadModule('/web/src/services/jiosaavn/saavnFallbackRuntime.ts');
+const { isNative: hasNativeRuntime } = await server.ssrLoadModule('/web/src/lib/utils/platform.ts');
+initializeSaavnFallback(hasNativeRuntime);
+await initializePlayback();
 const { registerConsoleAPI } = await server.ssrLoadModule('/web/src/lib/testing/console-api.ts');
 const { trackArtworkUrls } = await server.ssrLoadModule('/web/src/utils/trackArtwork.ts');
 const { toTrackItem, trackDurationSeconds } = await server.ssrLoadModule('/web/src/utils/trackMetadata.ts');
@@ -889,12 +899,12 @@ test('Clear cancels pending stream resolution and permits a fresh selection', as
     complete(stream);
     await pending;
     assert.equal(player().currentSong, null);
-    assert.equal(player().audio.src, '');
+    assert.equal(playbackAudio.src, '');
     assert.equal(player().isBuffering, false);
     globalThis.resolveTestStream = async () => stream;
     await player().setQueue(tracks, 1);
     assert.equal(player().currentSong.id, 'B');
-    assert.equal(player().audio.paused, false);
+    assert.equal(playbackAudio.paused, false);
 });
 
 test('queue protects active rows, clears a sole active row, and shuffles before playing', async (t) => {
@@ -918,7 +928,7 @@ test('queue protects active rows, clears a sole active row, and shuffles before 
 
 test('end-of-song stops before repeat or advance, and history records once', async () => {
     await player().setQueue(tracks);
-    const audio = player().audio;
+    const audio = playbackAudio;
     audio.played = { length: 1, start: () => 0, end: () => 6 };
     audio.dispatchEvent(new Event('timeupdate'));
     const entry = player().listeningHistory[0];
@@ -1017,7 +1027,7 @@ test('console API exposes m14u.fallback status, setEnabled, retryYouTube, reset,
     let probeCalls = 0;
     configureSaavnFallbackForTest({
         now: () => 100_000,
-        isNative: () => true,
+        canFallback: () => true,
         isOnline: () => true,
         probeYouTubeHealth: async () => { probeCalls += 1; },
     });
@@ -1072,7 +1082,7 @@ test('AndroidFallbackNotice renders only on native and displays F1 toast, F3 ban
 
     configureSaavnFallbackForTest({
         now: () => 50_000,
-        isNative: () => true,
+        canFallback: () => true,
         isOnline: () => true,
         searchJioSaavn: async () => [{
             id: 'jiosaavn:faded-1',
@@ -1141,7 +1151,7 @@ test('web JioSaavn playback fails over from Vercel through Cloudflare to Render 
     const prevResolver = globalThis.resolveTestStream;
     globalThis.resolveTestStream = realGetStreamData;
     const player = usePlayerStore.getState();
-    const audio = player.audio;
+    const audio = playbackAudio;
     const origPlay = audio.play;
     const origPause = audio.pause;
     let mode = 'throw-primary';
@@ -1507,7 +1517,7 @@ test('browser audio compatibility check warns on incompatible web browsers, bloc
 
     // 3. playSong fails with exact browser unsupported error when browser rejects stream format, without touching audio.play
     const player = usePlayerStore.getState();
-    const audio = player.audio;
+    const audio = playbackAudio;
     const prevResolver = globalThis.resolveTestStream;
     const origPlay = audio.play;
     const origCanPlayType = audio.canPlayType;

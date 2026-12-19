@@ -20,7 +20,7 @@ The music gateway supplies typed entity data and user playlists to the app. [App
 | Home song shelves | [Home page](../m14u/web/src/pages/HomePage.tsx) disables the hook’s optional typed song lane and calls `appMusic.home` for song shelves. Those operations reuse [Home song shelves](../m14u/web/src/services/music/homeSongShelves.ts), including typed Android recommendations and chart-track supplementation for Quick picks. |
 | Explore and legacy lists | [Search store](../m14u/web/src/lib/stores/search.ts) and [list store](../m14u/web/src/lib/stores/list.ts) call `appMusic`. Explore calls typed gateway search and suggestions, including the YouTube blended search adapter. The list compatibility adapter resolves typed details and playlist cursors. The stores retain enrichment, cancellation, and console contracts. |
 | Lyrics | The lyrics panel calls `appMusic.lyrics`, which uses [LRCLIB lookup](../m14u/web/src/services/lyrics.ts) with recording checks, then the typed JioSaavn adapter for eligible plain lyrics. |
-| Playback, favorites, and history | [Player store](../m14u/web/src/stores/playerStore.ts) owns playback coordination, favorite and history state, and the queue handoff. [Platform ownership](PLATFORM-BOUNDARY-PLAN.md#current-ownership) documents the stream resolver, native bridge, and Android service. |
+| Playback, favorites, and history | [Player store](../m14u/web/src/stores/playerStore.ts) owns playback coordination, favorite and history state, and the queue handoff. [Platform ownership](PLATFORM-BOUNDARY-PLAN.md#implemented-boundaries) documents the stream resolver, native bridge, and Android service. |
 
 ## Provider capabilities
 

@@ -64,9 +64,9 @@ The audit reran `pnpm test:music`, `pnpm test:ui`, `pnpm test:deploy`, `pnpm lin
 
 **Original finding:** Home and the sidebar used the collection gateway while song discovery and legacy lists owned separate entry points. The app now uses the gateway facade for these paths, Explore, and lyrics. The player store and Android service own playback.
 
-**Locate:** [gateway boundaries](MUSIC-GATEWAY.md#boundaries), [Home services](../m14u/web/src/services/music/homeCollections.ts), [Home discovery](../m14u/web/src/services/homeDiscovery.ts), [application composition](../m14u/web/src/services/music/appCollections.ts), [platform migration proposal](PLATFORM-BOUNDARY-PLAN.md).
+**Locate:** [gateway boundaries](MUSIC-GATEWAY.md#boundaries), [Home services](../m14u/web/src/services/music/homeCollections.ts), [Home discovery](../m14u/web/src/services/homeDiscovery.ts), [application composition](../m14u/web/src/services/music/appCollections.ts), [platform boundary migration](PLATFORM-BOUNDARY-PLAN.md).
 
-**Done when:** The documented metadata consumers use the application gateway and pass the plan’s per-operation checks. Review any changes to player or native-service ownership under the [platform migration approval rule](PLATFORM-BOUNDARY-PLAN.md).
+**Done when:** The documented metadata consumers use the application gateway and pass the plan’s per-operation checks. Review any changes to player or native-service ownership against the [implemented platform boundaries](PLATFORM-BOUNDARY-PLAN.md#implemented-boundaries).
 
 ### 6. An open deleted local playlist may retain stale details
 

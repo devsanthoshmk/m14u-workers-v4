@@ -1,23 +1,20 @@
 import { create } from 'zustand';
-import { getNativeCapabilities, isNative } from '@/lib/utils/platform';
-import NativePlayback from '@/plugins/NativePlayback';
 import { anyAbortSignal, timeoutAbortSignal } from '@/lib/modules/resolver/abortSignal';
 import type { TrackItem } from '@/types/music';
-import { isJioSaavnTrack, jioSaavnAudioUrl, type searchJioSaavn as legacySearchJioSaavn } from './jiosaavn';
+import { isJioSaavnTrack, type jioSaavnAudioUrl, type searchJioSaavn as legacySearchJioSaavn } from './jiosaavn';
 import { cleanArtistName } from './saavnDiscovery';
 import { normalizeSongText } from '@/lib/utils/songIdentity';
 import { extractQualifiers, sameQualifierSet } from '@/lib/utils/trackQualifiers';
 import { appSongRef, toPlayerTrack } from '@/services/music/appAdapters';
 import { normalizeEntity } from '@/services/music/normalize';
 import { withDeadline } from '@/services/music/deadline';
+import { ok } from '@/services/music/domain';
 
 export const FAILURE_THRESHOLD = 3;
 export const WINDOW_MS = 5 * 60_000;
 export const BACKOFF_STEPS_MS = [3 * 60_000, 6 * 60_000, 10 * 60_000] as const;
 export const PROBE_TIMEOUT_MS = 6500;
 export const FALLBACK_SEARCH_TIMEOUT_MS = 35000;
-const PROBE_VIDEO_ID = 'pIWaVJPl0-c';
-const ENABLED_STORAGE_KEY = 'm14u-android-saavn-fallback';
 
 export type FallbackMode = 'youtube' | 'jiosaavn-fallback';
 
@@ -58,7 +55,10 @@ export interface RecordYouTubeFailureInput {
 
 export interface SaavnFallbackDeps {
     now: () => number;
-    isNative: () => boolean;
+    readEnabled: () => boolean;
+    writeEnabled: (enabled: boolean) => void;
+    recordingLinks: () => Promise<typeof import('@/services/music/appCollections').appAndroidRecordingLinks | undefined>;
+    canFallback: () => boolean;
     isOnline: () => boolean;
     isHidden: () => boolean;
     searchJioSaavn: typeof legacySearchJioSaavn;
@@ -173,26 +173,6 @@ export function findConfidentSaavnMatch(seed: FallbackTrackSeed, candidates: Tra
     return best && !ambiguous ? best.track : null;
 }
 
-function readEnabledPreference(): boolean {
-    try {
-        return localStorage.getItem(ENABLED_STORAGE_KEY) !== 'false';
-    } catch {
-        return true;
-    }
-}
-
-function writeEnabledPreference(enabled: boolean): void {
-    try {
-        if (enabled) {
-            localStorage.removeItem(ENABLED_STORAGE_KEY);
-        } else {
-            localStorage.setItem(ENABLED_STORAGE_KEY, 'false');
-        }
-    } catch {
-        // Ignore storage write failures in restricted environments.
-    }
-}
-
 function isAbortError(error: unknown): boolean {
     if (!error || typeof error !== 'object') return false;
     const name = (error as { name?: unknown }).name;
@@ -212,7 +192,6 @@ const OFFLINE_ERROR_PATTERNS = [
 ];
 
 function isOfflineError(error: unknown): boolean {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
     const raw = typeof error === 'string'
         ? error
         : error instanceof Error
@@ -251,73 +230,31 @@ export async function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal
     });
 }
 
-async function defaultProbeYouTubeHealth(signal: AbortSignal): Promise<void> {
-    const capabilities = await getNativeCapabilities();
-    signal.throwIfAborted();
-    if (capabilities.nativeYouTube) {
-        await raceWithSignal(NativePlayback.probeYouTube(), signal);
-        return;
-    }
-    const [{ resolveYouTubeStreams, configureYouTubeEvaluator }, { capacitorFetch, evaluatePlayerScript }, { CapacitorHttp }] =
-        await Promise.all([
-            import('@/lib/modules/resolver/core'),
-            import('@/lib/modules/resolver/capacitorTransport'),
-            import('@capacitor/core'),
-        ]);
-
-    configureYouTubeEvaluator(evaluatePlayerScript);
-    const streams = await resolveYouTubeStreams(PROBE_VIDEO_ID, { fetch: capacitorFetch, signal });
-    signal.throwIfAborted();
-
-    const format = streams.adaptiveFormats.find(item => typeof item.url === 'string' && item.url.length > 0);
-    if (!format) {
-        throw new Error('YouTube probe returned no audio formats');
-    }
-
-    const mediaUrl = new URL(format.url);
-    if (mediaUrl.protocol !== 'https:' || !mediaUrl.hostname.endsWith('.googlevideo.com')) {
-        throw new Error('YouTube probe returned invalid media host');
-    }
-
-    const response = await raceWithSignal(
-        CapacitorHttp.request({
-            url: mediaUrl.href,
-            method: 'GET',
-            headers: { Range: 'bytes=0-0' },
-            responseType: 'text',
-            connectTimeout: 2500,
-            readTimeout: 3500,
-        }),
-        signal,
-    );
-    signal.throwIfAborted();
-
-    if (response.status !== 200 && response.status !== 206) {
-        throw new Error(`YouTube media probe failed (${response.status})`);
-    }
-}
-
-const defaultDeps: SaavnFallbackDeps = {
-    now: () => Date.now(),
-    isNative: () => isNative(),
-    isOnline: () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),
-    isHidden: () => (typeof document === 'undefined' ? false : document.hidden === true),
-    searchJioSaavn: async (query, signal) => {
-        const { appAndroidRecordingLinks } = await import('@/services/music/appCollections');
-        const result = await appAndroidRecordingLinks.search(query, signal);
-        if (!result.ok) throw new Error(result.error.message);
-        return result.data.items.map(toPlayerTrack);
-    },
-    jioSaavnAudioUrl,
-    probeYouTubeHealth: defaultProbeYouTubeHealth,
+let defaultDeps: SaavnFallbackDeps = {
+    now: Date.now,
+    canFallback: () => false,
+    isOnline: () => true,
+    isHidden: () => false,
+    readEnabled: () => true,
+    writeEnabled: () => {},
+    recordingLinks: async () => undefined,
+    searchJioSaavn: async () => [],
+    jioSaavnAudioUrl: () => null,
+    probeYouTubeHealth: async () => { throw new Error('YouTube recovery is unavailable'); },
 };
 
-let deps: SaavnFallbackDeps = { ...defaultDeps };
+let deps: SaavnFallbackDeps = defaultDeps;
 let noticeCounter = 0;
 let probeEpoch = 0;
 let fallbackEpoch = 0;
 let activeProbePromise: Promise<boolean> | null = null;
 let activeProbeController: AbortController | null = null;
+
+export function configureSaavnFallbackRuntime(runtime: Partial<SaavnFallbackDeps>): void {
+    defaultDeps = { ...defaultDeps, ...runtime };
+    deps = defaultDeps;
+    useSaavnFallbackStore.setState({ enabled: deps.readEnabled() });
+}
 
 export function configureSaavnFallbackForTest(overrides: Partial<SaavnFallbackDeps>): void {
     deps = { ...defaultDeps, ...overrides };
@@ -426,11 +363,11 @@ export const useSaavnFallbackStore = create<SaavnFallbackState>((set, get) => {
     }
 
     return {
-        enabled: readEnabledPreference(),
+        enabled: true,
         ...initialTransientState(),
 
         setEnabled: (enabled) => {
-            writeEnabledPreference(enabled);
+            deps.writeEnabled(enabled);
             if (!enabled) {
                 fallbackEpoch += 1;
                 probeEpoch += 1;
@@ -453,7 +390,7 @@ export const useSaavnFallbackStore = create<SaavnFallbackState>((set, get) => {
         dismissRestoredNotice: () => set({ sessionRestoredNotice: null }),
 
         reset: () => {
-            writeEnabledPreference(true);
+            deps.writeEnabled(true);
             fallbackEpoch += 1;
             probeEpoch += 1;
             activeProbeController?.abort();
@@ -467,7 +404,7 @@ export const useSaavnFallbackStore = create<SaavnFallbackState>((set, get) => {
 
         recordYouTubeFailure: ({ trackId, error, aborted, online, alternateReachable }) => {
             const state = get();
-            if (!deps.isNative() || !state.enabled) {
+            if (!deps.canFallback() || !state.enabled) {
                 return { opened: false, mode: state.mode };
             }
             if (aborted || isAbortError(error)) {
@@ -522,7 +459,7 @@ export const useSaavnFallbackStore = create<SaavnFallbackState>((set, get) => {
         resolveTrackFallback: async (seed, options) => {
             const state = get();
             if (
-                !deps.isNative() ||
+                !deps.canFallback() ||
                 !state.enabled ||
                 !deps.isOnline() ||
                 options?.signal?.aborted ||
@@ -542,12 +479,12 @@ export const useSaavnFallbackStore = create<SaavnFallbackState>((set, get) => {
             try {
                 let matchedTrack: TrackItem | null = null;
                 const original = seed.id ? appSongRef(seed.id) : null;
-                if (original?.provider === 'youtube' && globalThis.indexedDB) {
+                if (original?.provider === 'youtube') {
                     const saved = await withDeadline(combined.signal, 150, async () => {
-                        const { appAndroidRecordingLinks } = await import('@/services/music/appCollections');
-                        return appAndroidRecordingLinks.get(original, 'jiosaavn', deps.now());
+                        const links = await deps.recordingLinks();
+                        return links ? links.get(original, 'jiosaavn', deps.now()) : ok(null);
                     });
-                    if (saved.ok && saved.data) matchedTrack = findConfidentSaavnMatch(seed, [toPlayerTrack(saved.data.alternate)]);
+                    if (saved?.ok && saved.data) matchedTrack = findConfidentSaavnMatch(seed, [toPlayerTrack(saved.data.alternate)]);
                 }
                 if (combined.signal.aborted || !isCurrent()) return null;
                 if (!matchedTrack) {
@@ -592,7 +529,7 @@ export const useSaavnFallbackStore = create<SaavnFallbackState>((set, get) => {
 
         maybeProbeRecovery: async () => {
             const state = get();
-            if (!deps.isNative() || !state.enabled || state.mode !== 'jiosaavn-fallback') {
+            if (!deps.canFallback() || !state.enabled || state.mode !== 'jiosaavn-fallback') {
                 return false;
             }
             if (activeProbePromise) {
@@ -610,7 +547,7 @@ export const useSaavnFallbackStore = create<SaavnFallbackState>((set, get) => {
 
         retryYouTube: async () => {
             const state = get();
-            if (!deps.isNative()) return false;
+            if (!deps.canFallback()) return false;
             if (!state.enabled) return false;
             return runRecoveryProbe();
         },
@@ -626,20 +563,20 @@ export async function recordVerifiedFallbackPlayback(song: TrackItem, match: Res
     if (!alternate) return;
     const verifiedAtMs = deps.now();
     useSaavnFallbackStore.setState({ lastAlternateReachableAt: verifiedAtMs });
-    if (!globalThis.indexedDB) return;
-    const { appAndroidRecordingLinks } = await import('@/services/music/appCollections');
-    await appAndroidRecordingLinks.record({ original, alternate, verifiedAtMs });
+    const links = await deps.recordingLinks();
+    await links?.record({ original, alternate, verifiedAtMs });
 }
 
 /** Recheck a failed alternate through metadata before removing its verified link. */
 export async function revalidateFailedFallbackPlayback(song: TrackItem, match: ResolvedTrackFallback) {
-    if (!globalThis.indexedDB || !deps.isOnline()) return;
+    if (!deps.isOnline()) return;
     const original = appSongRef(song.id);
     const alternate = appSongRef(match.matchedTrack.id);
     if (original?.provider !== 'youtube' || alternate?.provider !== 'jiosaavn') return;
-    const { appAndroidRecordingLinks } = await import('@/services/music/appCollections');
-    const link = await appAndroidRecordingLinks.get(original, 'jiosaavn', deps.now());
+    const links = await deps.recordingLinks();
+    if (!links) return;
+    const link = await links.get(original, 'jiosaavn', deps.now());
     if (!link.ok || !link.data || link.data.alternate.ref.id !== alternate.id) return;
-    const detail = await appAndroidRecordingLinks.getSong(alternate);
-    if (!detail.ok && detail.error.code === 'not-found') await appAndroidRecordingLinks.remove(link.data);
+    const detail = await links.getSong(alternate);
+    if (!detail.ok && detail.error.code === 'not-found') await links.remove(link.data);
 }

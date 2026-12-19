@@ -1,10 +1,12 @@
 # Playback coordination (`web/src/lib/modules/playback/`)
 
-This module owns queue transformations, Android bridge command/state serialization, and per-row YouTube-to-JioSaavn failover tracking. [`playerStore.ts`](../../../stores/playerStore.ts) owns the React store state and browser `HTMLAudioElement` playback, and wires this folder for queue edits and native Android coordination.
+This module owns queue transformations, Android bridge command/state serialization, and per-row YouTube-to-JioSaavn failover tracking. [`playerStore.ts`](../../../stores/playerStore.ts) owns the React store state and consumes the [transport contract](transport.ts). [Playback composition](../../../playbackRuntime.ts) supplies the browser transport or the lazy Android bridge and passes in the queue selection policy.
 
 There is no iOS app in this repository; native bridge behavior here targets Android (`NativePlayback` in [`web/src/plugins/`](../../../plugins/AGENTS.md) and [`android/`](../../../../../android/README.md)). See [iOS readiness](../../../../../../docs/IOS-READINESS.md) for future platform boundaries.
 
 ## Entry points and ownership
+
+- [`browserTransport.ts`](browserTransport.ts) creates the media element, probes formats, loads sources, and translates media events into store callbacks.
 
 - [`queue.ts`](queue.ts) — pure queue operations (`QueueItem`, `RepeatMode`), `createQueueItem`, `buildQueueSelection` (including web JioSaavn compilation deduping via `dedupeWebQueueItems`), shuffle/restore, append, insert-next, and remove.
 - [`nativeQueue.ts`](nativeQueue.ts) — `buildNativeQueue`, `buildNativeTrackSource`, and `NATIVE_REPEAT`, mapping `QueueItem[]` to `NativeQueueItem[]` with required v2 `resolverKey` and optional `source`.

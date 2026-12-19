@@ -128,9 +128,11 @@ test('verified Android row alternates persist through IndexedDB reopen with old 
     resetSaavnFallbackDepsForTest();
     useSaavnFallbackStore.getState().reset();
   });
+  const { initializeSaavnFallback } = await server.ssrLoadModule('/web/src/services/jiosaavn/saavnFallbackRuntime.ts');
+  initializeSaavnFallback(() => Capacitor.isNativePlatform());
   t.mock.method(Capacitor, 'isNativePlatform', () => true);
   let now = 1_000_000;
-  configureSaavnFallbackForTest({ now: () => now, isNative: () => true, isOnline: () => true });
+  configureSaavnFallbackForTest({ now: () => now, canFallback: () => true, isOnline: () => true });
   const seed = { id: 'aaaaaaa0001', title: 'Faded', author: 'Alan Walker', durationSec: 212, type: 'song' };
   const seedRef = appSongRef(seed.id);
   const savedSong = normalizeEntity('youtube', 'song', seed);

@@ -10,7 +10,7 @@ This folder owns catalog requests and search routing for the browser and Android
 
 ## Modules
 
-- [`policy.ts`](policy.ts) (`resolveCatalogSearchRoute`): Chooses one of four search routes:
+- [`policy.ts`](policy.ts) exports `resolveCatalogSearchRoute`. [`catalogRuntime.ts`](catalogRuntime.ts) reads runtime preferences and sends them to [`catalogRoute.ts`](catalogRoute.ts), which selects one of four routes.
   - `android-jiosaavn-fallback` — native F3 outage fallback (`useSaavnFallbackStore`) selects the same typed JioSaavn adapter as web and triggers a recovery probe.
   - `android-youtube` — Android default routes to `catalogApi` with `catalog=youtube`.
   - `web-jiosaavn` — web default (`useCatalogStore`) searches JioSaavn directly and runs optional parallel discovery.

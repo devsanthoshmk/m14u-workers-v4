@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
+import ts from 'typescript';
 
 let audioPlayCount = 0;
 let audioSrcAssignments = [];
@@ -25,6 +27,7 @@ class FakeAudio extends EventTarget {
     async play() {
         audioPlayCount += 1;
         this.paused = false;
+        this.dispatchEvent(new Event('play'));
     }
 }
 
@@ -241,8 +244,16 @@ globalThis.__testResolveStream = async (id) => ({
     ],
 });
 
-const { usePlayerStore, initializePlayerStore } = await server.ssrLoadModule('/web/src/stores/playerStore.ts');
-initializePlayerStore();
+async function initializeTestPlayback(vite) {
+    const { initializePlayback } = await vite.ssrLoadModule('/web/src/playbackRuntime.ts');
+    const { initializeSaavnFallback } = await vite.ssrLoadModule('/web/src/services/jiosaavn/saavnFallbackRuntime.ts');
+    const { isNative } = await vite.ssrLoadModule('/web/src/lib/utils/platform.ts');
+    initializeSaavnFallback(isNative);
+    await initializePlayback();
+}
+
+const { usePlayerStore } = await server.ssrLoadModule('/web/src/stores/playerStore.ts');
+await initializeTestPlayback(server);
 await flush();
 
 const ytTracks = [
@@ -279,6 +290,113 @@ beforeEach(async () => {
     // Re-register state listener pointer after setupMockBridge reset.
     await mockBridgeImpl.addListener('state', stateListener ?? (() => {}));
     nativeCalls = [];
+});
+
+test('shared playback and catalog policy depend on runtime contracts only', async () => {
+    const modules = [
+        'stores/playerStore.ts',
+        'lib/modules/playback/transport.ts',
+        'lib/modules/playback/queue.ts',
+        'lib/modules/playback/failover.ts',
+        'lib/modules/resolveTrack.ts',
+        'lib/modules/getStreamData.ts',
+        'services/catalog/catalogRoute.ts',
+        'services/jiosaavn/saavnFallback.ts',
+    ];
+    for (const path of modules) {
+        const source = await readFile(new URL(`../web/src/${path}`, import.meta.url), 'utf8');
+        const parsed = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+        const visit = (node) => {
+            if (ts.isIdentifier(node)) {
+                assert.doesNotMatch(node.text,
+                    /^(?:isNative|isAndroid|Audio|HTMLAudioElement|HTMLMediaElement|HTMLVideoElement|AudioContext|MediaSource|MediaError|Capacitor|CapacitorHttp|document|window|navigator|localStorage|indexedDB)$/,
+                    path);
+            }
+            if (ts.isStringLiteral(node)) {
+                assert.doesNotMatch(node.text,
+                    /^(?:@capacitor\/|.*\/(?:platform|browserTransport|nativeBridge|catalogRuntime|androidForeground|capacitorTransport|saavnFallbackRuntime|playbackRuntime)(?:\.ts)?$)/,
+                    path);
+            }
+            ts.forEachChild(node, visit);
+        };
+        visit(parsed);
+    }
+});
+
+test('browser preserves the selected compilation row and ignores stale stream completions', async (t) => {
+    const browserServer = await createServer({
+        configFile: false,
+        server: { middlewareMode: true, watch: null, ws: false },
+        resolve: { alias: { '@': fileURLToPath(new URL('../web/src', import.meta.url)) } },
+        plugins: server.config.plugins.filter(plugin => plugin.name === 'stub-android-orchestration'),
+    });
+    t.after(() => browserServer.close());
+    const { createBrowserPlaybackTransport } =
+        await browserServer.ssrLoadModule('/web/src/lib/modules/playback/browserTransport.ts');
+    const { usePlayerStore: browserStore, initializePlayerStore } =
+        await browserServer.ssrLoadModule('/web/src/stores/playerStore.ts');
+    initializePlayerStore({ browser: createBrowserPlaybackTransport(), dedupeSelection: true }, () => localStorage);
+
+    const current = () => browserStore.getState();
+    const fixture = globalThis.__testResolveStream;
+    const compilation = { ...ytTracks[1], id: 'jiosaavn:compilation' };
+    await current().setQueue([ytTracks[1], compilation, ytTracks[2]], 1);
+    assert.deepEqual(current().queue.map(row => row.song.id), [compilation.id, ytTracks[2].id]);
+    assert.equal(current().currentSong.id, compilation.id);
+    const activeRow = current().queue[current().queueIndex];
+    assert.equal(current().isPlaying, true);
+    current().reorderQueue(0, 1);
+    current().addNext(ytTracks[0]);
+    assert.equal(current().queue[current().queueIndex].queueId, activeRow.queueId);
+    assert.equal(current().isPlaying, true);
+    assert.equal(audioPlayCount, 1);
+
+    let complete;
+    let signal;
+    globalThis.__testResolveStream = (id, prefetch, attemptSignal) => {
+        if (id !== compilation.id) return fixture(id, prefetch, attemptSignal);
+        signal = attemptSignal;
+        return new Promise(resolve => { complete = resolve; });
+    };
+    const clearing = current().playSong(compilation);
+    current().clearQueue();
+    assert.equal(signal.aborted, true);
+    complete(await fixture(compilation.id));
+    await clearing;
+    assert.equal(current().currentSong, null);
+    assert.equal(audioPlayCount, 1);
+
+    const stale = current().playSong(compilation);
+    await current().playSong(ytTracks[2]);
+    assert.equal(signal.aborted, true);
+    complete(await fixture(compilation.id));
+    await stale;
+    assert.equal(current().currentSong.id, ytTracks[2].id);
+    assert.equal(audioPlayCount, 2);
+    assert.equal(nativeCalls.some(call => call.method === 'loadQueue'), false);
+    current().clearQueue();
+});
+
+test('native queue edits preserve the active occurrence and use updateQueue without reloading', async () => {
+    await usePlayerStore.getState().setQueue(ytTracks, 1);
+    await flush();
+    const state = () => usePlayerStore.getState();
+    const active = state().queue[1];
+    assert.equal(state().isPlaying, true);
+    const { generation } = nativeCalls.find(call => call.method === 'loadQueue').args[0];
+
+    state().reorderQueue(1, 0);
+    state().addNext(ytTracks[3]);
+    await flush();
+
+    assert.equal(state().queue[state().queueIndex].queueId, active.queueId);
+    assert.equal(state().isPlaying, true);
+    assert.equal(nativeCalls.filter(call => call.method === 'loadQueue').length, 1);
+    const updates = nativeCalls.filter(call => call.method === 'updateQueue');
+    assert.ok(updates.length);
+    assert.equal(updates.at(-1).args[0].generation, generation);
+    assert.deepEqual(updates.at(-1).args[0].queue.map(row => row.queueId), state().queue.map(row => row.queueId));
+    assert.equal(audioPlayCount, 0);
 });
 
 test('lookahead helpers compute resolverKeys, expiry TTLs, and repeat-aware targets', () => {
@@ -338,6 +456,17 @@ test('v2 defaults cover rejection/missing getCapabilities and does not downgrade
     resetNativeCapabilitiesCacheForTest();
     globalThis.__testNativePlayback.getCapabilities = undefined;
     assert.deepEqual(await getNativeCapabilities(), DEFAULT_V2_CAPABILITIES);
+
+    // The retired v1 ABI does not reinstate the legacy queue payload.
+    resetNativeCapabilitiesCacheForTest();
+    setupMockBridge({ getCapabilities: async () => ({ abiVersion: 1 }) });
+    assert.deepEqual(await getNativeCapabilities(), DEFAULT_V2_CAPABILITIES);
+    await usePlayerStore.getState().setQueue(ytTracks, 1);
+    await flush();
+    const legacyReportLoad = nativeCalls.find(c => c.method === 'loadQueue').args[0];
+    assert.equal(legacyReportLoad.index, 1);
+    assert.ok(legacyReportLoad.generation > 0);
+    assert.deepEqual(legacyReportLoad.queue[1].resolverKey, { provider: 'jiosaavn', trackId: ytTracks[1].id });
 
     // Negotiated v2 capabilities must NOT downgrade when normal playback control errors occur.
     resetNativeCapabilitiesCacheForTest();
@@ -727,7 +856,7 @@ test('stale generation snapshots are ignored and HTMLAudioElement never plays in
         });
 
         const freshPlayerMod = await freshServer.ssrLoadModule('/web/src/stores/playerStore.ts');
-        freshPlayerMod.initializePlayerStore();
+        await initializeTestPlayback(freshServer);
         await flush();
 
         const store = freshPlayerMod.usePlayerStore;
@@ -1075,7 +1204,7 @@ for (const rejectFailover of [false, true]) test(`native-side F1 ${rejectFailove
 
         const freshPlayerMod = await freshServer.ssrLoadModule('/web/src/stores/playerStore.ts');
         const freshFallbackMod = await freshServer.ssrLoadModule('/web/src/services/jiosaavn/saavnFallback.ts');
-        freshPlayerMod.initializePlayerStore();
+        await initializeTestPlayback(freshServer);
         await flush();
 
         let fallbackSearches = 0;
@@ -1299,6 +1428,9 @@ test('getStreamData allows jiosaavn: on Android when fallback is enabled and rej
         const getStreamMod = await streamServer.ssrLoadModule('/web/src/lib/modules/getStreamData.ts');
         const fallbackMod = await streamServer.ssrLoadModule('/web/src/services/jiosaavn/saavnFallback.ts');
         const getStreamDataReal = getStreamMod.default;
+        getStreamMod.configureStreamRuntime({
+            allowSaavnFallback: () => fallbackMod.useSaavnFallbackStore.getState().enabled,
+        });
 
         fallbackMod.useSaavnFallbackStore.getState().setEnabled(true);
         const enabledResult = await getStreamDataReal('jiosaavn:abc123');

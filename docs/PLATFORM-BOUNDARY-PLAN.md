@@ -1,24 +1,26 @@
-# Platform boundary migration proposal
+# Platform boundary migration
 
-This proposal needs maintainer review before implementation or adoption as an agent rule.
+## Implemented boundaries
 
-## Current ownership
+1. The baseline at `315f09b` passed 15 orchestration cases. [Player orchestration tests](../m14u/scripts/player-orchestration.test.mjs) now cover browser compilation deduplication, Android duplicate occurrences, active queue edits on both transports, and late results after Clear or reselection. The native mock exercises current v2, v2 without capability negotiation, and conservative v2 behavior when a bridge reports ABI 1. APKs with the retired v1 queue contract require an update. [Older Android support](CAPACITOR.md#newpipe-removal-and-older-android).
+2. [App startup](../m14u/web/src/main.tsx) installs the typed [playback transport](../m14u/web/src/lib/modules/playback/transport.ts). The [browser adapter](../m14u/web/src/lib/modules/playback/browserTransport.ts) owns the media element, codec checks, source loading, and event translation. Android loads the [native bridge](../m14u/web/src/lib/modules/playback/nativeBridge.ts) on demand. Media3 owns playback, native auto-advance, and system controls.
+3. The [player store](../m14u/web/src/stores/playerStore.ts) manages shared actions, queue identity, cancellation, persisted state, and normalized snapshots. The composition supplies the queue deduplication policy and transport. [Row failover](../m14u/web/src/lib/modules/playback/failover.ts) keeps F1 matches scoped to queue occurrences. The [fallback store](../m14u/web/src/services/jiosaavn/saavnFallback.ts) applies F3 session policy using runtime dependencies for connectivity, visibility, storage, and probing.
+4. The [catalog runtime](../m14u/web/src/services/catalog/catalogRuntime.ts) supplies browser preferences or the Android YouTube default with its F3 override to the [catalog route selector](../m14u/web/src/services/catalog/catalogRoute.ts). It serves both the app and standalone gateway consumers through [the existing entry point](../m14u/web/src/services/catalog/policy.ts). Stream resolution takes a separate runtime configuration. The [Android foreground resolver](../m14u/web/src/lib/modules/resolver/androidForeground.ts) loads its resolver, Capacitor HTTP adapter, and optional signed worker on demand.
+5. The orchestration suite checks source dependencies in the player and fallback stores, transport contracts, queue and failover helpers, stream and track resolution, and catalog route selector. Runtime adapters supply platform detection, native calls, and browser media I/O to these modules. [Architecture](ARCHITECTURE.md#from-track-selection-to-playback).
 
-- [Player store](../m14u/web/src/stores/playerStore.ts) exposes shared actions and snapshots, creates the browser audio element, and selects Android behavior through platform and capability checks. It also applies queue policies such as selection deduplication.
-- [Native bridge](../m14u/web/src/lib/modules/playback/nativeBridge.ts) already owns serialized plugin calls, queue generations, lookahead delivery, and reconnection to native snapshots. [PlaybackService](../m14u/android/app/src/main/java/dev/m14u/app/PlaybackService.kt) owns Android playback and system controls.
-- [Queue helpers](../m14u/web/src/lib/modules/playback/queue.ts) already accept values and options. [Catalog policy](../m14u/web/src/services/catalog/policy.ts) resolves runtime-specific catalog choices. [Track resolution](../m14u/web/src/lib/modules/resolveTrack.ts) can return a direct stream or a track reference for native resolution.
-- The [Capacitor shell](CAPACITOR.md) loads the deployed Pages bundle. An installed APK can therefore receive new JavaScript while retaining its original native ABI.
+## Browser entry bundle
 
-## Proposed sequence
+Both builds used `pnpm build` with the lockfile dependencies and default build settings. Sizes are Vite's report for the JavaScript entry.
 
-1. **Capture current behavior.** Extend existing playback orchestration coverage where necessary for browser and Android queue selection, duplicate rows, stale completion after Clear or reselection, active playback during queue edits, and v1, older v2, and current v2 capabilities. Establish a baseline for browser entry size and time to first playback. Record the installed APK versions used for the native checks.
-2. **Move browser media I/O behind a typed transport.** Move the audio element, media events, and browser source loading into a browser implementation. Reuse the existing native bridge for the Android implementation. Keep store actions and snapshots stable. Choose the implementation at app composition. Let each implementation expose its actual capabilities, including native ownership of audio and background auto-advance, through typed values. Keep Media3 authoritative for Android.
-3. **Extract platform choices from shared orchestration.** Pass queue policy and capability values into the shared store or coordinator. Keep queue identity, selection, cancellation, and normalized state in shared code. Let adapters translate native queue payloads and browser media events. Preserve Android's row-scoped F1 fallback and session-scoped F3 recovery, including saved track IDs and stale completion guards.
-4. **Apply the boundary to catalog and resolver entry points.** Centralize runtime selection for catalog policy and keep it distinct from stream transport selection. Preserve browser catalog preferences and Android YouTube defaults with the guarded JioSaavn fallback. Keep Capacitor HTTP, DOM APIs, and plugin calls in runtime-facing modules. Keep native-only dependencies behind their existing lazy paths. Leave the Worker, Vercel, and Render contracts in their own deployment adapters.
-5. **Enforce the boundary after migration.** Agree on which files form the platform-independent layer. Add a targeted dependency check for that layer so it stays free of platform detection, Capacitor imports, browser media globals, and concrete runtime adapters. Test adapters independently and use the existing shared behavior tests with injected dependencies. Then update scoped agent rules and [Architecture](ARCHITECTURE.md) to describe the implemented dependency direction.
+| Build | Minified | Gzip |
+| --- | ---: | ---: |
+| Baseline at `315f09b` | 554.28 kB | 175.71 kB |
+| After migration | 546.08 kB | 173.39 kB |
 
-## Acceptance and review
+## First playback
 
-Run the applicable offline UI, catalog, resolver, and Android checks. Exercise browser playback and real Android playback, including background and screen-off transitions, lock-screen controls, queue edits, and reconnect. Confirm that supported older APKs still work with the Pages bundle, that console commands keep their existing public contracts, and that the browser entry does not gain eagerly loaded native resolver code. Compare first-play latency and bundle size against the baseline.
+Headless Chromium 159 played a local AAC fixture through the normal `m14u.play(track)` action. The median time from selection to the browser's `playing` event was 76.9 ms at baseline and 78.3 ms after migration. Each build used nine fresh browser contexts after one warm-up run. This measures local media startup with controlled responses.
 
-The first implementation decision is the shape of the transport contract. Start by extracting browser media I/O and adapting the existing native bridge. Use interfaces with concrete implementations for the behavior that varies, and preserve the existing queue helpers as functions. Review the resulting interface before moving catalog selection or adding import enforcement.
+## Device verification
+
+Offline tests exercise browser media events and the Android bridge with fixtures. Android first-play latency and the installed APK matrix remain unmeasured. Before publishing Pages, exercise audible playback, screen-off and background transitions, lock-screen controls, queue edits, and reconnect on current and foreground-only v2 APKs. Record the APK versions and compare time from selection to audible playback with the baseline using the same device and track. [Android device checks](CAPACITOR.md#build-and-verify).

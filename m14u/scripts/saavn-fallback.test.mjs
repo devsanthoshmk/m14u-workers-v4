@@ -80,6 +80,9 @@ function canonicalMetadataPath(url) {
     return url.pathname.replace(/^\/api\/jiosaavn\//, '/api/');
 }
 
+const { initializeSaavnFallback } = await server.ssrLoadModule('/web/src/services/jiosaavn/saavnFallbackRuntime.ts');
+initializeSaavnFallback(() => Capacitor.isNativePlatform());
+
 test('anonymous Quick picks preserve trending and add bounded, unique chart tracks', async (t) => {
     setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'quick-picks-test' });
     const song = (id) => ({ id, name: id, duration: 180, language: 'tamil' });
@@ -258,7 +261,7 @@ test('resolveTrackFallback returns matched stream on Android and respects offlin
 
     configureSaavnFallbackForTest({
         now: () => nowMs,
-        isNative: () => true,
+        canFallback: () => true,
         isOnline: () => online,
         searchJioSaavn: async (query, _signal, _limit, options) => {
             searchCalls.push({ query, options });
@@ -304,7 +307,7 @@ test('F3 circuit opens only on 3 distinct track failures within 5m when JioSaavn
 
     configureSaavnFallbackForTest({
         now: () => nowMs,
-        isNative: () => true,
+        canFallback: () => true,
         isOnline: () => online,
         searchJioSaavn: async () => {
             if (!saavnShouldSucceed) throw new Error('JioSaavn unreachable');
@@ -368,7 +371,7 @@ test('half-open probe is single-flight, backs off 3m -> 6m -> 10m, and retryYouT
 
     configureSaavnFallbackForTest({
         now: () => nowMs,
-        isNative: () => true,
+        canFallback: () => true,
         isOnline: () => online,
         isHidden: () => hidden,
         probeYouTubeHealth: () => {
@@ -461,7 +464,7 @@ test('gateway reuses the primary JioSaavn client during an Android outage and re
     });
     configureSaavnFallbackForTest({
         now: () => now,
-        isNative: () => native,
+        canFallback: () => native,
         isOnline: () => true,
         isHidden: () => false,
         probeYouTubeHealth: async signal => {
@@ -517,7 +520,7 @@ test('C2: mid-probe reset() and setEnabled(false) abort probe, prevent stale com
 
     configureSaavnFallbackForTest({
         now: () => nowMs,
-        isNative: () => true,
+        canFallback: () => true,
         isOnline: () => true,
         isHidden: () => false,
         probeYouTubeHealth: (signal) => {
@@ -587,7 +590,7 @@ test('M5: resolveTrackFallback aborts cleanly if fallback is disabled mid-search
     let releaseSearch;
     configureSaavnFallbackForTest({
         now: () => 3_000_000,
-        isNative: () => true,
+        canFallback: () => true,
         isOnline: () => true,
         searchJioSaavn: () => new Promise((resolve) => {
             releaseSearch = () => resolve([makeCandidate()]);
@@ -617,7 +620,7 @@ for (const [label, invalidate] of [
     test(`stale fallback search cannot update reachability or notice after ${label}`, async () => {
         let completeSearch;
         configureSaavnFallbackForTest({
-            isNative: () => true,
+            canFallback: () => true,
             isOnline: () => true,
             searchJioSaavn: () => new Promise(resolve => { completeSearch = resolve; }),
         });
@@ -647,7 +650,7 @@ test('getStreamData extraction error triggers F3 when JioSaavn is reachable, and
 
     configureSaavnFallbackForTest({
         now: () => nowMs,
-        isNative: () => true,
+        canFallback: () => true,
         isOnline: () => true,
         searchJioSaavn: async () => {
             if (!saavnReachable) throw new Error('JioSaavn 503');

@@ -1,19 +1,27 @@
 import { usePlayerStore } from '@/stores/playerStore';
 import type { AudioStream, StreamData } from '@/types/music';
-import { isNative } from '@/lib/utils/platform';
 import { catalogApi } from '@/services/catalog/apiClient';
 import { isJioSaavnTrack, jioSaavnAudioUrl, jioSaavnFallbackAudioUrl, jioSaavnWorkerAudioUrl } from '@/services/jiosaavn/jiosaavn';
-import { useSaavnFallbackStore } from '@/services/jiosaavn/saavnFallback';
-import { bundledForegroundResolverEnabled, signedForegroundResolverConfigured } from './resolver/foregroundConfig';
 import { anyAbortSignal, timeoutAbortSignal } from './resolver/abortSignal';
 
 const streamCache = new Map<string, { data: StreamData; timestamp: number; validUntil?: number }>();
 const CACHE_TTL = 5 * 60 * 1000;
 
-class ForegroundResolverUnavailableError extends Error {
+export class ForegroundResolverUnavailableError extends Error {
   constructor() {
     super('YouTube resolution is unavailable because no foreground resolver is enabled.');
   }
+}
+
+export interface StreamRuntime {
+  allowSaavnFallback?: () => boolean;
+  resolveYouTube?: (id: string, signal?: AbortSignal) => Promise<StreamData>;
+}
+
+let runtime: StreamRuntime = {};
+
+export function configureStreamRuntime(selected: StreamRuntime): void {
+  runtime = selected;
 }
 
 export function computeStreamValidUntil(formats: AudioStream[], now: number = Date.now()): number {
@@ -35,28 +43,6 @@ function cacheValid(entry: { timestamp: number; validUntil?: number }) {
   return Date.now() < (entry.validUntil ?? entry.timestamp + CACHE_TTL);
 }
 
-async function withDeadline<T>(ms: number, parent: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>) {
-  const stop = new AbortController();
-  const timeout = timeoutAbortSignal(ms);
-  const combined = anyAbortSignal([stop.signal, timeout.signal, parent]);
-  const signal = combined.signal;
-  let onAbort = () => {};
-  const deadline = new Promise<never>((_, reject) => {
-    onAbort = () => reject(signal.reason);
-    if (signal.aborted) onAbort();
-    else signal.addEventListener('abort', onAbort, { once: true });
-  });
-  try {
-    signal.throwIfAborted();
-    return await Promise.race([deadline, run(signal)]);
-  } finally {
-    signal.removeEventListener('abort', onAbort);
-    combined.cleanup();
-    timeout.cleanup();
-    stop.abort();
-  }
-}
-
 export default async function getStreamData(
   id: string,
   prefetch: boolean = false,
@@ -65,9 +51,7 @@ export default async function getStreamData(
 
   signal?.throwIfAborted();
   if (isJioSaavnTrack(id)) {
-    const native = isNative();
-    const allowNative = native && useSaavnFallbackStore.getState().enabled;
-    const access = allowNative ? { allowNative: true } : undefined;
+    const access = runtime.allowSaavnFallback?.() ? { allowNative: true } : undefined;
     const url = jioSaavnAudioUrl(id, access);
     const fallbackUrl = jioSaavnFallbackAudioUrl(id, access);
     if (!url) {
@@ -111,38 +95,14 @@ export default async function getStreamData(
     }
   }
 
-  if (isNative() && /^[A-Za-z0-9_-]{11}$/.test(id)) {
+  if (runtime.resolveYouTube && /^[A-Za-z0-9_-]{11}$/.test(id)) {
     try {
-      if (!bundledForegroundResolverEnabled && !signedForegroundResolverConfigured) {
-        throw new ForegroundResolverUnavailableError();
-      }
-      const { data, path } = await withDeadline(6500, signal, async nativeSignal => {
-        const candidates: Promise<{ data: StreamData; path: string }>[] = [];
-        if (bundledForegroundResolverEnabled) {
-          candidates.push((async () => {
-            const [{ resolveYouTubeStreams, configureYouTubeEvaluator }, { capacitorFetch, evaluatePlayerScript }] = await Promise.all([
-              import('./resolver/core'), import('./resolver/capacitorTransport'),
-            ]);
-            configureYouTubeEvaluator(evaluatePlayerScript);
-            return { data: await resolveYouTubeStreams(id, { fetch: capacitorFetch, signal: nativeSignal }), path: 'Server JS' };
-          })());
-        }
-        if (signedForegroundResolverConfigured) {
-          candidates.push((async () => {
-            const { resolveWithLiveBundle } = await import('./liveResolver');
-            const data = await resolveWithLiveBundle(id, nativeSignal);
-            if (!data) throw new Error('No live resolver result');
-            return { data, path: 'signed live bundle' };
-          })());
-        }
-        return Promise.any(candidates);
-      });
+      const data = await runtime.resolveYouTube(id, signal);
       signal?.throwIfAborted();
       const now = Date.now();
       const validUntil = computeStreamValidUntil(data.adaptiveFormats, now);
       if (validUntil <= now) throw new Error('Expired audio formats');
       streamCache.set(id, { data, timestamp: now, validUntil });
-      console.info(`Android resolver succeeded: ${path}`);
       return data;
     } catch (error) {
       signal?.throwIfAborted();

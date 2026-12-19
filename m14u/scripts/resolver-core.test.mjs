@@ -293,7 +293,7 @@ test('getStreamData computes expiry across playable audio only and reports foreg
       enforce: 'pre',
       resolveId(source) {
         if (source.endsWith('/src/lib/utils/platform')) return '\0stub-platform';
-        if (source === './resolver/core' || source.endsWith('/src/lib/modules/resolver/core')) return '\0stub-core';
+        if (source === './core' || source.endsWith('/src/lib/modules/resolver/core')) return '\0stub-core';
       },
       load(id) {
         if (id === '\0stub-platform') return 'export const isNative = () => true; export const isAndroid = () => true;';
@@ -311,7 +311,10 @@ test('getStreamData computes expiry across playable audio only and reports foreg
     throw new Error('Unexpected Invidious fetch');
   });
 
-  const { default: getStreamData, computeStreamValidUntil } = await server.ssrLoadModule('/web/src/lib/modules/getStreamData.ts');
+  const { default: getStreamData, computeStreamValidUntil, configureStreamRuntime } = await server.ssrLoadModule('/web/src/lib/modules/getStreamData.ts');
+
+  const { resolveAndroidForeground } = await server.ssrLoadModule('/web/src/lib/modules/resolver/androidForeground.ts');
+  configureStreamRuntime({ resolveYouTube: resolveAndroidForeground });
 
   const now = 1_700_000_000_000;
   const futureExpire = Math.floor((now + 3_600_000) / 1000);
@@ -353,7 +356,11 @@ test('getStreamData computes expiry across playable audio only and reports foreg
     },
   });
   t.after(() => disabledServer.close());
-  const { default: resolveWithoutForeground } = await disabledServer.ssrLoadModule('/web/src/lib/modules/getStreamData.ts');
+  const { default: resolveWithoutForeground, configureStreamRuntime: configureDisabledRuntime } =
+    await disabledServer.ssrLoadModule('/web/src/lib/modules/getStreamData.ts');
+  const { resolveAndroidForeground: disabledForeground } =
+    await disabledServer.ssrLoadModule('/web/src/lib/modules/resolver/androidForeground.ts');
+  configureDisabledRuntime({ resolveYouTube: disabledForeground });
   for (const prefetch of [false, true]) {
     assert.deepEqual(await resolveWithoutForeground('pIWaVJPl0-c', prefetch), {
       error: prefetch ? 'Prefetch failed' : 'Playback unavailable',

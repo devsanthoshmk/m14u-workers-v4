@@ -43,7 +43,7 @@ The first recording link implementation uses the existing versioned library snap
 
 Learn a link after the alternate successfully plays through the existing policy and only while the owning playback attempt is current. Use a fresh verified link on the next eligible failure, and resume candidate search when the link expires or fails the matcher. When the mapped alternate reports a native error, check its song details through the same JioSaavn adapter. A typed `not-found` removes the exact stored verification, preserving a concurrent replacement. Transient errors leave the link eligible for future revalidation. Store link updates atomically. Older library data opens with an empty link set, preserving original references and occurrences. Store stable references, evidence, and verification state. Stream URLs and outage state belong to runtime playback.
 
-Changes to player or native-service ownership require the review described in the [platform proposal](PLATFORM-BOUNDARY-PLAN.md).
+Review changes to player or native-service ownership against the [implemented platform boundaries](PLATFORM-BOUNDARY-PLAN.md#implemented-boundaries).
 
 ## Implementation order
 
