@@ -15,7 +15,7 @@ This document records **only** empirically verified JioSaavn `api.php` and CDN b
 
 | `__call` Operation | `ctx` | Verified Parameters & Payload Notes | `Cookie: L=` Behavior |
 | --- | --- | --- | --- |
-| `search.getResults` | `web6dot0` | `q` (query), `p` (pages 0 and 1 both return the first page), `n` (page size) | — |
+| `search.getResults` | `web6dot0` | `q` (query), `p` (pages `0` and `1` both return the first page, though `p=0` makes upstream emit a negative `start = (0 - 1) * n + 1`, so search routes send `p >= 1`), `n` (page size) | Accepts `Cookie: L=` forwarded from `language`/`languages` |
 | `song.getDetails` | `web6dot0` | `pids` (song ID or CSV song IDs); absent 8-char IDs return `{ modules: { ... } }` without `songs[]` | — |
 | `autocomplete.get` | `web6dot0` | `query` | **Ignores** `Cookie: L=` |
 | `webradio.createEntityStation` | `android` | Creates station for queue/entity seed (`entity_type=queue`, JSON-array `entity_id`); returns `stationid` (`ctx=android` verified; no `Cookie: L=` proof) | Unverified (`ctx=android` without `L` cookie proof) |
@@ -65,6 +65,8 @@ This document records **only** empirically verified JioSaavn `api.php` and CDN b
 - **Ciphertext decryption (`encrypted_media_url`):**
   - Upstream song records provide `more_info.encrypted_media_url` as Base64-encoded ciphertext encrypted with **DES-ECB**, 8-byte UTF-8 key `38346591`, and PKCS#7 padding.
   - **Node 22 / OpenSSL 3 note:** OpenSSL 3 in Node 22 rejects `des-ecb` in the default cipher provider, so decryption requires a pure-JS DES-ECB implementation (see [`../core/des.mjs`](../core/des.mjs)).
+- **Bitrate candidate selection (`more_info['320kbps']` and `160kbps`):**
+  - Live `song.getDetails` responses frequently report `more_info['320kbps']: 'true'` while omitting `more_info['160kbps']` even when `_160.mp4` exists on `aac.saavncdn.com`. [`../core/des.mjs`](../core/des.mjs) emits the `160kbps` candidate whenever either `160kbps` or `320kbps` is truthy and relies on CDN probing (`404` or `410` skips to the next candidate on omitted-quality playback and returns `502` when `?quality=160` is requested explicitly).
 - **CDN range & validator behavior (`aac.saavncdn.com`):**
   - Local Wrangler workerd returned `302` for both `GET` and `HEAD /api/jiosaavn/audio/:id`. A request to the returned CDN URL with `Range: bytes=0-1` returned two `audio/mp4` bytes with status `206`. The shared probe uses Fetch's `redirect: 'manual'` and validates the response before returning a redirect.
   - `HEAD` requests to `aac.saavncdn.com` return HTTP `200`.

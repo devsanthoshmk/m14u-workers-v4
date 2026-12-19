@@ -122,8 +122,8 @@ test('relays 206 range, If-Range ETag match/mismatch, 416, HEAD, truncated strea
       assert.equal(headers['accept-encoding'], 'identity');
       assert.equal(headers.cookie, undefined);
 
-      if (String(url).endsWith('_320.mp4') && headers.range === 'bytes=0-1') {
-        return new Response('missing 320', { status: 404 });
+      if ((String(url).endsWith('_320.mp4') || String(url).endsWith('_160.mp4')) && headers.range === 'bytes=0-1') {
+        return new Response('missing high bitrate', { status: 404 });
       }
       if (String(url).endsWith('_96.mp4') && headers.range === 'bytes=0-1') {
         return new Response(new Uint8Array([9, 8]), {
@@ -232,7 +232,7 @@ test('relays 206 range, If-Range ETag match/mismatch, 416, HEAD, truncated strea
   assert.equal((await request.raw('/api/audio/./track-01')).status, 400);
   assert.equal((await request('/api/audio/%20track-01%20')).status, 400);
 
-  // Candidate fallback (_320 404 -> _96 206) before sending headers
+  // Candidate fallback (_320 404 -> _160 404 -> _96 206) before sending headers
   const fallbackRes = await request('/api/audio/track-01', { headers: { range: 'bytes=0-1' } });
   assert.equal(fallbackRes.status, 206);
   assert.equal(fallbackRes.headers.get('x-audio-quality'), '96kbps');
@@ -245,6 +245,8 @@ test('relays 206 range, If-Range ETag match/mismatch, 416, HEAD, truncated strea
   assert.equal((await pinned.arrayBuffer()).byteLength, 2);
   const missing = await request('/api/audio/track-01?quality=320', { headers: { range: 'bytes=0-1' } });
   assert.equal(missing.status, 502);
+  const missing160 = await request('/api/audio/track-01?quality=160', { headers: { range: 'bytes=0-1' } });
+  assert.equal(missing160.status, 502);
   assert.equal((await request('/api/audio/track-01?quality=bogus')).status, 400);
 
   // Matching If-Range strong ETag returns 206

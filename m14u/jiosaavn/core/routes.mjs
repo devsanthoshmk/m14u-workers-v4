@@ -704,11 +704,23 @@ export function createRouter({
         );
       }
 
+      let languages = [];
+      try {
+        languages = parseLanguageCsv(searchParams);
+      } catch (error) {
+        return jsonResponse(400, { success: false, message: error.message }, { method: upperMethod, originProfile });
+      }
+
       // Search upstream caps rows at 40; use that same window for offsets.
       const limit = searchParams.get('pagination') === 'gateway-v1' ? Math.min(requestedLimit, 40) : requestedLimit;
       const normalizedFormat = searchParams.get('format') === 'normalized';
       try {
-        const { data } = await client.call('search.getResults', { q: query, p: page, n: limit }, { signal });
+        // Upstream computes start = (p - 1) * n + 1, so p=0 yields negative start values.
+        const { data } = await client.call(
+          'search.getResults',
+          { q: query, p: Math.max(1, page), n: limit },
+          { signal, languages },
+        );
         if (!isPlainObject(data) || !isEntityList(data.results)) {
           return jsonResponse(
             502,
@@ -1549,6 +1561,13 @@ export function createRouter({
         return jsonResponse(400, { success: false, message: 'Invalid search parameters' }, { method: upperMethod, originProfile });
       }
 
+      let languages = [];
+      try {
+        languages = parseLanguageCsv(searchParams);
+      } catch (error) {
+        return jsonResponse(400, { success: false, message: error.message }, { method: upperMethod, originProfile });
+      }
+
       const limit = searchParams.get('pagination') === 'gateway-v1' ? Math.min(requestedLimit, 40) : requestedLimit;
       const opMap = {
         '/api/search/albums': ['search.getAlbumResults', normalizeSearchAlbums],
@@ -1557,7 +1576,11 @@ export function createRouter({
       };
       const [operation, normalizer] = opMap[rawPath];
       try {
-        const { data } = await client.call(operation, { q: query, p: page, n: limit }, { signal });
+        const { data } = await client.call(
+          operation,
+          { q: query, p: Math.max(1, page), n: limit },
+          { signal, languages },
+        );
         if (!isPlainObject(data) || !isEntityList(data.results)) {
           throw new UpstreamError('INVALID_PAYLOAD', 'Unexpected search results payload shape');
         }

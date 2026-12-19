@@ -289,7 +289,8 @@ export function selectAudioCandidates(song) {
       if (isTruthyFlag(song?.more_info?.['320kbps'])) {
         pushValid('320kbps', rewriteUnsigned96Url(parsed, '_320'));
       }
-      if (isTruthyFlag(song?.more_info?.['160kbps'])) {
+      // Live song.getDetails omits more_info['160kbps'] on 320kbps tracks even when _160.mp4 exists on CDN.
+      if (isTruthyFlag(song?.more_info?.['160kbps']) || isTruthyFlag(song?.more_info?.['320kbps'])) {
         pushValid('160kbps', rewriteUnsigned96Url(parsed, '_160'));
       }
       pushValid('96kbps', parsed.href);

@@ -222,7 +222,7 @@ test('resolves /api/audio/:id with strict path/ID reconciliation, probe validati
     }
     assert.equal(init.headers.range, 'bytes=0-0');
     assert.equal(init.redirect, 'manual');
-    if (href.endsWith('_320.mp4')) {
+    if (href.endsWith('_320.mp4') || href.endsWith('_160.mp4')) {
       return new Response('missing', { status: 404 });
     }
     if (href.endsWith('_96.mp4')) {
@@ -255,7 +255,7 @@ test('resolves /api/audio/:id with strict path/ID reconciliation, probe validati
   );
   assert.equal(fetchMock.mock.callCount(), 0);
 
-  // Framework query param without explicit ?id= in req.url succeeds and falls back _320 (404) -> _96 (206) -> 302
+  // Framework query param without explicit ?id= in req.url succeeds and falls back _320 (404) -> _160 (404) -> _96 (206) -> 302
   const redirectRes = await invoke(audioHandler, {
     query: { id: 'A6Sj39O_' },
     url: '/api/audio/A6Sj39O_',
@@ -274,7 +274,9 @@ test('resolves /api/audio/:id with strict path/ID reconciliation, probe validati
   assert.equal(pinned.status, 302);
   assert.equal(pinned.headers['x-audio-quality'], '96kbps');
   assert.equal((await invoke(audioHandler, { url: '/api/audio/A6Sj39O_?quality=320' })).status, 502);
-  assert.equal((await invoke(audioHandler, { url: '/api/audio/A6Sj39O_?quality=160' })).status, 404);
+  assert.equal((await invoke(audioHandler, { url: '/api/audio/A6Sj39O_?quality=160' })).status, 502);
+  assert.equal((await invoke(audioHandler, { url: '/api/audio/mapped_id?quality=160' })).status, 404);
+  assert.equal((await invoke(audioHandler, { url: '/api/audio/mapped_id?quality=320' })).status, 404);
   const callsBeforeInvalidQuality = fetchMock.mock.callCount();
   for (const query of ['quality=', 'quality=128', 'quality=96&quality=320']) {
     assert.equal((await invoke(audioHandler, { url: `/api/audio/A6Sj39O_?${query}` })).status, 400);
@@ -292,6 +294,28 @@ test('resolves /api/audio/:id with strict path/ID reconciliation, probe validati
   });
   assert.equal(headRes.status, 302);
   assert.equal(headRes.bodyText, '');
+
+  // ?quality=160 succeeds via _160.mp4 when song.getDetails sets 320kbps without 160kbps
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const href = String(url);
+    if (href.startsWith('https://www.jiosaavn.com/api.php')) {
+      return Response.json({
+        songs: [{ id: 'A6Sj39O_', more_info: { '320kbps': 'true', encrypted_media_url: SAMPLE_ENCRYPTED } }],
+      });
+    }
+    assert.ok(href.endsWith('_160.mp4'), `Expected _160.mp4 probe, got ${href}`);
+    return new Response(new Uint8Array([1]), {
+      status: 206,
+      headers: { 'content-type': 'audio/mp4', 'content-range': 'bytes 0-0/100' },
+    });
+  });
+  const quality160Res = await invoke(audioHandler, { url: '/api/audio/A6Sj39O_?quality=160' });
+  assert.equal(quality160Res.status, 302);
+  assert.equal(quality160Res.headers['x-audio-quality'], '160kbps');
+  assert.equal(
+    quality160Res.headers.location,
+    'https://aac.saavncdn.com/492/dd1ec018cd423c146070a80942d37257_160.mp4',
+  );
 
   // Reject 206 image/png with no Content-Range and never fall back on 403 or transport errors
   let probeUrls = [];

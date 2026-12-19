@@ -21,6 +21,9 @@ import {
   isValidBrowseModulePayload,
   isValidTrendingPayload,
   normalizeLegacyVercelSearchSongs,
+  normalizeSearchAlbums,
+  normalizeSearchArtists,
+  normalizeSearchPlaylists,
   normalizeSearchSongs,
   normalizeTrendingResponse,
 } from '../core/normalize.mjs';
@@ -109,6 +112,26 @@ test('preserves 320 -> 160 -> 96 candidate order and never rewrites signed or no
   assert.equal(
     candidates[0].url,
     'https://aac.saavncdn.com/492/dd1ec018cd423c146070a80942d37257_320.mp4',
+  );
+
+  // Live song.getDetails omits 160kbps on 320kbps tracks while _160.mp4 exists on CDN
+  const inferred160 = selectAudioCandidates({
+    more_info: {
+      '320kbps': 'true',
+      encrypted_media_url: SAMPLE_ENCRYPTED,
+    },
+  });
+  assert.deepEqual(
+    inferred160.map((c) => c.quality),
+    ['320kbps', '160kbps', '96kbps'],
+  );
+  assert.equal(
+    inferred160[1].url,
+    'https://aac.saavncdn.com/492/dd1ec018cd423c146070a80942d37257_160.mp4',
+  );
+  assert.deepEqual(
+    selectAudioCandidates({ more_info: { encrypted_media_url: SAMPLE_ENCRYPTED } }).map((c) => c.quality),
+    ['96kbps'],
   );
 
   // Build download links for unsigned _96.mp4
@@ -1153,4 +1176,69 @@ test('oversized typed search requests use one supported 40-row pagination window
     assert.equal(requests.at(-1).n, '100');
     assert.equal(requests.at(-1).p, '2');
   }
+});
+
+test('search endpoints send p >= 1, clamp negative start, and forward validated language cookies', async () => {
+  const seenCalls = [];
+  const songRow = { id: 's1', type: 'song', title: 'Song' };
+  const router = createRouter({
+    originProfile: 'cloudflare',
+    capabilities: WORKER_CAPABILITIES,
+    fetch: async (url, init) => {
+      const params = new URL(url).searchParams;
+      const op = params.get('__call');
+      seenCalls.push({
+        op,
+        p: params.get('p'),
+        n: params.get('n'),
+        cookie: init.headers?.cookie ?? null,
+      });
+      return jsonResponse({
+        total: '25',
+        start: '-19',
+        results: [songRow],
+      });
+    },
+  });
+
+  for (const kind of ['songs', 'albums', 'artists', 'playlists']) {
+    // Omitted page -> upstream p=1, meta.pagination.page=0, clamped non-negative start
+    const omitted = await router.handle({ url: `/api/search/${kind}?query=arijit&format=normalized` });
+    assert.equal(omitted.status, 200);
+    const omittedBody = JSON.parse(omitted.body);
+    assert.equal(seenCalls.at(-1).p, '1');
+    assert.equal(seenCalls.at(-1).cookie, null);
+    assert.equal(omittedBody.meta.pagination.page, 0);
+    assert.equal(omittedBody.meta.pagination.nextPage, 2);
+    assert.equal(omittedBody.data.start, 0);
+
+    // Explicit page=0 -> upstream p=1, meta.pagination.page=0
+    const zero = await router.handle({ url: `/api/search/${kind}?query=arijit&page=0` });
+    assert.equal(zero.status, 200);
+    const zeroBody = JSON.parse(zero.body);
+    assert.equal(seenCalls.at(-1).p, '1');
+    assert.equal(zeroBody.meta.pagination.page, 0);
+    assert.equal(zeroBody.data.start, 0);
+
+    // Language CSV forwarding via `languages` and `language`
+    const withLangs = await router.handle({
+      url: `/api/search/${kind}?query=arijit&languages=Tamil,hindi&page=2&format=normalized`,
+    });
+    assert.equal(withLangs.status, 200);
+    assert.equal(seenCalls.at(-1).p, '2');
+    assert.equal(seenCalls.at(-1).cookie, 'L=tamil%2Chindi');
+
+    // Invalid language parameters reject 400 before contacting upstream
+    const callsBeforeInvalid = seenCalls.length;
+    for (const bad of ['languages=klingon', 'language=hindi&languages=tamil', 'languages=']) {
+      assert.equal((await router.handle({ url: `/api/search/${kind}?query=arijit&${bad}` })).status, 400);
+    }
+    assert.equal(seenCalls.length, callsBeforeInvalid);
+  }
+
+  // Normalizers never emit negative start even when preserveTotals is enabled
+  assert.equal(normalizeSearchSongs({ total: '5', start: '-19', results: [] }, 10, { preserveTotals: true }).start, 0);
+  assert.equal(normalizeSearchAlbums({ total: 5, start: -9, results: [] }, 10).start, 0);
+  assert.equal(normalizeSearchArtists({ total: '5', start: '-9', results: [] }, 10, { preserveTotals: true }).start, 0);
+  assert.equal(normalizeSearchPlaylists({ total: 5, start: -1, results: [] }, 10).start, 0);
 });

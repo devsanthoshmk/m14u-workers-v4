@@ -342,6 +342,12 @@ export function normalizeLegacyVercelSearchSongs(payload, limit) {
   return { results };
 }
 
+function normalizeSearchStart(rawStart, preserveTotals = false) {
+  const num = Number(rawStart || 0);
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return preserveTotals && rawStart !== undefined ? rawStart : num;
+}
+
 export function normalizeSearchSongs(payload, limit, { decode = false, preserveTotals = false } = {}) {
   const results = Array.isArray(payload?.results)
     ? payload.results
@@ -351,7 +357,7 @@ export function normalizeSearchSongs(payload, limit, { decode = false, preserveT
     : [];
   return {
     total: preserveTotals ? payload?.total : Number(payload?.total || 0),
-    start: preserveTotals ? payload?.start : Number(payload?.start || 0),
+    start: normalizeSearchStart(payload?.start, preserveTotals),
     results,
   };
 }
@@ -378,7 +384,7 @@ export function normalizeSearchAlbums(
     : [];
   return {
     total: Number(payload?.total || 0),
-    start: Number(payload?.start || 0),
+    start: normalizeSearchStart(payload?.start),
     results,
   };
 }
@@ -389,7 +395,7 @@ export function normalizeSearchArtists(payload, limit, { decode = false, preserv
     : [];
   return {
     total: preserveTotals && payload?.total !== undefined ? payload.total : Number(payload?.total || 0),
-    start: preserveTotals && payload?.start !== undefined ? payload.start : Number(payload?.start || 0),
+    start: normalizeSearchStart(payload?.start, preserveTotals),
     results,
   };
 }
@@ -409,7 +415,7 @@ export function normalizeSearchPlaylists(payload, limit, { decode = false, trimL
     : [];
   return {
     total: Number(payload?.total || 0),
-    start: Number(payload?.start || 0),
+    start: normalizeSearchStart(payload?.start),
     results,
   };
 }
