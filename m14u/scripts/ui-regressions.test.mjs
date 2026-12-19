@@ -70,7 +70,12 @@ test('multi-language ranking applies equal bounded ranking with no cap and prese
 });
 const server = await createServer({
     configFile: false,
-    define: { 'import.meta.env.VITE_JIOSAAVN_API_URL': JSON.stringify('https://saavn.example.test') },
+    define: {
+        'import.meta.env.VITE_JIOSAAVN_API_URL': JSON.stringify('https://saavn.example.test'),
+        'import.meta.env.VITE_YOUTUBE_JS_RESOLVER': JSON.stringify('false'),
+        'import.meta.env.VITE_RESOLVER_MANIFEST_URL': JSON.stringify(''),
+        'import.meta.env.VITE_RESOLVER_PUBLIC_KEY': JSON.stringify(''),
+    },
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, watch: null, ws: false },
     resolve: { alias: { '@': fileURLToPath(new URL('../web/src', import.meta.url)) } },
@@ -1368,6 +1373,87 @@ test('web JioSaavn playback fails over from Vercel through Cloudflare to Render 
     const nativeErrHtml = renderToStaticMarkup(createElement(PlaybackError));
     assert.match(nativeErrHtml, /playing hard to extract/);
     assert.doesNotMatch(nativeErrHtml, />Why\?</);
+});
+
+test('Android APK update notice handles missing and outdated versions and remembers dismissal', async (t) => {
+    const { AndroidAppUpdateNotice } = await server.ssrLoadModule('/web/src/components/layout/AndroidAppUpdateNotice.tsx');
+    const { CatalogDialog } = await server.ssrLoadModule('/web/src/components/layout/CatalogDialog.tsx');
+    const { useAndroidAppUpdateStore } = await server.ssrLoadModule('/web/src/stores/androidAppUpdateStore.ts');
+    const { DEFAULT_V2_CAPABILITIES } = await server.ssrLoadModule('/web/src/lib/utils/platform.ts');
+    const previousWindow = globalThis.window;
+    const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    const previousDialog = useCatalogStore.getState().dialog;
+    const storage = new Map();
+    globalThis.window = {};
+    Object.defineProperty(globalThis, 'sessionStorage', {
+        configurable: true,
+        value: { setItem: (key, value) => storage.set(key, value) },
+    });
+    t.after(() => {
+        globalThis.window = previousWindow;
+        if (previousStorage) Object.defineProperty(globalThis, 'sessionStorage', previousStorage);
+        else delete globalThis.sessionStorage;
+        useAndroidAppUpdateStore.setState({ dismissed: false });
+        useCatalogStore.setState({ dialog: previousDialog });
+    });
+
+    let native = false;
+    t.mock.method(Capacitor, 'isNativePlatform', () => native);
+    t.mock.method(Capacitor, 'getPlatform', () => native ? 'android' : 'web');
+    const originalSubscribe = React.useSyncExternalStore;
+    t.mock.method(React, 'useSyncExternalStore', (sub, snapshot) => originalSubscribe(sub, snapshot, snapshot));
+
+    const current = { ...DEFAULT_V2_CAPABILITIES, versionCode: 7, versionName: '1.4.0' };
+    const old = { ...DEFAULT_V2_CAPABILITIES, versionCode: 6 };
+    const notice = capabilities => renderToStaticMarkup(createElement(AndroidAppUpdateNotice, { capabilities }));
+    const assertLinks = html => {
+        assert.match(html, /href="https:\/\/apps\.obtainium\.imranr\.dev\/redirect\?r=obtainium:\/\/add\/https:\/\/github\.com\/devsanthoshmk\/m14u-workers-v4" target="_blank" rel="noopener noreferrer"/);
+        assert.match(html, /href="https:\/\/github\.com\/devsanthoshmk\/m14u-workers-v4\/releases\/latest\/download\/m14u\.apk" target="_blank" rel="noopener noreferrer"/);
+    };
+
+    assert.equal(notice(old), '');
+    native = true;
+    assert.equal(notice(null), '');
+    assert.equal(notice(current), '');
+    assertLinks(notice(DEFAULT_V2_CAPABILITIES));
+    assertLinks(notice(old));
+    assert.match(notice(old), /aria-label="Dismiss Android app update"/);
+
+    registerConsoleAPI();
+    window.m14u.androidUpdate.dismiss();
+    assert.equal(notice(old), '');
+    assert.equal(storage.get('m14u-android-update-dismissed-7'), '1');
+
+    useCatalogStore.setState({ dialog: 'settings' });
+    const settings = renderToStaticMarkup(createElement(CatalogDialog, { androidCapabilities: current }));
+    assert.match(settings, /Android App Updates/);
+    assert.match(settings, /Installed version: 1\.4\.0 \(build 7\)/);
+    assertLinks(settings);
+});
+
+test('Android Settings reports unavailable YouTube and the current JioSaavn fallback setting', async (t) => {
+    const { CatalogDialog } = await server.ssrLoadModule('/web/src/components/layout/CatalogDialog.tsx');
+    const { DEFAULT_V2_CAPABILITIES } = await server.ssrLoadModule('/web/src/lib/utils/platform.ts');
+    const { useSaavnFallbackStore } = await server.ssrLoadModule('/web/src/services/jiosaavn/saavnFallback.ts');
+    const previousDialog = useCatalogStore.getState().dialog;
+    const enabled = useSaavnFallbackStore.getState().enabled;
+    t.after(() => {
+        useCatalogStore.setState({ dialog: previousDialog });
+        useSaavnFallbackStore.setState({ enabled });
+    });
+
+    t.mock.method(Capacitor, 'isNativePlatform', () => true);
+    t.mock.method(Capacitor, 'getPlatform', () => 'android');
+    const originalSubscribe = React.useSyncExternalStore;
+    t.mock.method(React, 'useSyncExternalStore', (sub, snapshot) => originalSubscribe(sub, snapshot, snapshot));
+    useCatalogStore.setState({ dialog: 'settings' });
+    const settings = androidCapabilities => renderToStaticMarkup(createElement(CatalogDialog, { androidCapabilities }));
+
+    useSaavnFallbackStore.setState({ enabled: false });
+    assert.match(settings(DEFAULT_V2_CAPABILITIES), /YouTube resolver unavailable\.<\/span>/);
+    useSaavnFallbackStore.setState({ enabled: true });
+    assert.match(settings(DEFAULT_V2_CAPABILITIES), /YouTube resolver unavailable\. JioSaavn fallback is enabled\./);
+    assert.match(settings({ ...DEFAULT_V2_CAPABILITIES, nativeYouTube: true }), /Native signed resolver/);
 });
 
 test('browser audio compatibility check warns on incompatible web browsers, blocks unplayable formats cleanly, and never misclassifies other errors', async (t) => {

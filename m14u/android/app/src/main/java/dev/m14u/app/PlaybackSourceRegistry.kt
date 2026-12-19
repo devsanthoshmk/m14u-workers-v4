@@ -377,7 +377,6 @@ internal class PlaybackSourceRegistry(
     companion object {
         const val RESOLVE_SCHEME = "m14u-resolve"
         const val RESOLVE_AUTHORITY = "track"
-        const val LEGACY_TRACK_SCHEME = "m14u-track"
         const val DEFAULT_MAX_ENTRIES = 256
         const val DEFAULT_MAX_QUEUE_ITEMS = 1000
         const val DEFAULT_MAX_BATCH_SIZE = 128

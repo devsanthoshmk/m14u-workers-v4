@@ -72,6 +72,7 @@ web/src/lib/testing/
 - **Home commands** share lane, detail, cover, and playback services with the Home hook. The mounted detail sheet owns its selection, focus, and page loading state. The console returns data for independent scripts.
 - **Theme commands** use the same store actions as the topbar and Settings and use the store's resolver for system mode.
 - **Queue commands use zero-based integer indices.** `queue.remove(index)` translates the index to a store `queueId`.
+- `androidUpdate.dismiss()` calls the same session-scoped store action as the Android APK notice.
 - **`fallback.*` wraps `useSaavnFallbackStore.getState()`.** `fallback.status()` projects store fields synchronously (`recentFailureCount` from `recentFailures.length`); `fallback.setEnabled(enabled)` validates a strict boolean before updating persisted opt-out state via `act()`; `fallback.retryYouTube()` awaits the recovery probe inside `actAsync()` and returns `false` on non-native web builds or when fallback is disabled.
 - **Logging must be explicitly enabled** with `m14u.log.enable()`. While disabled, entries aren't buffered, but errors still update `lastError()` and notify `onError()` listeners. The function returned by `onError()` unsubscribes that registration. Use `log.clear()` to clear the buffer and `clearErrors()` to reset `lastError()`.
 - **`assert.*` throws on failure.** In console scripts, wrap in try/catch or let the error propagate to stop the script.

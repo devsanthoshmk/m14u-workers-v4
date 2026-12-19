@@ -4,10 +4,17 @@ import { isNative } from '@/lib/utils/platform';
 import { catalogApi } from '@/services/catalog/apiClient';
 import { isJioSaavnTrack, jioSaavnAudioUrl, jioSaavnFallbackAudioUrl, jioSaavnWorkerAudioUrl } from '@/services/jiosaavn/jiosaavn';
 import { useSaavnFallbackStore } from '@/services/jiosaavn/saavnFallback';
+import { bundledForegroundResolverEnabled, signedForegroundResolverConfigured } from './resolver/foregroundConfig';
 import { anyAbortSignal, timeoutAbortSignal } from './resolver/abortSignal';
 
 const streamCache = new Map<string, { data: StreamData; timestamp: number; validUntil?: number }>();
 const CACHE_TTL = 5 * 60 * 1000;
+
+class ForegroundResolverUnavailableError extends Error {
+  constructor() {
+    super('YouTube resolution is unavailable because no foreground resolver is enabled.');
+  }
+}
 
 export function computeStreamValidUntil(formats: AudioStream[], now: number = Date.now()): number {
   const playable = formats.filter(
@@ -106,9 +113,12 @@ export default async function getStreamData(
 
   if (isNative() && /^[A-Za-z0-9_-]{11}$/.test(id)) {
     try {
+      if (!bundledForegroundResolverEnabled && !signedForegroundResolverConfigured) {
+        throw new ForegroundResolverUnavailableError();
+      }
       const { data, path } = await withDeadline(6500, signal, async nativeSignal => {
         const candidates: Promise<{ data: StreamData; path: string }>[] = [];
-        if (import.meta.env.VITE_YOUTUBE_JS_RESOLVER !== 'false') {
+        if (bundledForegroundResolverEnabled) {
           candidates.push((async () => {
             const [{ resolveYouTubeStreams, configureYouTubeEvaluator }, { capacitorFetch, evaluatePlayerScript }] = await Promise.all([
               import('./resolver/core'), import('./resolver/capacitorTransport'),
@@ -117,7 +127,7 @@ export default async function getStreamData(
             return { data: await resolveYouTubeStreams(id, { fetch: capacitorFetch, signal: nativeSignal }), path: 'Server JS' };
           })());
         }
-        if (import.meta.env.VITE_RESOLVER_MANIFEST_URL && import.meta.env.VITE_RESOLVER_PUBLIC_KEY) {
+        if (signedForegroundResolverConfigured) {
           candidates.push((async () => {
             const { resolveWithLiveBundle } = await import('./liveResolver');
             const data = await resolveWithLiveBundle(id, nativeSignal);
@@ -139,21 +149,8 @@ export default async function getStreamData(
       if (prefetch) {
         return { error: 'Prefetch failed', message: error instanceof Error ? error.message : 'Android JS resolver unavailable' };
       }
-      console.warn('Android JS resolver unavailable, falling back to NewPipe');
-    }
-    try {
-      const { default: StreamExtractor } = await import('@/plugins/StreamExtractor');
-      const data = await withDeadline(6500, signal, () => StreamExtractor.getStreamData({ videoId: id }));
-      signal?.throwIfAborted();
-      if (!data.adaptiveFormats?.some(stream => stream.type.startsWith('audio/') && stream.url)) {
-        throw new Error('Native extractor returned no audio streams');
-      }
-      streamCache.set(id, { data, timestamp: Date.now() });
-      console.info('Android resolver succeeded: NewPipe');
-      return data;
-    } catch {
-      signal?.throwIfAborted();
-      return { error: 'Playback unavailable', message: 'Android could not resolve this YouTube track' };
+      return { error: 'Playback unavailable', message: error instanceof ForegroundResolverUnavailableError
+        ? error.message : 'Android could not resolve this YouTube track' };
     }
   }
 

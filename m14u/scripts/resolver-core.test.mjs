@@ -255,7 +255,7 @@ test('anyAbortSignal and timeoutAbortSignal work without AbortSignal.any / Abort
   }
 });
 
-test('getStreamData computes expiry across playable audio only and skips native fallbacks on prefetch', async t => {
+test('getStreamData computes expiry across playable audio only and reports foreground resolution failures without another extractor', async t => {
   const prevAudio = globalThis.Audio;
   const prevDocument = globalThis.document;
   const prevStorage = globalThis.localStorage;
@@ -282,9 +282,8 @@ test('getStreamData computes expiry across playable audio only and skips native 
     globalThis.localStorage = prevStorage;
   });
 
-  let streamExtractorCalls = 0;
   let fetchCalls = 0;
-  const server = await createServer({
+  const serverConfig = {
     configFile: false,
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, watch: null, ws: false },
@@ -294,30 +293,19 @@ test('getStreamData computes expiry across playable audio only and skips native 
       enforce: 'pre',
       resolveId(source) {
         if (source.endsWith('/src/lib/utils/platform')) return '\0stub-platform';
-        if (source.endsWith('/src/plugins/StreamExtractor')) return '\0stub-extractor';
         if (source === './resolver/core' || source.endsWith('/src/lib/modules/resolver/core')) return '\0stub-core';
       },
       load(id) {
         if (id === '\0stub-platform') return 'export const isNative = () => true; export const isAndroid = () => true;';
-        if (id === '\0stub-extractor') {
-          return `export default { getStreamData: (...args) => globalThis.__testStreamExtractor(...args) };`;
-        }
         if (id === '\0stub-core') {
           return 'export const configureYouTubeEvaluator = () => {}; export const resolveYouTubeStreams = async () => { throw new Error("Simulated JS failure"); };';
         }
       },
     }],
-  });
+  };
+  const server = await createServer(serverConfig);
   t.after(() => server.close());
 
-  globalThis.__testStreamExtractor = async () => {
-    streamExtractorCalls++;
-    return {
-      title: 'NewPipe Fallback',
-      adaptiveFormats: [{ url: 'https://r1.googlevideo.com/np?itag=140', type: 'audio/mp4', bitrate: '128000', encoding: 'aac' }],
-    };
-  };
-  t.after(() => { delete globalThis.__testStreamExtractor; });
   t.mock.method(globalThis, 'fetch', async () => {
     fetchCalls++;
     throw new Error('Unexpected Invidious fetch');
@@ -348,15 +336,29 @@ test('getStreamData computes expiry across playable audio only and skips native 
     /No playable audio streams/,
   );
 
-  // prefetch = true on native must fail fast after JS failure without calling NewPipe or Invidious.
   const prefetched = await getStreamData('pIWaVJPl0-c', true);
   assert.equal(prefetched.error, 'Prefetch failed');
-  assert.equal(streamExtractorCalls, 0);
   assert.equal(fetchCalls, 0);
 
-  // prefetch = false on native still falls back cleanly to StreamExtractor (NewPipe).
   const active = await getStreamData('pIWaVJPl0-c', false);
-  assert.equal(active.title, 'NewPipe Fallback');
-  assert.equal(streamExtractorCalls, 1);
+  assert.equal(active.error, 'Playback unavailable');
+  assert.equal(fetchCalls, 0);
+
+  const disabledServer = await createServer({
+    ...serverConfig,
+    define: {
+      'import.meta.env.VITE_YOUTUBE_JS_RESOLVER': JSON.stringify('false'),
+      'import.meta.env.VITE_RESOLVER_MANIFEST_URL': JSON.stringify(''),
+      'import.meta.env.VITE_RESOLVER_PUBLIC_KEY': JSON.stringify(''),
+    },
+  });
+  t.after(() => disabledServer.close());
+  const { default: resolveWithoutForeground } = await disabledServer.ssrLoadModule('/web/src/lib/modules/getStreamData.ts');
+  for (const prefetch of [false, true]) {
+    assert.deepEqual(await resolveWithoutForeground('pIWaVJPl0-c', prefetch), {
+      error: prefetch ? 'Prefetch failed' : 'Playback unavailable',
+      message: 'YouTube resolution is unavailable because no foreground resolver is enabled.',
+    });
+  }
   assert.equal(fetchCalls, 0);
 });

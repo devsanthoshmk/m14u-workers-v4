@@ -39,8 +39,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -136,10 +134,6 @@ class PlaybackService : MediaSessionService() {
             }
             return validated.trimEnd('/')
         }
-
-        internal fun isSaavnUnprimedSupported(): Boolean =
-            parseSaavnAudioOrigin(BuildConfig.JIOSAAVN_AUDIO_ORIGIN) != null ||
-                parseSaavnAudioOrigin(BuildConfig.JIOSAAVN_AUDIO_FALLBACK_ORIGIN) != null
 
         internal fun buildJioSaavnStreamUrl(origin: String, trackId: String): String? {
             val validatedOrigin = parseSaavnAudioOrigin(origin) ?: return null
@@ -445,17 +439,10 @@ class PlaybackService : MediaSessionService() {
             sessionTracker.clearOpen()
             upstream.clearAllRequestProperties()
             fallbackUpstream.clearAllRequestProperties()
-            val scheme = dataSpec.uri.scheme
-            if (scheme != PlaybackSourceRegistry.RESOLVE_SCHEME &&
-                scheme != PlaybackSourceRegistry.LEGACY_TRACK_SCHEME) {
-                currentUri = dataSpec.uri
-                return upstream.open(dataSpec)
-            }
-
-            if (scheme == PlaybackSourceRegistry.LEGACY_TRACK_SCHEME) {
-                val videoId = dataSpec.uri.lastPathSegment
-                    ?: throw TerminalPlaybackIOException("Missing track ID")
-                return resolveYouTubeAndOpen(dataSpec, videoId, queueId = null, generation = null)
+            if (dataSpec.uri.scheme != PlaybackSourceRegistry.RESOLVE_SCHEME ||
+                dataSpec.uri.authority != PlaybackSourceRegistry.RESOLVE_AUTHORITY ||
+                dataSpec.uri.pathSegments.size != 1) {
+                throw TerminalPlaybackIOException("Invalid playback resolver URI")
             }
 
             val queueId = dataSpec.uri.lastPathSegment
@@ -640,7 +627,7 @@ class PlaybackService : MediaSessionService() {
         private fun resolveYouTubeAndOpen(
             originalSpec: DataSpec,
             videoId: String,
-            queueId: String?,
+            queueId: String,
             generation: Long?,
         ): Long {
             if (!PlaybackSourceRegistry.YOUTUBE_ID_REGEX.matches(videoId)) {
@@ -666,15 +653,13 @@ class PlaybackService : MediaSessionService() {
                                 val length = upstream.open(spec)
                                 currentUri = upstream.uri ?: spec.uri
                                 repo.promote(primaryBundle.version)
-                                if (queueId != null) {
-                                    registry.cacheNativeResolvedSource(
-                                        queueId = queueId,
-                                        generation = generation,
-                                        resolverKey = ResolverKey("youtube", videoId),
-                                        url = primaryResult.url,
-                                    )
-                                    registry.resetRetryBudget(queueId, generation)
-                                }
+                                registry.cacheNativeResolvedSource(
+                                    queueId = queueId,
+                                    generation = generation,
+                                    resolverKey = ResolverKey("youtube", videoId),
+                                    url = primaryResult.url,
+                                )
+                                registry.resetRetryBudget(queueId, generation)
                                 return length
                             } catch (e: IOException) {
                                 closeQuietly(upstream)
@@ -705,15 +690,13 @@ class PlaybackService : MediaSessionService() {
                                 val length = upstream.open(spec)
                                 currentUri = upstream.uri ?: spec.uri
                                 candidateFaultVersion?.let { repo.recordFailure(it, fallbackSucceeded = true) }
-                                if (queueId != null) {
-                                    registry.cacheNativeResolvedSource(
-                                        queueId = queueId,
-                                        generation = generation,
-                                        resolverKey = ResolverKey("youtube", videoId),
-                                        url = lkgResult.url,
-                                    )
-                                    registry.resetRetryBudget(queueId, generation)
-                                }
+                                registry.cacheNativeResolvedSource(
+                                    queueId = queueId,
+                                    generation = generation,
+                                    resolverKey = ResolverKey("youtube", videoId),
+                                    url = lkgResult.url,
+                                )
+                                registry.resetRetryBudget(queueId, generation)
                                 return length
                             } catch (e: IOException) {
                                 closeQuietly(upstream)
@@ -721,45 +704,6 @@ class PlaybackService : MediaSessionService() {
                             }
                         }
                     }
-                }
-            }
-
-            val fallbackUrl = try {
-                StreamExtractorPlugin.ensureInitialized()
-                StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
-                    .audioStreams
-                    .filter { it.isUrl && PlaybackSourceRegistry.validateHttpsUrl(it.content) != null }
-                    .maxByOrNull { it.averageBitrate }
-                    ?.content
-            } catch (e: Exception) {
-                lastError = e
-                null
-            }
-
-            if (fallbackUrl != null) {
-                try {
-                    val spec = buildResolvedSpec(originalSpec, fallbackUrl, emptyMap())
-                    val length = upstream.open(spec)
-                    currentUri = upstream.uri ?: spec.uri
-                    if (repo != null) {
-                        candidateFaultVersion?.let { repo.recordFailure(it, fallbackSucceeded = true) }
-                    }
-                    if (queueId != null) {
-                        registry.cacheNativeResolvedSource(
-                            queueId = queueId,
-                            generation = generation,
-                            resolverKey = ResolverKey("youtube", videoId),
-                            url = fallbackUrl,
-                        )
-                        registry.resetRetryBudget(queueId, generation)
-                    }
-                    return length
-                } catch (e: IOException) {
-                    closeQuietly(upstream)
-                    if (repo != null && candidateFaultVersion != null && !candidateNeedsFallbackConfirmation) {
-                        repo.recordFailure(candidateFaultVersion, fallbackSucceeded = false)
-                    }
-                    throw TerminalPlaybackIOException("Could not open fallback audio stream", e)
                 }
             }
 

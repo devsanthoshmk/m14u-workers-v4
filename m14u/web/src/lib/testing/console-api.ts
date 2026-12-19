@@ -10,6 +10,7 @@ import { wait } from './wait';
 import { assert } from './assert';
 import { highlight, highlightButton, clearHighlights } from './highlight';
 import { isNative } from '@/lib/utils/platform';
+import { useAndroidAppUpdateStore } from '@/stores/androidAppUpdateStore';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { useListeningPreferences } from '@/stores/listeningPreferences';
 import { normalizeMusicLanguage } from '@/lib/utils/musicLanguage';
@@ -535,6 +536,12 @@ const api = {
   },
 
   // --- Android Fallback ---
+  androidUpdate: {
+    dismiss() {
+      return act('androidUpdate.dismiss', () => useAndroidAppUpdateStore.getState().dismiss());
+    },
+  },
+
   fallback: {
     status() {
       const f = fallback();
@@ -606,6 +613,7 @@ const api = {
       'music.homeSongRef(track)', 'music.homeDetails(target, signal?)', 'music.homeCover(ref, signal?)', 'music.playTracks(tracks, index?)',
       'music.playlists()', 'music.saved()', 'music.setSaved(ref, saved)', 'music.openSavedDetail(target)', 'music.createPlaylist(name)',
       'music.importInto(id, source, context?)', 'music.editPlaylist(id, edit)',
+      'androidUpdate.dismiss()',
       'fallback.status()', 'fallback.retryYouTube()', 'fallback.setEnabled(enabled)', 'fallback.reset()',
       'theme(preference?)', 'toggleTheme()', 'diagnostics()', 'help()', 'version()',
     ];

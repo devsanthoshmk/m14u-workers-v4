@@ -2186,11 +2186,11 @@
               <dl class="lane-rows">
                 <div class="lane-row">
                   <dt>Owned files</dt>
-                  <dd><a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/MainActivity.java" href="../m14u/android/app/src/main/java/dev/m14u/app/MainActivity.java">MainActivity.java</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt">NativePlaybackPlugin.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackService.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/PlaybackService.kt">PlaybackService.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt">PlaybackSourceRegistry.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverEngine.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/ResolverEngine.kt">ResolverEngine.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt">ResolverBundleRepository.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt">StreamExtractorPlugin.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/AppUpdater.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/AppUpdater.kt">AppUpdater.kt</a></dd>
+                  <dd><a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/MainActivity.java" href="../m14u/android/app/src/main/java/dev/m14u/app/MainActivity.java">MainActivity.java</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/NativePlaybackPlugin.kt">NativePlaybackPlugin.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackService.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/PlaybackService.kt">PlaybackService.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt">PlaybackSourceRegistry.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverEngine.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/ResolverEngine.kt">ResolverEngine.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt">ResolverBundleRepository.kt</a>, <a class="code-link inline-code-link" data-repo-path="android/app/src/main/java/dev/m14u/app/AppUpdater.kt" href="../m14u/android/app/src/main/java/dev/m14u/app/AppUpdater.kt">AppUpdater.kt</a></dd>
                 </div>
                 <div class="lane-row">
                   <dt>Bundled assets</dt>
-                  <dd><a class="code-link inline-code-link" data-repo-path="public/offline.html" href="../m14u/public/offline.html">public/offline.html</a> (<code>file:///android_asset/public/offline.html</code>), NewPipe <code>v0.27.1</code>, Media3 <code>1.8.0</code>, <a class="code-link inline-code-link" data-repo-path="android/app/build.gradle" href="../m14u/android/app/build.gradle">BuildConfig</a> pins</dd>
+                  <dd><a class="code-link inline-code-link" data-repo-path="public/offline.html" href="../m14u/public/offline.html">public/offline.html</a> (<code>file:///android_asset/public/offline.html</code>), Media3 <code>1.8.0</code>, <a class="code-link inline-code-link" data-repo-path="android/app/build.gradle" href="../m14u/android/app/build.gradle">BuildConfig</a> pins</dd>
                 </div>
                 <div class="lane-row">
                   <dt>State authority</dt>
@@ -2360,7 +2360,7 @@
         {
           id: 'main-activity', x: 278, y: 82, w: 204, h: 66, ch: 'native', zone: 'col2',
           title: 'MainActivity & Client', sub: 'OfflineBridgeWebViewClient', tag: 'APK Java',
-          role: 'Registers StreamExtractor, NativePlayback, AppUpdater before super.onCreate. Enforces origin isolation and moveTaskToBack(true) on Back.',
+          role: 'Registers NativePlayback and AppUpdater before super.onCreate. Enforces origin isolation and moveTaskToBack(true) on Back.',
           runtime: 'Android Main UI Thread (APK)',
           files: ['android/app/src/main/java/dev/m14u/app/MainActivity.java', 'capacitor.config.ts'],
         },
@@ -2378,19 +2378,12 @@
           runtime: 'Native Kotlin Singleton (APK)',
           files: ['android/app/src/main/java/dev/m14u/app/PlaybackSourceRegistry.kt'],
         },
-        {
-          id: 'newpipe', x: 278, y: 374, w: 204, h: 64, ch: 'native', zone: 'col2',
-          title: 'StreamExtractor (NewPipe)', sub: 'NewPipeExtractor v0.27.1', tag: 'Transitional',
-          role: 'Transitional YouTube extractor fallback used both from foreground JS bridge and PlaybackService loader thread if headless v2 fails.',
-          runtime: 'Native Kotlin / OkHttpDownloader (APK)',
-          files: ['android/app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt', 'android/app/src/main/java/dev/m14u/app/DownloaderImpl.kt', 'src/plugins/StreamExtractor.ts'],
-        },
 
         // Col 3: Media3 Service & Headless Sandbox (x: 536, w: 216)
         {
           id: 'playback-service', x: 536, y: 82, w: 216, h: 66, ch: 'native', zone: 'col3',
           title: 'PlaybackService & Media3', sub: 'ExoPlayer + ResolvingSource', tag: 'Screen-Off OK',
-          role: 'Foreground service owning ExoPlayer, MediaSession, sleep timer, and loader-thread resolution (Registry -> JioSaavn origin -> Resolver v2 -> NewPipe -> proxy).',
+          role: 'Foreground service owning ExoPlayer, MediaSession, sleep timer, and loader-thread resolution from a primed source, JioSaavn audio origins, or the signed YouTube resolver.',
           runtime: 'Android MediaSessionService + Loader Thread',
           files: ['android/app/src/main/java/dev/m14u/app/PlaybackService.kt', 'android/app/src/main/java/dev/m14u/app/MediaArtworkLoader.kt'],
         },
@@ -2475,7 +2468,6 @@
         'js-sandbox->http-broker': [[644, 342], [644, 374]],
         'http-broker->yt-upstream': [[752, 406], [806, 406]],
         'playback-service->yt-upstream': [[752, 115], [782, 115], [782, 394], [806, 394]],
-        'playback-service->newpipe': [[536, 132], [516, 132], [516, 406], [482, 406]],
         'bundle-repo->pages-cdn': [[752, 204], [773, 204], [773, 112], [806, 112]],
         'pages-cdn->bundle-repo': [[806, 128], [786, 128], [786, 222], [752, 222]],
         'playback-service->js-sandbox': [[536, 124], [514, 124], [514, 310], [536, 310]],
@@ -2544,7 +2536,7 @@
               from: 'ui-pages', to: 'fg-resolver', ch: 'pages',
               title: 'getStreamData starts 6.5s JS-first race',
               detail: 'playerStore calls getStreamData(id). Races Server JS (core.ts + capacitorTransport) against optional v1 liveResolver under 6500ms deadline.',
-              contract: 'Falls back to StreamExtractor (NewPipe) then Invidious if foreground JS misses.',
+              contract: 'This path supplies Media3 with primed sources on devices without the headless resolver.',
               files: ['src/stores/playerStore.ts', 'src/lib/modules/getStreamData.ts'],
             },
             {
@@ -2641,11 +2633,11 @@
               files: ['android/app/src/main/java/dev/m14u/app/PlaybackService.kt'],
             },
             {
-              from: 'playback-service', to: 'newpipe', ch: 'guard',
-              title: 'Transitional NewPipe / proxy fallback',
-              detail: 'If API < 26, unpinned BuildConfig, sandbox error, or 401/403/404/410, service falls back to StreamExtractorPlugin (NewPipe) then legacy proxy.',
+              from: 'playback-service', to: 'bundle-repo', ch: 'guard',
+              title: 'Last-known-good bundle',
+              detail: 'When a signed candidate fails, the service tries a last-known-good bundle if one is available. Devices without headless support need a primed YouTube source.',
               contract: 'Confirmed fallback success helps quarantine broken v2 candidates.',
-              files: ['android/app/src/main/java/dev/m14u/app/StreamExtractorPlugin.kt', 'android/app/src/main/java/dev/m14u/app/PlaybackService.kt'],
+              files: ['android/app/src/main/java/dev/m14u/app/ResolverBundleRepository.kt', 'android/app/src/main/java/dev/m14u/app/PlaybackService.kt'],
             },
           ],
         },
@@ -2718,7 +2710,7 @@
               from: 'playback-service', to: 'saavn-render', ch: 'native',
               title: 'Unprimed jiosaavn: direct to audio origin',
               detail: 'PlaybackService resolveJioSaavnAndOpen validates BuildConfig.JIOSAAVN_AUDIO_ORIGIN and opens ${origin}/api/audio/<id> without falling through to YouTube.',
-              contract: 'saavnUnprimed: true advertised by NativePlayback.getCapabilities().',
+              contract: 'Media3 can resolve a JioSaavn row with a resolverKey and no primed source.',
               files: ['android/app/src/main/java/dev/m14u/app/PlaybackService.kt', 'android/app/build.gradle'],
             },
             {
@@ -2869,7 +2861,7 @@
               items: [
                 { k: '1. Foreground JS (Pages)', v: 'getStreamData.ts (6.5s) runs core.ts + capacitorTransport.ts + QuickJS WASM (racing optional v1 liveResolver) + lookahead.ts (next 2 rows).' },
                 { k: '2. Headless v2 (Service)', v: 'PlaybackService + ResolverBundleRepository + ResolverEngine (API 26+ JavaScriptSandbox) resolves unprimed/expired YT rows screen-off.' },
-                { k: '3. Native & Fallback', v: 'Unprimed jiosaavn: hits BuildConfig.JIOSAAVN_AUDIO_ORIGIN directly; YT falls back to NewPipe -> legacy proxy -> F1 strict JioSaavn match.' },
+                { k: '3. Native & Fallback', v: 'Media3 resolves unprimed JioSaavn tracks against the configured audio origins. YouTube errors can trigger a strict JioSaavn match.' },
               ],
             },
             {
@@ -2901,7 +2893,7 @@
               items: [
                 { k: 'jiosaavn: tracks', v: 'Vercel (302) → Cloudflare Worker (302) → Render relay (AAC byte ranges) regardless of active web catalog.' },
                 { k: 'Open Audio tracks', v: 'Calls Worker /api/stream?id=... which returns JSON with a direct MP3/Ogg URL (Worker never relays bytes).' },
-                { k: 'Legacy YouTube tracks', v: 'getStreamData skips native JS/NewPipe and queries Invidious pool (VITE_INVIDIOUS_URL -> saved proxy -> defaults).' },
+                { k: 'Legacy YouTube tracks', v: 'YouTube playback is available in the Android app.' },
               ],
             },
             {

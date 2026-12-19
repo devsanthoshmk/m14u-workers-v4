@@ -16,10 +16,10 @@ Instead, the M14U website relies on external web catalog and relay backends:
 
 The [M14U Android app](https://github.com/devsanthoshmk/m14u-workers-v4/releases/latest) resolves and plays YouTube Music directly on your device:
 
-- **Direct YouTube Music extraction on your device:** The app runs an isolated on-device resolver (`ResolverEngine` in Android's `JavaScriptSandbox`, backed by native `NewPipe` extraction) to resolve YouTube Music stream URLs directly from your phone — no sleeping web relay server in the middle for normal YouTube Music playback.
+- **Direct YouTube Music extraction on your device:** The app resolves YouTube Music on your phone using Android's `JavaScriptSandbox` where available. Devices without sandbox support resolve tracks in the foreground and can continue playing sources already loaded into Media3. See [older Android support](CAPACITOR.md#newpipe-removal-and-older-android).
 - **Native ExoPlayer (`Media3`) streaming:** Audio streams directly from the media CDN through Android's native `Media3` background service without browser `CORS` restrictions or background-tab throttling.
 - **Guarded JioSaavn fallback:** If YouTube temporarily fails on a track, the app can fall back to a confident JioSaavn match when fallback is enabled (which still uses the Vercel primary / Render fallback audio path if triggered).
 
 ## Get the Android app
 
-Download the latest APK from [GitHub Releases](https://github.com/devsanthoshmk/m14u-workers-v4/releases/latest).
+Download the [latest APK](https://github.com/devsanthoshmk/m14u-workers-v4/releases/latest/download/m14u.apk) or [add M14U to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/devsanthoshmk/m14u-workers-v4). Find both links and the installed version in **Settings → Android App Updates**.
