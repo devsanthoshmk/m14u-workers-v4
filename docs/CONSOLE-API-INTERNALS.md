@@ -68,7 +68,7 @@ web/src/lib/testing/
 - `searchMore()` calls the store's Load more action for the console owner. It checks the same search generation after awaiting the action and rejects with query context if that continuation failed.
 - **`music.*` loads the app composition on demand.** The facade returns typed results intact and `actAsync()` logs typed failures as errors. Collection reads and imports have their own caller-provided signals and leave legacy list and search state with their current owners. See the [music commands](CONSOLE-API.md#music-collections).
 - `music.saved()` and `music.setSaved(ref, saved)` use the sidebar library composition. Successful writes notify the same subscribers used for local playlist changes.
-- `music.openSavedDetail(target)` dispatches the same transient UI store action as a desktop sidebar row. The shell owns the sheet and its detail request.
+- `music.openSavedDetail(target)` dispatches the same transient UI store action as a desktop sidebar row or an Explore channel card. The shell owns the sheet and its detail request at every viewport width.
 - **Home commands** share lane, detail, cover, and playback services with the Home hook. The mounted detail sheet owns its selection, focus, and page loading state. The console returns data for independent scripts.
 - **Theme commands** use the same store actions as the topbar and Settings and use the store's resolver for system mode.
 - **Queue commands use zero-based integer indices.** `queue.remove(index)` translates the index to a store `queueId`.

@@ -1,10 +1,10 @@
-import { resolveCatalogSearchRoute } from '@/services/catalog/policy';
+import { resolveCatalogSearchRoute, type CatalogSearchRoute } from '@/services/catalog/policy';
 import type { TrackItem } from '@/types/music';
 import { appMusic, appUserPlaylists, getAppMusicCollections, getHomeBrowseCollections } from './appCollections';
 import { appSongRef, toPlayerTrack } from './appAdapters';
 import { collectionArtwork, entityArtwork, type ArtworkDescriptor } from './artwork';
 import type { EntityRef, PresentedEntity, TrackCollectionRef, UserPlaylist } from './collections';
-import { fail, ok, refKey, type Album, type ArtistGallery, type ChannelRef, type MusicError, type Ref, type Result, type Song } from './domain';
+import { fail, ok, refKey, type Album, type ArtistGallery, type ChannelRef, type MusicError, type Provider, type Ref, type Result, type Song } from './domain';
 import { searchHomeCategories, type HomeCategory } from './homeCategorySearch';
 import { normalizeEntity } from './normalize';
 
@@ -193,20 +193,19 @@ export async function hydrateHomeCover(ref: RefForCover, signal?: AbortSignal) {
 
 type RefForCover = Exclude<TrackCollectionRef, { kind: 'artist' }>;
 
+export function canPlayHomeProvider(provider: Provider, route: CatalogSearchRoute['kind']): boolean {
+  switch (provider) {
+    case 'youtube': return route.startsWith('android-');
+    case 'jiosaavn': return route !== 'android-youtube';
+    case 'open-audio': return route.startsWith('web-');
+  }
+}
+
 /** Queue the selected loaded rows in their existing order using the normal player. */
 export async function playHomeTracks(songs: readonly Song[], index = 0): Promise<Result<void>> {
   if (!Array.isArray(songs) || !Number.isInteger(index) || !songs[index]) return fail('invalid-input', 'Select a loaded track to play');
   const route = resolveCatalogSearchRoute().kind;
-  const allowYouTube = route.startsWith('android-');
-  // Native JioSaavn remains behind the existing active fallback path.
-  const allowSaavn = route === 'web-jiosaavn' || route === 'web-open-audio' || route === 'android-jiosaavn-fallback';
-  if (songs.some(song => {
-    switch (song.ref.provider) {
-      case 'youtube': return !allowYouTube;
-      case 'jiosaavn': return !allowSaavn;
-      case 'open-audio': return allowYouTube;
-    }
-  })) {
+  if (songs.some(song => !canPlayHomeProvider(song.ref.provider, route))) {
     return fail('unsupported', 'This selection contains tracks unavailable on this device or catalog');
   }
   try {

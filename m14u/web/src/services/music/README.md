@@ -119,11 +119,11 @@ Use [the console quick reference](../../../../../docs/CONSOLE-API.md#music-colle
 
 [The Home hook](../../hooks/useHomeCollections.ts) owns lane requests, cover scheduling, selected detail, continuation, ordered playback, and mutation refresh. Pass the route's `active` flag and set `loadSongs: false` when existing Home song discovery already supplies the rendered shelf.
 
-The desktop shell uses the same hook with `loadSections: false` to open saved details from any route. This mode loads the local playlist list for the sheet's import controls and skips discovery requests, mix updates, and lane cover hydration.
+The shell uses the same hook with `loadSections: false` to open saved details from any route at any viewport width. This mode loads the local playlist list for the sheet's import controls and skips discovery requests, mix updates, and lane cover hydration.
 
 Artist details retain the albums supplied by the provider even when the artist's track request fails. Selecting an album opens it in the same sheet. Back restores the prior selection and its loaded track pages.
 
-A YouTube channel opens with `{ kind: 'provider', ref: { provider: 'youtube', kind: 'channel', id } }` and shows video rows. An artist gallery opens with `{ kind: 'artistGallery', refs }` and groups user artists, related artists, and related playlists. Pass one to twelve YouTube artist references. These targets and their gallery links read YouTube metadata directly. Track playback and playlist imports use the existing catalog and platform policy. Only provider playlists, albums, and artists support saved membership.
+YouTube channel cards in mixed Explore search open the detail sheet. A channel opens with `{ kind: 'provider', ref: { provider: 'youtube', kind: 'channel', id } }` and shows video rows. An artist gallery opens with `{ kind: 'artistGallery', refs }` and groups user artists, related artists, and related playlists. Pass one to twelve YouTube artist references. These targets and their gallery links read YouTube metadata directly. The sheet uses the same playback policy as the queue. On web it disables YouTube track playback and any Play loaded or Play all action that includes a YouTube track. The sheet tells users that YouTube playback is available in the Android app. Playlist imports use the existing catalog and platform policy. Only provider playlists, albums, and artists support saved membership.
 
 ### Home capabilities
 

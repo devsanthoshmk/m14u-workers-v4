@@ -30,6 +30,8 @@ import {
     type Song,
     type UserPlaylist,
 } from '@/services/music';
+import { resolveCatalogSearchRoute } from '@/services/catalog/policy';
+import { canPlayHomeProvider } from '@/services/music/homeCollections';
 import type { useHomeCollections } from '@/hooks/useHomeCollections';
 import { useSavedLibrary } from '@/hooks/useSavedLibrary';
 import { homeTargetKey } from '@/services/music/homeCollections';
@@ -110,6 +112,11 @@ function HomeCollectionSheetBody({
     const [renameDraft, setRenameDraft] = useState('');
     const [savingEdit, setSavingEdit] = useState(false);
     const [startingPlay, setStartingPlay] = useState(false);
+
+    const route = resolveCatalogSearchRoute().kind;
+    const canPlayLoaded = selection.tracks.every(song => canPlayHomeProvider(song.ref.provider, route));
+    const hasUnavailableYouTube = !canPlayHomeProvider('youtube', route) &&
+        selection.tracks.some(song => song.ref.provider === 'youtube');
 
     const isLocal = selection.target.kind === 'local';
     const isMix = selection.target.kind === 'mix';
@@ -346,7 +353,7 @@ function HomeCollectionSheetBody({
                         {selection.tracks.length > 0 && (
                             <button
                                 type="button"
-                                disabled={startingPlay}
+                                disabled={startingPlay || !canPlayLoaded}
                                 onClick={() => void handlePlay(0)}
                                 className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-4 text-xs sm:text-[13px] font-semibold text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-60"
                             >
@@ -357,6 +364,12 @@ function HomeCollectionSheetBody({
                                 )}
                                 <span>{isPartial ? 'Play loaded' : 'Play all'}</span>
                             </button>
+                        )}
+
+                        {!canPlayLoaded && (
+                            <p className="text-xs text-muted-foreground">
+                                {hasUnavailableYouTube ? 'YouTube playback is available on the Android app.' : 'Some tracks are unavailable on this device or catalog.'}
+                            </p>
                         )}
 
                         {collectionImportSource && (
@@ -574,6 +587,7 @@ function HomeCollectionSheetBody({
                                 canMoveUp={isLocal && index > 0}
                                 canMoveDown={isLocal && index < selection.tracks.length - 1}
                                 disabledEdit={savingEdit}
+                                disabledPlay={onPlayRow ? !canPlayHomeProvider(song.ref.provider, route) : !canPlayLoaded}
                                 onPlay={() => void handlePlayRow(index)}
                                 onMoveUp={() => void handleMoveRow(index, -1)}
                                 onMoveDown={() => void handleMoveRow(index, 1)}
@@ -649,6 +663,7 @@ function CollectionTrackRow({
     canMoveUp,
     canMoveDown,
     disabledEdit,
+    disabledPlay,
     onPlay,
     onMoveUp,
     onMoveDown,
@@ -662,6 +677,7 @@ function CollectionTrackRow({
     canMoveUp: boolean;
     canMoveDown: boolean;
     disabledEdit: boolean;
+    disabledPlay: boolean;
     onPlay: () => void;
     onMoveUp: () => void;
     onMoveDown: () => void;
@@ -676,6 +692,7 @@ function CollectionTrackRow({
             <button
                 type="button"
                 onClick={onPlay}
+                disabled={disabledPlay}
                 aria-label={`Play ${song.name} by ${artistNames}`}
                 className="flex min-w-0 flex-1 items-center gap-2.5 text-left rounded-lg focus-visible:outline-2 focus-visible:outline-primary"
             >

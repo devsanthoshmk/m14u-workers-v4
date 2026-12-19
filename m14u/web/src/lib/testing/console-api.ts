@@ -628,7 +628,7 @@ const api = {
     console.log('%cm14u Console API', 'font-size:16px;font-weight:bold;color:#ff3b6b');
     console.log('Commands:', cmds.join('\n  m14u.'));
     console.log('Notes: search()/suggest() retain console ownership across UI route exits; clearSearch() clears both UI and console lanes.');
-    console.log('music.openSavedDetail also accepts a YouTube channel ref or an artistGallery target with 1–12 YouTube artist refs.');
+    console.log('music.openSavedDetail works on mobile and desktop and accepts YouTube channel refs or artistGallery targets with 1–12 YouTube artist refs.');
     console.log('List IDs: use a bare YouTube ID, or jiosaavn:<id> for albums, artists, and playlists.');
     return cmds;
   },

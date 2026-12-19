@@ -53,7 +53,7 @@ For a changed Home flow, record the catalog and expectations for each affected l
 
 The app composition shares one lazy IndexedDB repository across catalog modes. Use the [Home and playlist contracts](../m14u/web/src/services/music/README.md#home-and-user-playlists) for application and future rendering work. The data boundary leaves playback and the Android native service with their existing owners.
 
-The Home sheet opens provider-supplied artist albums, YouTube channels, and artist galleries. See the [Home detail contract](../m14u/web/src/services/music/README.md#home-adoption).
+The Home sheet opens provider-supplied artist albums, YouTube channels, and artist galleries on mobile and desktop. YouTube channel cards in Explore open the sheet. Web users can browse YouTube details and see that playback is available in the Android app. See the [Home detail contract](../m14u/web/src/services/music/README.md#home-adoption).
 
 The desktop library reads local playlists and saved provider references together. Its metadata requests follow the active catalog policy and return per-reference failures while preserving saved membership. See the [saved library contracts](../m14u/web/src/services/music/README.md#saved-library).
 

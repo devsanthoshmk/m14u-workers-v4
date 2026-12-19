@@ -197,7 +197,7 @@ Access these commands through `m14u.music`. For async data commands, read `resul
 | `playlists()` | Read local playlists with occurrence IDs and covers. |
 | `saved()` | Read saved provider references and local playlists from one local snapshot. |
 | `setSaved(ref, saved)` | Save or remove a provider playlist, album, or artist. Pass `true` to save and `false` to remove. |
-| `openSavedDetail(target)` | Open the desktop detail sheet from any route. Use `{ kind: 'provider', ref }` for a playlist, album, artist, or YouTube channel, `{ kind: 'local', id }` for a local playlist, or `{ kind: 'artistGallery', refs }` for one to twelve YouTube artist references. Invalid targets throw before the shell loads data. |
+| `openSavedDetail(target)` | Open the detail sheet from any route at mobile and desktop widths. Use `{ kind: 'provider', ref }` for a playlist, album, artist, or YouTube channel, `{ kind: 'local', id }` for a local playlist, or `{ kind: 'artistGallery', refs }` for one to twelve YouTube artist references. Invalid targets throw before the shell loads data. |
 | `createPlaylist(name)` | Create an empty persistent user playlist. |
 | `importInto(id, source, context?)` | Import a song or expand a provider album or playlist into song entries. Skip existing provider-qualified songs and report added and skipped counts. |
 | `editPlaylist(id, edit)` | Rename with `{ kind: 'rename', name }`, remove with `{ kind: 'remove', occurrenceId }`, or move with `{ kind: 'move', occurrenceId, beforeOccurrenceId }`. Pass `null` to move to the end. |

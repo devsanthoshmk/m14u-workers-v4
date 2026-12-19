@@ -460,7 +460,7 @@ test('Home search-backed Moods opens collections and queues a matching song', { 
   await page.waitForFunction(() => window.m14u?.queue.list().some(row => row.id === 'jiosaavn:romance-track'));
 });
 
-test('Home drills into artist albums and Explore opens YouTube channel and gallery requests', { timeout: 45_000 }, async t => {
+test('Home drills into artist albums and mobile Explore opens YouTube details with web playback disabled', { timeout: 45_000 }, async t => {
   const fixture = populatedFixture(2);
   const artist = { id: 'covered-artist', name: 'Fixture covered artist', image: coverUrl };
   const album = { id: 'artist-album', name: 'Fixture artist album', songCount: 1 };
@@ -515,12 +515,26 @@ test('Home drills into artist albums and Explore opens YouTube channel and galle
 
   await page.getByRole('link', { name: 'Explore', exact: true }).click();
   await page.waitForURL('**/search');
-  const channelTarget = { kind: 'provider', ref: { provider: 'youtube', kind: 'channel', id: channel.id } };
+  await page.setViewportSize({ width: 390, height: 844 });
+  const search = page.getByRole('searchbox', { name: 'Search music', exact: true });
+  await search.fill('Fixture channel');
+  // Web search uses JioSaavn. Seed the normalized mixed-search row to exercise the UI on web.
+  await page.evaluate(async channel => {
+    const { useSearchStore } = await import('/src/lib/stores/search.ts');
+    useSearchStore.setState({
+      query: channel.name,
+      searchOwner: 'ui',
+      results: [{ type: 'channel', id: channel.id, name: channel.name, img: '' }],
+    });
+  }, channel);
   const galleryTarget = { kind: 'artistGallery', refs: [{ provider: 'youtube', kind: 'artist', id: galleryArtist.id }] };
-  await page.evaluate(target => window.m14u.music.openSavedDetail(target), channelTarget);
+  await page.getByRole('region', { name: 'YouTube channels' }).getByRole('button', { name: channel.name }).click();
   const channelDetails = page.getByRole('dialog', { name: channel.name });
   await channelDetails.getByText(channel.items[0].title, { exact: true }).waitFor();
   assert.equal(await channelDetails.getByRole('button', { name: 'Save to library' }).count(), 0);
+  assert.equal(await channelDetails.getByRole('button', { name: 'Play loaded', exact: true }).isDisabled(), true);
+  assert.equal(await channelDetails.getByRole('button', { name: `Play ${channel.items[0].title} by Fixture uploader` }).isDisabled(), true);
+  await channelDetails.getByText('YouTube playback is available on the Android app.').waitFor();
   await channelDetails.getByRole('button', { name: 'Close collection details' }).click();
 
   await page.evaluate(target => window.m14u.music.openSavedDetail(target), galleryTarget);
