@@ -619,14 +619,6 @@ async function fetchBrowseDiscovery(
         return { status, payload, result: null };
     }
     const data = row(payload.data);
-    if (
-        !Array.isArray(data.charts) ||
-        !Array.isArray(data.moods) ||
-        !Array.isArray(data.genres) ||
-        !Array.isArray(data.featuredPlaylists)
-    ) {
-        return { status, payload, result: null };
-    }
     const decode = row(payload.meta).entitiesDecoded !== true;
     const charts = type && type !== 'charts'
         ? []
@@ -647,7 +639,7 @@ async function fetchBrowseDiscovery(
         ? hasMoods
         : type === 'genres'
         ? hasGenres
-        : charts.length > 0 && featuredPlaylists.length > 0 && hasMoods && hasGenres;
+        : charts.length > 0 || featuredPlaylists.length > 0 || hasMoods || hasGenres;
     if (!hasUsable) {
         return { status, payload, result: null };
     }

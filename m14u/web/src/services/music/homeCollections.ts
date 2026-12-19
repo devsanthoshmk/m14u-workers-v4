@@ -88,16 +88,21 @@ export async function loadHomeBrowseSections(
   const categoryLanes = (['moods', 'genres'] as const).filter(lane =>
     (!section || section === lane) && !data?.[lane].length);
   const canSearch = !signal.aborted && gateway.provider !== 'open-audio' && categoryLanes.length > 0;
-  const charts = data?.chartError ? { ok: false as const, error: data.chartError }
-    : data ? ok(data.charts.slice(0, 12)) : unavailable;
-  onPlaylistLane?.('charts', charts);
+  const canSearchCharts = data && !data.charts.length && gateway.provider === 'jiosaavn'
+    && !signal.aborted && (!section || section === 'charts');
+  const chartRequest = data?.chartError ? { ok: false as const, error: data.chartError }
+    : canSearchCharts ? searchChartPlaylists(gateway, languages, signal)
+      : data ? ok(data.charts.slice(0, 12)) : unavailable;
   const featuredRequest = unique.size ? ok([...unique.values()].slice(0, 12))
     : canDiscover ? discoverFeaturedPlaylists(gateway, languages, signal) : unavailable;
-  const [featured, categories] = await Promise.all([
-    Promise.resolve(featuredRequest).then(result => {
-      onPlaylistLane?.('providerPlaylists', result);
-      return result;
-    }),
+  const publish = async (lane: 'charts' | 'providerPlaylists', request: Result<PresentedEntity<'playlist'>[]> | Promise<Result<PresentedEntity<'playlist'>[]>>) => {
+    const rows = await request;
+    onPlaylistLane?.(lane, rows);
+    return rows;
+  };
+  const [charts, featured, categories] = await Promise.all([
+    publish('charts', chartRequest),
+    publish('providerPlaylists', featuredRequest),
     canSearch ? searchHomeCategories(gateway.search, categoryLanes, languages, signal) : null,
   ]);
   const category = (lane: 'moods' | 'genres') => {
@@ -113,6 +118,15 @@ export async function loadHomeBrowseSections(
     moods: category('moods'),
     genres: category('genres'),
   };
+}
+
+async function searchChartPlaylists(
+  gateway: ReturnType<typeof getAppMusicCollections>, languages: string[], signal: AbortSignal,
+): Promise<Result<PresentedEntity<'playlist'>[]>> {
+  const query = [languages[0], 'top charts'].filter(Boolean).join(' ');
+  const result = await gateway.search({ kind: 'playlist', query, limit: 12 }, { signal });
+  return result.ok ? ok(result.data.items.filter(({ entity }) =>
+    /\bcharts?\b/i.test(entity.name)).slice(0, 12), result.warnings) : result;
 }
 
 async function discoverFeaturedPlaylists(

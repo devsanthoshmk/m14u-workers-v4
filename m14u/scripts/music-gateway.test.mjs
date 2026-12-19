@@ -817,7 +817,8 @@ test('Home category fallback uses all three entity kinds despite a YouTube chart
     const items = query === 'tamil romantic' ? {
       playlist: playlists,
       album: [{ id: 'MPREromance', title: 'Tamil romance hits' }],
-      song: [{ id: 'romance0001', title: 'Tamil love song' }, { id: 'romance0002', title: 'Tamil romanticized' }],
+      song: [{ id: 'romance0001', title: 'Love Song at Midnight' }, { id: 'romance0002', title: 'Tamil romanticized' },
+        { id: 'romance0003', title: 'Love Song at Dawn', language: 'hi' }],
     }[kind] : [];
     return Response.json({ items, nextCursor: null, completeness: 'complete' });
   });
@@ -828,7 +829,7 @@ test('Home category fallback uses all three entity kinds despite a YouTube chart
   const [mood] = data(lanes.moods);
   assert.equal(mood.name, 'Romance');
   assert.deepEqual(mood.items.map(({ entity }) => [entity.kind, entity.ref.id]), [
-    ['playlist', 'PLromance'], ['album', 'MPREromance'], ['song', 'romance0001'],
+    ['playlist', 'PLromance'], ['playlist', 'PLunknown'], ['album', 'MPREromance'], ['song', 'romance0001'],
   ]);
   assert.equal(requests.length, 12);
   assert.equal(new Set(requests.map(request => request.join('|'))).size, requests.length);
@@ -863,4 +864,72 @@ test('Home searches JioSaavn when browse is gated and uses provider language met
   const lanes = await loadHomeBrowseSections(['Tamil', 'Hindi'], new AbortController().signal, false, 'genres');
   assert.equal(lanes.charts.error.code, 'unavailable');
   assert.deepEqual(data(lanes.genres).flatMap(group => group.items.map(item => item.entity.ref.id)), ['hindi-pop', 'tamil-album']);
+});
+
+test('Home keeps healthy JioSaavn browse lanes and searches only missing lanes', async t => {
+  const { loadHomeBrowseSections } = await vite.ssrLoadModule('/web/src/services/music/homeCollections.ts');
+  const { getJioSaavnBrowseDiscovery } = await vite.ssrLoadModule('/web/src/services/homeDiscovery.ts');
+  const { useCatalogStore } = await vite.ssrLoadModule('/web/src/stores/catalogStore.ts');
+  const { setJioSaavnDiscoveryReleaseApprovalForTest, resetJioSaavnDiscoveryGateForTest, resetJioSaavnVersionCacheForTest } =
+    await vite.ssrLoadModule('/web/src/services/jiosaavn/jiosaavn.ts');
+  const previous = useCatalogStore.getState().provider;
+  t.after(() => {
+    useCatalogStore.setState({ provider: previous });
+    resetJioSaavnDiscoveryGateForTest();
+    resetJioSaavnVersionCacheForTest();
+  });
+  useCatalogStore.setState({ provider: 'jiosaavn' });
+  resetJioSaavnVersionCacheForTest();
+  setJioSaavnDiscoveryReleaseApprovalForTest({ vercelCommit: 'partial-browse' });
+  const requests = [];
+  const browse = {
+    charts: [{ id: 'chart', name: 'Malayalam chart' }],
+    featuredPlaylists: [{ id: 'featured', name: 'Malayalam favourites' }],
+    moods: [{ id: 'romance', name: 'Romance', items: [{ id: 'mood', name: 'Love songs' }] }],
+  };
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input, 'https://catalog.test');
+    if (url.pathname.endsWith('/version')) return Response.json(success({
+      commit: 'partial-browse', contractVersion: 1, mode: 'redirect', capabilities: ['browse'],
+    }).body);
+    if (url.pathname.endsWith('/browse')) return Response.json(success(browse).body);
+    const query = url.searchParams.get('query');
+    requests.push(query);
+    const results = url.pathname.endsWith('/search/playlists')
+      ? query === 'malayalam pop music' ? [{ id: 'pop', name: 'Malayalam Pop' }]
+        : query === 'malayalam top charts' ? [{ id: 'search-chart', name: 'Malayalam charts' }] : []
+      : [];
+    return Response.json(success({ results }, { hasMore: false }).body);
+  });
+  const signal = new AbortController().signal;
+  const raw = await getJioSaavnBrowseDiscovery(['malayalam'], signal);
+  assert.equal(raw.ok, true);
+  assert.deepEqual(raw.genres, []);
+  let lanes = await loadHomeBrowseSections(['malayalam'], signal);
+  assert.deepEqual(data(lanes.charts).map(item => item.entity.ref.id), ['chart']);
+  assert.deepEqual(data(lanes.providerPlaylists).map(item => item.entity.ref.id), ['featured', 'chart']);
+  assert.deepEqual(data(lanes.moods)[0].items.map(item => item.entity.ref.id), ['mood']);
+  assert.deepEqual(data(lanes.genres)[0].items.map(item => item.entity.ref.id), ['pop']);
+  assert.deepEqual([...new Set(requests)].sort(), ['malayalam hip hop', 'malayalam pop music']);
+  assert.equal(requests.length, 6);
+
+  browse.charts = [];
+  browse.genres = [{ id: 'pop', name: 'Pop', items: [{ id: 'browse-pop', name: 'Pop music' }] }];
+  requests.length = 0;
+  lanes = await loadHomeBrowseSections(['malayalam'], signal);
+  assert.deepEqual(data(lanes.charts).map(item => item.entity.ref.id), ['search-chart']);
+  assert.deepEqual(data(lanes.providerPlaylists).map(item => item.entity.ref.id), ['featured']);
+  assert.deepEqual(data(lanes.genres)[0].items.map(item => item.entity.ref.id), ['browse-pop']);
+  assert.deepEqual(requests, ['malayalam top charts']);
+});
+
+test('Home category search retains a first-language failure after a clean empty second pass', async () => {
+  const { searchHomeCategories } = await vite.ssrLoadModule('/web/src/services/music/homeCategorySearch.ts');
+  const queries = [];
+  const result = await searchHomeCategories(async ({ kind, query }) => {
+    queries.push([kind, query]);
+    return kind === 'song' && query === 'tamil romantic' ? unavailable : page();
+  }, ['moods'], ['tamil', 'hindi'], new AbortController().signal);
+  assert.ok(queries.some(([kind, query]) => kind === 'song' && query === 'hindi romantic'));
+  assert.deepEqual(result.moods, unavailable);
 });

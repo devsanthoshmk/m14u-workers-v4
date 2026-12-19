@@ -30,7 +30,7 @@ const normalize = (value: string) => value.normalize('NFKC').toLowerCase().repla
 const contains = (value: string, term: string) => ` ${value} `.includes(` ${term} `);
 const nonMusic = /\b(?:podcasts?|interviews?|tutorials?|audiobooks?|lectures?|reactions?|sound effects?)\b/;
 
-function relevant(item: HomeCategoryItem, terms: readonly string[], languages: string[]) {
+function relevant(item: HomeCategoryItem, terms: readonly string[], languages: string[], queryLanguage?: string) {
   const entity = item.entity;
   const title = normalize(entity.name);
   const context = normalize(entity.kind === 'song' ? entity.album?.name ?? '' : entity.description ?? '');
@@ -41,7 +41,8 @@ function relevant(item: HomeCategoryItem, terms: readonly string[], languages: s
   const language = normalizeMusicLanguage(entity.language) || normalize(entity.language ?? '');
   if (language && language !== 'unknown') return languages.includes(language);
   const namedLanguages = knownLanguages.filter(label => contains(title, label));
-  return namedLanguages.some(label => languages.includes(label));
+  if (namedLanguages.length) return namedLanguages.some(label => languages.includes(label));
+  return entity.ref.provider === 'youtube' && Boolean(queryLanguage);
 }
 
 type Search = ReturnType<typeof createMusicCollections>['search'];
@@ -53,7 +54,9 @@ export async function searchHomeCategories(
   const groups = [0, 1].flatMap(index => lanes.map(lane => ({ lane, category: categories[lane][index] })));
   const jobs = kinds.flatMap(kind => groups.map(group => ({ ...group, kind })));
   type Job = typeof jobs[number];
-  const results = new Map<Job, Result<HomeCategoryItem[]>>();
+  const results = new Map<Job, HomeCategoryItem[]>();
+  const failures = new Map<Job, MusicError[]>();
+  const pending = new Set(jobs);
 
   // The second preferred language gets a search pass for categories without
   // a match. Both passes share the same deadline and concurrency limit.
@@ -67,10 +70,12 @@ export async function searchHomeCategories(
           const query = [language, category.query].filter(Boolean).join(' ');
           const page = await withDeadline(requestSignal, 3_000, scopedSignal =>
             search({ kind, query, limit: 12 }, { signal: scopedSignal }));
-          if (!requestSignal.aborted) {
-            results.set(job, page.ok
-              ? ok(page.data.items.filter(item => relevant(item, category.terms, languages)).slice(0, 4), page.warnings)
-              : page);
+          if (requestSignal.aborted) return;
+          pending.delete(job);
+          if (page.ok) {
+            results.set(job, page.data.items.filter(item => relevant(item, category.terms, languages, language)).slice(0, 4));
+          } else {
+            failures.set(job, [...(failures.get(job) ?? []), page.error]);
           }
         }
       }
@@ -81,9 +86,11 @@ export async function searchHomeCategories(
     if (languages[1] && !requestSignal.aborted) {
       const hitCategories = new Set(jobs.flatMap(job => {
         const result = results.get(job);
-        return result?.ok && result.data.length ? [job.category.id] : [];
+        return result?.length ? [job.category.id] : [];
       }));
-      await run(jobs.filter(job => !hitCategories.has(job.category.id)), languages[1]);
+      const retryJobs = jobs.filter(job => !hitCategories.has(job.category.id));
+      retryJobs.forEach(job => pending.add(job));
+      await run(retryJobs, languages[1]);
     }
     return ok(undefined);
   });
@@ -95,16 +102,8 @@ export async function searchHomeCategories(
       const seen = new Set<string>();
       const items = jobs.flatMap(job => {
         if (job.lane !== lane || job.category.id !== category.id) return [];
-        const result = results.get(job);
-        if (!result) {
-          if (!deadline.ok) errors.push(deadline.error);
-          return [];
-        }
-        if (!result.ok) {
-          errors.push(result.error);
-          return [];
-        }
-        return result.data.filter(item => {
+        errors.push(...(failures.get(job) ?? []));
+        return (results.get(job) ?? []).filter(item => {
           const key = refKey(item.entity.ref);
           if (seen.has(key)) return false;
           seen.add(key);
@@ -113,6 +112,7 @@ export async function searchHomeCategories(
       });
       return items.length ? [{ id: category.id, name: category.name, items }] : [];
     });
+    if (!deadline.ok && [...pending].some(job => job.lane === lane)) errors.push(deadline.error);
     const error = errors.find(failure => failure.code !== 'unsupported') ?? errors[0];
     return found.length || !error ? ok(found) : { ok: false, error };
   }
