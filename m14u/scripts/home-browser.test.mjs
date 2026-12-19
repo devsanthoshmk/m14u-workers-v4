@@ -476,7 +476,7 @@ test('Home drills into artist albums and mobile Explore opens YouTube details wi
   const page = await openHome(t, await startHomeBrowser(t), 1440, (url, origin) => {
     switch (url.pathname) {
       case '/__local/vercel/api/artists/covered-artist':
-        return success({ ...artist, albums: [album] });
+        return success({ ...artist, topAlbums: [album] });
       case '/__local/vercel/api/artists/covered-artist/songs':
         return url.searchParams.get('page') === '1'
           ? success({ songs: [moreArtistTrack] })

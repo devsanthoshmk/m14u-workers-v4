@@ -157,6 +157,46 @@ test('LRCLIB accepts matching qualifiers during exact lookup and search', async 
     assert.deepEqual(requests, ['/api/get', '/api/get', '/api/search']);
 });
 
+test('LRCLIB falls back to primary artist on multi-credit artist strings', async (t) => {
+    const { getLyrics } = await server.ssrLoadModule('/web/src/services/lyrics.ts');
+    const row = {
+        trackName: 'Munbe Vaa', artistName: 'A.R. Rahman', albumName: 'Sillunu Oru Kaadhal',
+        duration: 240, instrumental: false, syncedLyrics: '[00:05.00] Munbe vaa', plainLyrics: null,
+    };
+    const requests = [];
+    let failPrimaryGet = false;
+    t.mock.method(globalThis, 'fetch', async input => {
+        const url = new URL(input);
+        requests.push({ pathname: url.pathname, artist: url.searchParams.get('artist_name'), q: url.searchParams.get('q') });
+        if (url.pathname === '/api/get') {
+            if (!failPrimaryGet && url.searchParams.get('artist_name') === 'A.R. Rahman') return Response.json(row);
+            return new Response(null, { status: 404 });
+        }
+        if (url.pathname === '/api/search') {
+            return Response.json(url.searchParams.get('q') === 'Munbe Vaa A.R. Rahman' ? [row] : []);
+        }
+        throw new Error(`Unexpected fetch: ${url.href}`);
+    });
+
+    const exact = await getLyrics('Munbe Vaa', 'A.R. Rahman, Shreya Ghoshal', 'Sillunu Oru Kaadhal', 240);
+    assert.deepEqual(exact.synced, [{ time: 5, text: 'Munbe vaa' }]);
+    assert.deepEqual(requests.map(r => [r.pathname, r.artist]), [
+        ['/api/get', 'A.R. Rahman, Shreya Ghoshal'],
+        ['/api/get', 'A.R. Rahman'],
+    ]);
+
+    requests.length = 0;
+    failPrimaryGet = true;
+    const searched = await getLyrics('Munbe Vaa', 'A.R. Rahman, Shreya Ghoshal', 'Sillunu Oru Kaadhal', 240);
+    assert.deepEqual(searched.synced, [{ time: 5, text: 'Munbe vaa' }]);
+    assert.deepEqual(requests, [
+        { pathname: '/api/get', artist: 'A.R. Rahman, Shreya Ghoshal', q: null },
+        { pathname: '/api/get', artist: 'A.R. Rahman', q: null },
+        { pathname: '/api/search', artist: null, q: 'Munbe Vaa A.R. Rahman, Shreya Ghoshal' },
+        { pathname: '/api/search', artist: null, q: 'Munbe Vaa A.R. Rahman' },
+    ]);
+});
+
 test('track metadata normalizes legacy IDs and preserves catalog duration labels', () => {
     const legacy = { type: 'SONG', videoId: 'legacy', name: 'Track', artist: { name: 'Artist', artistId: 'artist' }, duration: 63 };
     const track = toTrackItem(legacy);
@@ -269,6 +309,33 @@ test('console API supports musicLanguages multi-select and preserves musicLangua
     assert.throws(() => api.globalTopFilter('invalid_lang'), /Unknown listening language/);
 });
 
+test('console catalog() returns current provider and search() preserves img when present', async (t) => {
+    globalThis.window = {};
+    const { choose } = useCatalogStore.getState();
+    choose('open-audio');
+    t.after(() => {
+        choose('jiosaavn');
+        delete globalThis.window;
+    });
+    registerConsoleAPI();
+    const api = window.m14u;
+    assert.equal(api.catalog(), 'open-audio');
+    assert.equal(api.catalog('jiosaavn'), 'jiosaavn');
+    assert.equal(api.catalog(), 'jiosaavn');
+    choose('open-audio');
+    assert.equal(api.catalog(), 'open-audio');
+
+    t.mock.method(globalThis, 'fetch', async () => Response.json([
+        { id: 'audius:with-art', title: 'Cover Song', author: 'Artist', duration: '2:15', img: 'https://cdn.test/cover.jpg', type: 'song' },
+        { id: 'audius:no-art', title: 'Plain Song', author: 'Artist', duration: '3:00', type: 'song' },
+    ]));
+    const results = await api.search('cover');
+    assert.deepEqual(results, [
+        { id: 'audius:with-art', title: 'Cover Song', author: 'Artist', duration: '2:15', img: 'https://cdn.test/cover.jpg' },
+        { id: 'audius:no-art', title: 'Plain Song', author: 'Artist', duration: '3:00' },
+    ]);
+});
+
 test('switching providers cancels the previous search and normalizes JioSaavn results', async (t) => {
     const requests = [];
     t.mock.method(globalThis, 'fetch', (url, { signal }) => new Promise(resolve => requests.push({ url, signal, resolve })));
@@ -284,15 +351,18 @@ test('switching providers cancels the previous search and normalizes JioSaavn re
     const next = state().search('route switch');
     await flushSearch();
     const primaryRequest = requests.find(request => request.url.startsWith('https://saavn.example.test'));
-    const seedRequest = requests.find(request => request.url.includes('catalog=youtube'));
+    assert.equal(requests.some(request => request.url.includes('catalog=youtube')), false);
     const saavn = new URL(primaryRequest.url);
     assert.equal(saavn.origin + saavn.pathname, 'https://saavn.example.test/api/search/songs');
     assert.equal(saavn.searchParams.get('query'), 'route switch');
     assert.equal(saavn.searchParams.get('format'), 'normalized');
     assert.equal(saavn.searchParams.get('pagination'), 'gateway-v1');
-    assert.match(seedRequest.url, /catalog=youtube&f=song$/);
     primaryRequest.resolve(Response.json({ success: true, data: { results: [{ id: 'track-01', name: 'Song', language: 'Tamil' }] } }));
     await next;
+    await flushSearch();
+    const seedRequest = requests.find(request => request.url.includes('catalog=youtube'));
+    assert.ok(seedRequest);
+    assert.match(seedRequest.url, /catalog=youtube&f=song$/);
     requests[0].resolve(Response.json(searchTracks));
     await previous;
     assert.deepEqual(state().results.map(track => track.id), ['jiosaavn:track-01']);
@@ -660,7 +730,7 @@ test('JioSaavn recommendations preserve symmetric artist credits, dedupe IDs acr
                 return saavnOk([saavnSong('hottogo', 'Hot To Go', 'Chappell Roan')]);
             }
         }
-        if (mode === 'multi-batch-dedupe') {
+        if (mode === 'artist-skips-yt') {
             if (url.hostname === 'saavn.example.test' && url.pathname === '/api/search/songs' && url.searchParams.get('query') === 'Artist A') {
                 return saavnOk([
                     ...Array.from({ length: 6 }, (_, i) => saavnSong(`art-${i}`, `Artist Track ${i}`, 'Artist A')),
@@ -668,25 +738,30 @@ test('JioSaavn recommendations preserve symmetric artist credits, dedupe IDs acr
                     saavnSong('queued-id', 'Already Queued Under Old Title', 'Artist A'),
                 ]);
             }
+        }
+        if (mode === 'multi-batch-dedupe') {
+            if (url.hostname === 'saavn.example.test' && url.pathname === '/api/search/songs' && url.searchParams.get('query') === 'Artist A') {
+                return saavnOk([]);
+            }
             if (url.pathname === '/api/search') {
                 return Response.json([{ id: 'yt-seed-333', title: 'Seed Song', author: 'Artist A - Topic', type: 'song' }]);
             }
             if (url.pathname === '/api/up-next') {
                 return Response.json([
-                    { id: 'yt-rel-1', title: 'Batch 1 Duplicate ID', author: 'Artist A' },
+                    { id: 'yt-rel-1', title: 'Batch 1 Hit', author: 'Artist A' },
                     { id: 'yt-rel-2', title: 'Batch 1 Queued ID', author: 'Artist A' },
-                    { id: 'yt-rel-3', title: 'Batch 1 New', author: 'Artist A' },
+                    { id: 'yt-rel-3', title: 'Batch 1 Duplicate ID', author: 'Artist A' },
                     { id: 'yt-rel-4', title: 'Batch 2 Hit', author: 'Artist A' },
                 ]);
             }
-            if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Batch 1 Duplicate ID Artist A') {
-                return saavnOk([saavnSong('shared-id', 'Batch 1 Duplicate ID', 'Artist A')]);
+            if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Batch 1 Hit Artist A') {
+                return saavnOk([saavnSong('shared-id', 'Batch 1 Hit', 'Artist A')]);
             }
             if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Batch 1 Queued ID Artist A') {
                 return saavnOk([saavnSong('queued-id', 'Batch 1 Queued ID', 'Artist A')]);
             }
-            if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Batch 1 New Artist A') {
-                return saavnOk([]);
+            if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Batch 1 Duplicate ID Artist A') {
+                return saavnOk([saavnSong('shared-id', 'Batch 1 Duplicate ID', 'Artist A')]);
             }
             if (url.hostname === 'saavn.example.test' && url.searchParams.get('query') === 'Batch 2 Hit Artist A') {
                 return saavnOk([saavnSong('b2-hit', 'Batch 2 Hit', 'Artist A')]);
@@ -764,17 +839,27 @@ test('JioSaavn recommendations preserve symmetric artist credits, dedupe IDs acr
     assert.deepEqual(requests[3].search, { id: 'yt-seed-111' });
     assert.deepEqual(requests[4].search, { query: 'Hot To Go Chappell Roan, Guest', limit: '5', format: 'normalized' });
 
-    // Multi-batch ID deduplication & excludeIds filtering before the 8-track cap (7 artist tracks + duplicate/excluded in batch 1 must still trigger batch 2).
+    // Usable JioSaavn artist-search results return directly without triggering YouTube fallback.
+    mode = 'artist-skips-yt';
+    requests.length = 0;
+    const artistOnly = await recommendSaavnTracks(
+        { id: 'seed3', title: 'Seed Song', artist: 'Artist A', excludeIds: ['jiosaavn:queued-id'] },
+        controller.signal,
+    );
+    assert.deepEqual(artistOnly.map(song => song.id), [
+        'jiosaavn:art-0', 'jiosaavn:art-1', 'jiosaavn:art-2', 'jiosaavn:art-3',
+        'jiosaavn:art-4', 'jiosaavn:art-5', 'jiosaavn:shared-id',
+    ]);
+    assert.equal(requests.some(r => r.pathname === '/api/search' || r.pathname === '/api/up-next'), false);
+
+    // When JioSaavn yields zero tracks, YouTube fallback deduplicates IDs across batches and honors excludeIds.
     mode = 'multi-batch-dedupe';
     requests.length = 0;
     const deduped = await recommendSaavnTracks(
         { id: 'seed3', title: 'Seed Song', artist: 'Artist A', excludeIds: ['jiosaavn:queued-id'] },
         controller.signal,
     );
-    assert.deepEqual(deduped.map(song => song.id), [
-        'jiosaavn:art-0', 'jiosaavn:art-1', 'jiosaavn:art-2', 'jiosaavn:art-3',
-        'jiosaavn:art-4', 'jiosaavn:art-5', 'jiosaavn:shared-id', 'jiosaavn:b2-hit',
-    ]);
+    assert.deepEqual(deduped.map(song => song.id), ['jiosaavn:shared-id', 'jiosaavn:b2-hit']);
     assert.ok(requests.some(r => r.search.query === 'Batch 2 Hit Artist A'));
 
     // Stalled sibling during enrichment retains fulfilled siblings in the same batch and stops launching batch 2.
@@ -864,27 +949,35 @@ test('JioSaavn refills only near the queue end and cancels on Clear, catalog swi
     await flush();
     assert.deepEqual(player().queue, []);
 
-    // 2. Switching catalogs cancels in-flight enrichment after artist search finishes.
-    const switchSession = startSaavnQueue(make(20));
+    // 2. Single JioSaavn artist-search track skips YouTube fallback; zero JioSaavn tracks triggers fallback and cancels on catalog switch.
+    const artistSession = startSaavnQueue(make(20));
     await flush();
     requests[3].resolve(Response.json({ success: true, data: { results: [saavnRow('s21', 'Song 21')] } }));
+    await artistSession;
     await flush();
-    assert.match(requests[4].url, /\/api\/search\?q=Song\+20\+Artist&catalog=youtube&f=song$/);
-    assert.equal(requests[4].signal.aborted, false);
+    assert.equal(requests.length, 4);
+    assert.deepEqual(player().queue.map(row => row.song.id), ['jiosaavn:s20', 'jiosaavn:s21']);
+
+    const switchSession = startSaavnQueue(make(22));
+    await flush();
+    requests[4].resolve(Response.json({ success: true, data: { results: [] } }));
+    await flush();
+    assert.match(requests[5].url, /\/api\/search\?q=Song\+22\+Artist&catalog=youtube&f=song$/);
+    assert.equal(requests[5].signal.aborted, false);
     useCatalogStore.getState().choose('open-audio');
-    assert.equal(requests[4].signal.aborted, true);
-    requests[4].resolve(Response.json([]));
+    assert.equal(requests[5].signal.aborted, true);
+    requests[5].resolve(Response.json([]));
     await switchSession;
-    assert.deepEqual(player().queue.map(row => row.song.id), ['jiosaavn:s20']);
+    assert.deepEqual(player().queue.map(row => row.song.id), ['jiosaavn:s22']);
 
     // 3. Replacing the queue cancels the old refill session.
     useCatalogStore.getState().choose('jiosaavn');
     const replaceSession = startSaavnQueue(make(30));
     await flush();
-    assert.equal(requests[5].signal.aborted, false);
+    assert.equal(requests[6].signal.aborted, false);
     await player().setQueue([make(99)], 0);
-    assert.equal(requests[5].signal.aborted, true);
-    requests[5].resolve(Response.json({ success: true, data: { results: [saavnRow('s31', 'Song 31')] } }));
+    assert.equal(requests[6].signal.aborted, true);
+    requests[6].resolve(Response.json({ success: true, data: { results: [saavnRow('s31', 'Song 31')] } }));
     await replaceSession;
     assert.deepEqual(player().queue.map(row => row.song.id), ['jiosaavn:s99']);
     player().clearQueue();
