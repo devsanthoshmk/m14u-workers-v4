@@ -121,8 +121,7 @@ test('YouTube playlist discovery and continuation use the same gateway, Worker a
   const collections = createMusicCollections(gateway, () => String(++id));
   const destination = resultData(await collections.createPlaylist('Road trip'));
   const preview = resultData(await collections.details(playlist.ref));
-  assert.deepEqual(preview.cover.slots.map(slot => slot.ref?.id ?? slot.state),
-    [firstSong, firstSong, 'pending', 'pending']);
+  assert.deepEqual(preview.cover, { kind: 'image', shape: 'square', url: image });
   const imported = resultData(await collections.importInto(destination.id, playlist.ref));
   assert.deepEqual([imported.added, imported.skipped], [2, 1]);
   assert.deepEqual(imported.playlist.entries.map(entry => entry.song.ref.id), [firstSong, lastSong]);

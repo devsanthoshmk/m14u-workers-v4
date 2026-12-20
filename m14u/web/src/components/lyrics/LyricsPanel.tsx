@@ -17,6 +17,7 @@ import { useUIStore } from '@/stores/uiStore';
 import { appMusic } from '@/services/music/appCollections';
 import type { LyricsData } from '@/types/lyrics';
 import { cn } from '@/lib/utils';
+import { formatArtistName } from '@/utils/format';
 import { trackDurationSeconds } from '@/utils/trackMetadata';
 
 interface LyricsPanelProps {
@@ -170,7 +171,7 @@ function TrackLyrics({ embedded = false, onClose, onUnavailable, trackId, title,
                     <div className="mb-3 border-b border-border pb-2.5 px-1">
                         <div className="font-heading text-sm font-bold text-foreground truncate">{title}</div>
                         <div className="text-xs text-muted-foreground truncate">
-                            {artist}{album ? `, ${album}` : ''}
+                            {formatArtistName(artist)}{album ? `, ${album}` : ''}
                         </div>
                     </div>
                 )}

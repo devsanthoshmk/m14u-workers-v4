@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { TrackArtwork } from '@/components/song/TrackArtwork';
 import { cn } from '@/lib/utils';
-import { formatDuration } from '@/utils/format';
+import { formatArtistName, formatDuration } from '@/utils/format';
 import {
     refKey,
     type ImportSource,
@@ -34,6 +34,7 @@ import { resolveCatalogSearchRoute } from '@/services/catalog/policy';
 import { canPlayHomeProvider } from '@/services/music/homeCollections';
 import type { useHomeCollections } from '@/hooks/useHomeCollections';
 import { useSavedLibrary } from '@/hooks/useSavedLibrary';
+import { useDismissOnBack } from '@/hooks/useDismissOnBack';
 import { homeTargetKey } from '@/services/music/homeCollections';
 import { entityArtwork } from '@/services/music/artwork';
 import { appSavedLibrary } from '@/services/music/appCollections';
@@ -59,6 +60,8 @@ interface HomeCollectionSheetProps {
 export function HomeCollectionSheet(props: HomeCollectionSheetProps) {
     const dialogRef = useRef<HTMLDialogElement>(null);
     const { selection, onClose } = props;
+
+    useDismissOnBack(Boolean(selection), onClose);
 
     useEffect(() => {
         const element = dialogRef.current;
@@ -131,6 +134,8 @@ function HomeCollectionSheetBody({
         (selection.completeness !== 'complete' || selection.nextCursor !== null || selection.rowsOmitted);
 
     const providerLabels = { artist: 'Artist', album: 'Album', song: 'Track', playlist: 'Playlist', channel: 'Channel' };
+    const displayName = providerRef?.kind === 'artist' || providerRef?.kind === 'channel'
+        ? formatArtistName(selection.name) : selection.name;
     const kindLabel = providerRef ? providerLabels[providerRef.kind]
         : isLocal ? 'Your playlist' : isMix ? 'Generated mix' : 'Artist gallery';
 
@@ -256,7 +261,7 @@ function HomeCollectionSheetBody({
                         <CollectionArtwork
                             cover={selection.cover}
                             seed={seedKey}
-                            alt={selection.name || kindLabel}
+                            alt={displayName || kindLabel}
                             shapeHint={providerRef?.kind === 'artist' ? 'round' : 'square'}
                         />
                     </div>
@@ -305,7 +310,7 @@ function HomeCollectionSheetBody({
                             </form>
                         ) : (
                             <h2 id="home-collection-title" className="font-heading text-lg sm:text-xl font-bold tracking-tight leading-snug break-words">
-                                {selection.status === 'loading' ? `Loading ${kindLabel.toLowerCase()}…` : selection.name || kindLabel}
+                                {selection.status === 'loading' ? `Loading ${kindLabel.toLowerCase()}…` : displayName || kindLabel}
                             </h2>
                         )}
 
@@ -461,7 +466,7 @@ function HomeCollectionSheetBody({
                     <div className="rounded-xl border border-[var(--border-strong)] bg-surface/80 p-3.5 space-y-3">
                         <div className="flex items-center justify-between gap-2">
                             <p className="text-xs font-semibold text-foreground">
-                                {pendingSource ? 'Add song to playlist' : `Import “${selection.name}” into a local playlist`}
+                                {pendingSource ? 'Add song to playlist' : `Import “${displayName}” into a local playlist`}
                             </p>
                             <button
                                 type="button"
@@ -643,25 +648,28 @@ function RelatedCollections({ title, items, onOpen }: {
         <section aria-label={title} className="space-y-2">
             <h3 className="font-heading text-sm font-semibold">{title}</h3>
             <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {items.map((item, index) => (
-                    <li key={`${refKey(item.ref)}-${index}`} className="min-w-0">
-                        <button type="button" onClick={() => void onOpen(item.ref)}
-                            aria-label={`Open ${item.kind} ${item.name}`}
-                            className="flex w-full items-center gap-2.5 rounded-lg p-2 text-left hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-primary">
-                            <div className="size-10 shrink-0">
-                                <CollectionArtwork
-                                    cover={item.artwork ? { kind: 'image', shape: item.kind === 'artist' ? 'round' : 'square', url: item.artwork }
-                                        : entityArtwork(item)}
-                                    seed={refKey(item.ref)}
-                                    alt=""
-                                    shapeHint={item.kind === 'artist' ? 'round' : 'square'}
-                                    className={item.kind === 'artist' ? undefined : 'rounded-[8px]'}
-                                />
-                            </div>
-                            <span className="min-w-0 break-words text-sm font-medium">{item.name}</span>
-                        </button>
-                    </li>
-                ))}
+                {items.map((item, index) => {
+                    const name = item.kind === 'artist' ? formatArtistName(item.name) : item.name;
+                    return (
+                        <li key={`${refKey(item.ref)}-${index}`} className="min-w-0">
+                            <button type="button" onClick={() => void onOpen(item.ref)}
+                                aria-label={`Open ${item.kind} ${name}`}
+                                className="flex w-full items-center gap-2.5 rounded-lg p-2 text-left hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-primary">
+                                <div className="size-10 shrink-0">
+                                    <CollectionArtwork
+                                        cover={item.artwork ? { kind: 'image', shape: item.kind === 'artist' ? 'round' : 'square', url: item.artwork }
+                                            : entityArtwork(item)}
+                                        seed={refKey(item.ref)}
+                                        alt=""
+                                        shapeHint={item.kind === 'artist' ? 'round' : 'square'}
+                                        className={item.kind === 'artist' ? undefined : 'rounded-[8px]'}
+                                    />
+                                </div>
+                                <span className="min-w-0 break-words text-sm font-medium">{name}</span>
+                            </button>
+                        </li>
+                    );
+                })}
             </ul>
         </section>
     );
@@ -696,7 +704,7 @@ function CollectionTrackRow({
     onRemove?: () => void;
     onImportSong?: () => void;
 }) {
-    const artistNames = song.artists.map((a) => a.name).filter(Boolean).join(', ') || 'Unknown artist';
+    const artistNames = song.artists.map((a) => formatArtistName(a.name)).filter(Boolean).join(', ') || 'Unknown artist';
     const duration = song.durationSeconds ? formatDuration(song.durationSeconds) : '';
 
     return (

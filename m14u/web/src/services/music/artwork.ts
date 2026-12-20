@@ -32,6 +32,10 @@ export function entityArtwork(
       return { kind: 'image', shape: entity.kind === 'artist' ? 'round' : 'square', url: entity.artwork };
     case 'album':
     case 'playlist': {
+      // YouTube exposes a playlist cover in search and playlist metadata.
+      if (entity.kind === 'playlist' && entity.ref.provider === 'youtube' && entity.artwork) {
+        return { kind: 'image', shape: 'square', url: entity.artwork };
+      }
       const tracks = entity.tracks;
       const remaining = tracks
         ? tracks.nextCursor ? 'pending' : tracks.completeness === 'complete' ? 'empty' : 'unknown'

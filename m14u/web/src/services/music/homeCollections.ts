@@ -5,7 +5,7 @@ import { appMusic, appUserPlaylists, getAppMusicCollections, getHomeBrowseCollec
 import { appSongRef, toPlayerTrack } from './appAdapters';
 import { collectionArtwork, entityArtwork, type ArtworkDescriptor } from './artwork';
 import type { EntityRef, PresentedEntity, TrackCollectionRef, UserPlaylist } from './collections';
-import { fail, ok, refKey, validId, type Album, type ArtistGallery, type ChannelRef, type MusicError, type Provider, type Ref, type Result, type Song } from './domain';
+import { fail, ok, refKey, validId, type Album, type ArtistGallery, type ChannelRef, type MusicError, type Page, type Provider, type Ref, type Result, type Song } from './domain';
 import { searchHomeCategories, type HomeCategory } from './homeCategorySearch';
 import { normalizeEntity } from './normalize';
 
@@ -292,7 +292,19 @@ export async function hydrateHomeCover(ref: RefForCover, signal?: AbortSignal) {
   if (ref?.kind !== 'album' && ref?.kind !== 'playlist') return fail<ArtworkDescriptor>('invalid-input', 'Select an album or playlist cover');
   const collections = getAppMusicCollections();
   const request = ref.kind === 'playlist' ? { limit: 4 } : {};
-  const first = await collections.tracks(ref, request, { signal });
+  let first: Result<Page<Song>>;
+  if (ref.provider === 'youtube' && ref.kind === 'playlist') {
+    const detail = await collections.details(ref, request, { signal });
+    if (!detail.ok) return detail;
+    if (detail.data.cover.kind === 'image') return ok(detail.data.cover, detail.warnings);
+    const entity = detail.data.entity;
+    if (entity.kind !== 'playlist' || !entity.tracks) {
+      return fail<ArtworkDescriptor>('invalid-response', 'Provider did not return playlist tracks');
+    }
+    first = ok(entity.tracks, detail.warnings);
+  } else {
+    first = await collections.tracks(ref, request, { signal });
+  }
   if (!first.ok) return first;
   const { items, nextCursor, completeness } = first.data;
   if (first.warnings.includes('rows-omitted')) return ok(collectionArtwork([], 'unknown'));
@@ -302,7 +314,7 @@ export async function hydrateHomeCover(ref: RefForCover, signal?: AbortSignal) {
   const second = await collections.tracks(ref, { ...request, cursor: nextCursor }, { signal });
   if (!second.ok) return second;
   if (second.warnings.includes('rows-omitted')) return ok(collectionArtwork(items, 'unknown'));
-  const remaining = second.data.nextCursor ? 'pending' : second.data.completeness === 'complete' ? 'empty' : 'unknown';
+  const remaining = second.data.completeness === 'complete' ? 'empty' : 'unknown';
   return ok(collectionArtwork([...items, ...second.data.items], remaining));
 }
 

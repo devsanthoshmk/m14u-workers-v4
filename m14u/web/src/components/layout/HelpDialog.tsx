@@ -6,6 +6,7 @@ import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
 import { isNative } from '@/lib/utils/platform';
+import { useDismissOnBack } from '@/hooks/useDismissOnBack';
 
 const SHORTCUTS = [
     { key: 'Space', desc: 'Play or pause active track' },
@@ -23,6 +24,8 @@ export function HelpDialog() {
     const setOpen = useUIStore(s => s.setHelpDialogOpen);
     const ref = useRef<HTMLDialogElement>(null);
     const native = isNative();
+
+    useDismissOnBack(isOpen, () => setOpen(false));
 
     useEffect(() => {
         const element = ref.current;

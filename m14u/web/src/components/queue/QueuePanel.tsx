@@ -12,6 +12,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { useUIStore } from '@/stores/uiStore';
 import { compactTrackArtworkUrls } from '@/utils/trackArtwork';
 import { TrackArtwork } from '@/components/song/TrackArtwork';
+import { formatArtistName } from '@/utils/format';
 import { X, Trash2, GripVertical, Play, ChevronLeft, ListMusic } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -255,7 +256,7 @@ function QueueItemRow({ item, isCurrent = false, isPlayed = false }: { item: Que
                 <p className={cn('truncate text-sm font-medium', isCurrent ? 'text-primary' : isPlayed ? 'text-secondary-foreground' : 'text-foreground')} title={title}>
                     {title}
                 </p>
-                <p className="truncate text-xs text-muted-foreground">{s.artist?.name || s.author}</p>
+                <p className="truncate text-xs text-muted-foreground">{formatArtistName(s.artist?.name || s.author)}</p>
             </div>
             <div className="flex shrink-0 items-center">
                 {!isCurrent && (

@@ -7,6 +7,7 @@ import { useUIStore } from '@/stores/uiStore';
 import { useSearchStore } from '@/lib/stores/search';
 import { SongRow } from '@/components/song/SongRow';
 import { SongCard } from '@/components/song/SongCard';
+import { formatArtistName } from '@/utils/format';
 import { DEBOUNCE } from '@/utils/constants';
 import { catalogApi } from '@/services/catalog/apiClient';
 import { isNative } from '@/lib/utils/platform';
@@ -400,7 +401,7 @@ export function SearchPage() {
                 {current && songDiscovery && (
                     <section aria-labelledby="similar-songs-heading" className="mb-6 max-w-2xl rounded-xl bg-surface px-4 py-5 sm:px-5">
                         <h2 id="similar-songs-heading" className="font-heading font-bold wrap-anywhere">
-                            Looking for “{songDiscovery.song.title}” by {songDiscovery.song.author}?
+                            Looking for “{songDiscovery.song.title}” by {formatArtistName(songDiscovery.song.author)}?
                         </h2>
                         <p role="status" className="mt-1 text-sm text-muted-foreground">
                             We found it on YouTube Music, but couldn’t find a matching track on JioSaavn.{' '}
@@ -451,7 +452,7 @@ export function SearchPage() {
                                         className={`flex min-h-11 w-full items-center gap-3 rounded-xl bg-surface p-3 text-left text-sm font-semibold hover:bg-surface-hover ${focusRing}`}
                                     >
                                         <Tv aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-                                        <span className="min-w-0 wrap-anywhere">{channel.name}</span>
+                                        <span className="min-w-0 wrap-anywhere">{formatArtistName(channel.name)}</span>
                                     </button>
                                 </li>
                             ))}

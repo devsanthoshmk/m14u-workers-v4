@@ -24,6 +24,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { useUIStore, type HomeFilterId } from '@/stores/uiStore';
 import { SongCard } from '@/components/song/SongCard';
 import { TrackArtwork } from '@/components/song/TrackArtwork';
+import { formatArtistName } from '@/utils/format';
 import { compactTrackArtworkUrls } from '@/utils/trackArtwork';
 import { matchesCatalog, useCatalogStore } from '@/stores/catalogStore';
 import { toPlayerTrack } from '@/services/music/appAdapters';
@@ -767,6 +768,13 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                 ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
                 : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4';
 
+    const catalogPlaylists = useMemo(() => {
+        const chartKeys = new Set(home.sections.charts.status === 'ready'
+            ? home.sections.charts.items.map(item => refKey(item.entity.ref))
+            : []);
+        return home.sections.providerPlaylists.items.filter(item => !chartKeys.has(refKey(item.entity.ref)));
+    }, [home.sections.charts, home.sections.providerPlaylists.items]);
+
     return useMemo(() => (
         <div className="w-full min-h-full px-3 sm:px-5 lg:px-7 py-3.5 md:py-5 pb-6 space-y-6 md:space-y-8">
             <HomeCollectionSheet
@@ -1307,7 +1315,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                         >
                             {filteredQuickPicks.map((track, index) => {
                                 const title = track.name || track.title || 'Untitled track';
-                                const artist = track.artist?.name || track.author || 'Unknown artist';
+                                const artist = formatArtistName(track.artist?.name || track.author) || 'Unknown artist';
                                 const isCurrent = currentSongId === track.id;
                                 const isPlayingThis = isCurrent && isPlaying;
                                 const isLiked = favoriteIds.has(track.id);
@@ -1453,7 +1461,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
             )}
 
             {/* ─── 5. Provider Playlists Shelf (2x2 collage cards) ─── */}
-            {!hasFilterEmptyState && (
+            {!hasFilterEmptyState && (catalogPlaylists.length > 0 || home.sections.providerPlaylists.status !== 'ready') && (
                 <ProviderCollectionShelf
                     headingId="heading-featured-playlists"
                     sectionKey="providerPlaylists"
@@ -1461,7 +1469,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
                     subtitle="Open playlists from catalog browse or search"
                     shape="square"
                     status={home.sections.providerPlaylists.status}
-                    items={home.sections.providerPlaylists.items}
+                    items={catalogPlaylists}
                     errorMessage={home.sections.providerPlaylists.error?.message}
                     onRetry={(key) => void home.retry(key)}
                     onSelect={(item) => void home.select({ kind: 'provider', ref: item.entity.ref })}
@@ -1663,6 +1671,7 @@ export function HomePage({ isActive = true }: { isActive?: boolean }) {
         </div>
     ), [
         activeLanguagesLabel,
+        catalogPlaylists,
         androidData,
         chooseCatalog,
         filterStatusSummary,

@@ -4,6 +4,12 @@ Capacitor loads the live web UI directly from Cloudflare Pages. [`capacitor.conf
 
 Android disables the website's JioSaavn/Open Audio catalog switch while still using [`CatalogDialog.tsx`](../m14u/web/src/components/layout/CatalogDialog.tsx) for first-run listening-language setup, Settings, and resolver diagnostics. Because Capacitor injects the native bridge into the configured `server.url` origin, `isNative()` remains true and the app sends `catalog=youtube` for search and suggestions to the configured Cloudflare catalog Worker by default; stream extraction and playback use the JS-first + native pipeline below. For resiliency during YouTube failures or outages, [`jiosaavn.ts`](../m14u/web/src/services/jiosaavn/jiosaavn.ts) permits explicit `{ allowNative: true }` requests where the guarded Android fallback requires them, and [`PlaybackService.kt`](../m14u/android/app/src/main/java/dev/m14u/app/PlaybackService.kt) resolves unprimed `jiosaavn:` tracks against `BuildConfig.JIOSAAVN_AUDIO_ORIGIN` (defaulting to `https://m14u-jiosaavn.vercel.app`) with fallback to `BuildConfig.JIOSAAVN_AUDIO_FALLBACK_ORIGIN` (defaulting to `https://m14u-jiosaavn.onrender.com`).
 
+## Android Back
+
+[MainActivity](../m14u/android/app/src/main/java/dev/m14u/app/MainActivity.java) uses WebView history before it backgrounds the task. The [web overlay hook](../m14u/web/src/hooks/useDismissOnBack.ts) adds one same-route entry while dialogs, collection sheets, or player overlays are open. Back dismisses the most recently opened overlay first. When the overlay stack is empty, normal route Back and task backgrounding resume. Build 7 already supplies the native callback, so the overlay fix ships with the Pages web app.
+
+Verify gesture Back and the Back button in Settings, in a Home collection sheet, and with Track & Stream Info open. For stacked overlays, repeat Back and confirm only the top overlay closes each time.
+
 ## Offline fallback and origin isolation
 
 [`MainActivity.java`](../m14u/android/app/src/main/java/dev/m14u/app/MainActivity.java) installs `OfflineBridgeWebViewClient` (backed by `OfflineFallbackPolicy`) over Capacitor’s `BridgeWebViewClient`:

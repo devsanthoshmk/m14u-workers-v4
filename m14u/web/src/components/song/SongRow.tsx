@@ -7,6 +7,7 @@ import { Play, Plus, Heart, ListPlus, MoreHorizontal } from 'lucide-react';
 import { usePlayerStore } from '@/stores/playerStore';
 import { compactTrackArtworkUrls } from '@/utils/trackArtwork';
 import { toTrackItem } from '@/utils/trackMetadata';
+import { formatArtistName } from '@/utils/format';
 import { cn } from '@/lib/utils';
 import type { Song, TrackItem } from '@/types/music';
 import { useState, useRef, useEffect } from 'react';
@@ -23,7 +24,7 @@ export function SongRow({ song, index = 0, showIndex = false, onPlay }: SongRowP
     const track = toTrackItem(song);
     const songId = track.id;
     const songTitle = track.name || track.title;
-    const songArtist = track.artist?.name || track.author;
+    const songArtist = formatArtistName(track.artist?.name || track.author);
     const songAlbum = track.album?.name;
     const songDuration = track.duration;
     

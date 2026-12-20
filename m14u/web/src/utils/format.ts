@@ -88,3 +88,12 @@ export function shuffleArray<T>(array: T[]): T[] {
 export function clamp(value: number, min: number, max: number): number {
     return Math.min(Math.max(value, min), max);
 }
+
+/**
+ * Strips YouTube's auto-generated " - Topic" suffix for display while leaving
+ * underlying track metadata, IDs, and matching logic untouched.
+ */
+export function formatArtistName(name: string | null | undefined): string {
+    if (!name) return '';
+    return name.replace(/\s+-\s+Topic\s*$/i, '').trim() || name;
+}

@@ -153,7 +153,7 @@ function CollageSlotTile({
 /**
  * Renders ArtworkDescriptor shapes consistently:
  * - 'image' (`round` for artists, `square` for songs/collections)
- * - 'collage' (`2x2` row-major tile preserving slot order, nulls, pending, empty, unknown)
+ * - 'collage' (a single tile for zero or one distinct cover, otherwise a row-major grid)
  */
 export function CollectionArtwork({
     cover,
@@ -178,7 +178,16 @@ export function CollectionArtwork({
         );
     }
 
-    if (cover.kind === 'image') {
+    const urls = cover.kind === 'collage'
+        ? new Set(cover.slots.flatMap(slot => {
+            const url = slot.state === 'track' ? resolvePresentationArtworkUrl(slot.url) : null;
+            return url ? [url] : [];
+        }))
+        : null;
+    const hasPending = cover.kind === 'collage' && cover.slots.some(slot => slot.state === 'pending');
+
+    if (cover.kind === 'image' || (urls && urls.size < 2)) {
+        const url = cover.kind === 'image' ? cover.url : [...(urls ?? [])][0] ?? null;
         return (
             <div
                 className={cn(
@@ -187,7 +196,9 @@ export function CollectionArtwork({
                     className,
                 )}
             >
-                <ImageWithFallback src={cover.url} seed={seed} alt={alt} shape={resolvedShape} />
+                {!url && hasPending
+                    ? <ArtworkPendingPlaceholder slotState="pending" className="size-full" />
+                    : <ImageWithFallback src={url} seed={seed} alt={alt} shape={resolvedShape} />}
             </div>
         );
     }

@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { useNavigate } from 'react-router-dom';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUIStore } from '@/stores/uiStore';
-import { formatDuration } from '@/utils/format';
+import { formatArtistName, formatDuration } from '@/utils/format';
 import { compactTrackArtworkUrls } from '@/utils/trackArtwork';
 import { PlayerControls } from './PlayerControls';
 import { VolumeControl } from './VolumeControl';
@@ -67,7 +67,7 @@ export function PlayerBar() {
 
     const songId = currentSong.id;
     const songTitle = currentSong.name || currentSong.title;
-    const songArtist = currentSong.artist?.name || currentSong.author;
+    const songArtist = formatArtistName(currentSong.artist?.name || currentSong.author);
     const artwork = compactTrackArtworkUrls(currentSong, 120);
     const isFavorite = songId ? usePlayerStore.getState().isFavorite(songId) : false;
 

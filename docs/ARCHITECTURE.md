@@ -18,6 +18,8 @@ See [iOS readiness](IOS-READINESS.md) for what a future Capacitor iOS build can 
 
 Home reuses its rendered shelf markup across an unchanged reveal. Its scroll container restores the saved position once the active discovery lanes are ready and contains card menu portals so they hide with Home. Home cards prefer compact cover candidates and use asynchronous decoding for lazy artwork. Scrollable song artwork creates its image element near the viewport (when `IntersectionObserver` is available) so offscreen image loads do not retain removed route trees or slow down route switches.
 
+The Android WebView uses a same-route history entry for its stack of dialogs and playback overlays. See [Android Back](CAPACITOR.md#android-back).
+
 ## Catalog metadata
 
 The [music gateway](MUSIC-GATEWAY.md) normalizes independent provider APIs, pagination, and local library operations. The [Home hook](../m14u/web/src/hooks/useHomeCollections.ts) and console share [app composition](../m14u/web/src/services/music/appCollections.ts) for typed Home discovery, chart playlists, details, track pages, and IndexedDB user playlists. Explore uses typed search and suggestions through that facade, and legacy list loads assemble typed provider details and cursors. The lyrics panel uses the application facade and validates LRCLIB candidates before an eligible provider fallback. See [current client ownership](MUSIC-GATEWAY.md#client-ownership) and the [gateway adoption plan](MUSIC-GATEWAY-PLAN.md) for the consumer map, provider strategy, and verification.

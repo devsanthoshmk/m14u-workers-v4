@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { ChevronLeft, ChevronRight, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { formatArtistName } from '@/utils/format';
 import { cn } from '@/lib/utils';
 import { refKey, type PresentedEntity, type Result, type UserPlaylist } from '@/services/music';
 import type { HomeCategory, HomeCategoryItem } from '@/services/music/homeCategorySearch';
@@ -244,9 +245,10 @@ export function ProviderEntityCard<T extends PresentedEntity<'artist' | 'album' 
     const observerRef = useObservePendingCover(item, key, handleVisible);
 
     const subtitle = entity.kind === 'album' || entity.kind === 'song'
-        ? entity.artists.map(artist => artist.name).filter(Boolean).join(', ') || (entity.kind === 'song' ? 'Song' : 'Album')
+        ? entity.artists.map(artist => formatArtistName(artist.name)).filter(Boolean).join(', ') || (entity.kind === 'song' ? 'Song' : 'Album')
         : entity.description || (entity.kind === 'artist' ? 'Artist' : 'Playlist');
-    const label = entity.kind === 'song' ? `Play song ${entity.name}` : `Open ${entity.kind} ${entity.name}`;
+    const name = entity.kind === 'artist' ? formatArtistName(entity.name) : entity.name;
+    const label = entity.kind === 'song' ? `Play song ${name}` : `Open ${entity.kind} ${name}`;
 
     return (
         <div ref={observerRef} className="w-[136px] sm:w-[156px] lg:w-[172px] shrink-0 snap-start">
@@ -260,13 +262,13 @@ export function ProviderEntityCard<T extends PresentedEntity<'artist' | 'album' 
                     <CollectionArtwork
                         cover={item.cover}
                         seed={key}
-                        alt={item.entity.name}
+                        alt={name}
                         shapeHint={isArtist ? 'round' : 'square'}
                     />
                 </div>
                 <div className={cn('min-w-0 w-full px-0.5', isArtist && 'text-center')}>
-                    <span className="line-clamp-2 break-words text-[13.5px] font-semibold leading-snug text-foreground" title={item.entity.name}>
-                        {item.entity.name}
+                    <span className="line-clamp-2 break-words text-[13.5px] font-semibold leading-snug text-foreground" title={name}>
+                        {name}
                     </span>
                     <span className="mt-0.5 block truncate text-[12px] text-muted-foreground" title={subtitle}>
                         {subtitle}

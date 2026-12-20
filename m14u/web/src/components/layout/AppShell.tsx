@@ -15,6 +15,7 @@ import {
     X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useDismissOnBack } from '@/hooks/useDismissOnBack';
 import { useHomeCollections } from '@/hooks/useHomeCollections';
 import { Sidebar } from './Sidebar';
 import { ResizeHandle } from './ResizeHandle';
@@ -253,6 +254,8 @@ export function AppShell({ children }: { children?: ReactNode }) {
         setLyricsOpen(false);
         setHistoryOpen(false);
     };
+
+    useDismissOnBack(showRightPanel && !isDesktopSidePanel, closeAllPanels);
 
     const handleTopbarSearchChange = (value: string) => {
         if (isSearchRoute) {

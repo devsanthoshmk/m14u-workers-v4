@@ -110,6 +110,39 @@ test('Home persists local playlists and fits phone and desktop layouts in both t
   await assertFitsViewport(page, 1440);
 });
 
+test('Android WebView history dismisses Settings and collection overlays in order', { timeout: 45_000 }, async t => {
+  const page = await openHome(t, await startHomeBrowser(t), 390);
+  await page.evaluate(() => { window.Capacitor.getPlatform = () => 'android'; });
+  const name = 'Back navigation playlist';
+  await createPlaylist(page, name);
+  const opener = page.getByRole('button', { name: `Open playlist ${name}`, exact: true });
+  const sheet = page.getByRole('dialog', { name });
+  await sheet.waitFor();
+
+  await page.evaluate(async () => {
+    const { useCatalogStore } = await import('/src/stores/catalogStore.ts');
+    useCatalogStore.getState().openSettings();
+  });
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await settings.waitFor();
+  const initialLength = await page.evaluate(() => window.history.length);
+  await page.evaluate(() => window.history.back());
+  await settings.waitFor({ state: 'hidden' });
+  await sheet.waitFor();
+  await page.waitForFunction(() => Boolean(window.history.state?.m14uOverlay));
+  assert.equal(await page.evaluate(() => window.history.length), initialLength);
+
+  await page.evaluate(() => window.history.back());
+  await sheet.waitFor({ state: 'hidden' });
+  assert.equal(new URL(page.url()).pathname, '/');
+  assert.equal(await page.evaluate(() => window.history.state?.m14uOverlay), undefined);
+
+  await opener.click();
+  await sheet.waitFor();
+  await page.getByRole('button', { name: 'Close collection details' }).click();
+  await page.waitForFunction(() => !window.history.state?.m14uOverlay);
+});
+
 const longTitle = 'தமிழ் இசை • 日本語のメロディー • An evening song for the whole city';
 const playlistName = 'Fixture featured playlist';
 const coverUrl = 'https://covers.example.test/artist.png';
@@ -283,6 +316,10 @@ test('Populated Home fits sparse Quick picks and scrolls full Quick picks withou
 test('Home renders provider artwork and persists imports in the selected local playlist', { timeout: 60_000 }, async t => {
   const fixture = populatedFixture(16);
   const page = await openHome(t, await startHomeBrowser(t), 390, fixture.respond);
+  await page.getByRole('region', { name: 'Charts', exact: true }).getByRole('button', { name: 'Open playlist Fixture chart', exact: true }).waitFor();
+  assert.equal(await page.getByRole('region', { name: 'Catalog playlists', exact: true }).getByRole('button', {
+    name: 'Open playlist Fixture chart', exact: true,
+  }).count(), 0);
   for (const [name, source] of [
     ['Fixture placeholder artist', '/branding/mark.svg'],
     ['Fixture covered artist', coverUrl],
@@ -626,7 +663,13 @@ test('Batch D UI polish: modal focus, single /search box, Open Audio Home & NowP
   await page.getByRole('button', { name: 'Track info' }).click();
   await page.getByText('Track ID', { exact: true }).waitFor();
   assert.equal(await page.getByText('Video ID', { exact: true }).count(), 0);
-  await page.getByRole('button', { name: 'Close track info' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const info = page.getByRole('dialog', { name: 'Track & Stream Info' });
+  const bounds = await info.boundingBox();
+  assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
+  await page.mouse.click(4, 4);
+  await info.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   // Wait for unavailable-lyrics auto-fallback to Up Next, then openLyrics() must switch back to Synced Lyrics
   await page.waitForFunction(() => {

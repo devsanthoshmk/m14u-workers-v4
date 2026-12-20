@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertCircle, ListPlus, Loader2, Plus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useDismissOnBack } from '@/hooks/useDismissOnBack';
 import type { ImportSource, PlaylistImportResult, RequestContext, Result, UserPlaylist } from '@/services/music';
 
 interface AddToPlaylistDialogProps {
@@ -15,6 +16,8 @@ interface AddToPlaylistDialogProps {
 export function AddToPlaylistDialog(props: AddToPlaylistDialogProps) {
     const dialogRef = useRef<HTMLDialogElement>(null);
     const { target, onClose } = props;
+
+    useDismissOnBack(Boolean(target), onClose);
 
     useEffect(() => {
         const element = dialogRef.current;

@@ -2187,7 +2187,7 @@ test('CollectionArtwork preserves round artists and 2x2 row-major collage slots 
             shape: 'square',
             slots: [
                 { state: 'track', ref: { provider: 'jiosaavn', kind: 'song', id: 's1' }, url: 'https://example.test/c1.jpg' },
-                { state: 'track', ref: { provider: 'jiosaavn', kind: 'song', id: 's1' }, url: 'https://example.test/c1.jpg' },
+                { state: 'track', ref: { provider: 'jiosaavn', kind: 'song', id: 's2' }, url: 'https://example.test/c2.jpg' },
                 { state: 'pending' },
                 { state: 'empty' },
             ],
@@ -2195,9 +2195,19 @@ test('CollectionArtwork preserves round artists and 2x2 row-major collage slots 
         seed: 'pl-1',
     }));
     assert.match(collageHtml, /grid-cols-2 grid-rows-2/);
-    assert.equal(collageHtml.match(/c1\.jpg/g)?.length, 2);
+    assert.equal(collageHtml.match(/c1\.jpg/g)?.length, 1);
+    assert.equal(collageHtml.match(/c2\.jpg/g)?.length, 1);
     assert.match(collageHtml, /animate-pulse/);
     assert.doesNotMatch(collageHtml, /metadata-leak/);
+});
+
+test('YouTube playlist presentation keeps the provider cover when available', async () => {
+    const { entityArtwork } = await server.ssrLoadModule('/web/src/services/music/artwork.ts');
+    const { normalizeEntity } = await server.ssrLoadModule('/web/src/services/music/normalize.ts');
+    const url = 'https://i.ytimg.com/playlist-cover.jpg';
+    const playlist = normalizeEntity('youtube', 'playlist', { id: 'PLfixture', name: 'Pop playlist', img: url });
+    assert.deepEqual(entityArtwork(playlist), { kind: 'image', shape: 'square', url });
+    assert.equal(entityArtwork({ ...playlist, artwork: null }).kind, 'collage');
 });
 
 test('Home browse follows the active catalog and searches missing mood and genre lanes', async (t) => {
@@ -2600,24 +2610,18 @@ test('TrackArtworkFallback, resolvePresentationArtworkUrl, and CollectionArtwork
     assert.match(missingArtist, /branding\/mark\.svg/);
 
     // Collage uses seeded M14U mark for missing-track, empty, and unknown tiles while keeping pending shimmer distinct
-    const collageStates = renderToStaticMarkup(createElement(CollectionArtwork, {
-        cover: {
-            kind: 'collage',
-            shape: 'square',
-            slots: [
-                { state: 'track', ref: { provider: 'jiosaavn', kind: 'song', id: 's-missing' }, url: null },
-                { state: 'pending' },
-                { state: 'empty' },
-                { state: 'unknown' },
-            ],
-        },
+    const track = { state: 'track', ref: { provider: 'jiosaavn', kind: 'song', id: 's1' }, url: 'https://example.test/cover.jpg' };
+    const renderSlots = slots => renderToStaticMarkup(createElement(CollectionArtwork, {
+        cover: { kind: 'collage', shape: 'square', slots },
         seed: 'pl-states',
     }));
-    assert.equal(collageStates.match(/data-artwork-fallback="m14u-mark"/g)?.length, 3);
-    assert.match(collageStates, /data-slot-state="pending"/);
-    assert.match(collageStates, /data-slot-state="empty"/);
-    assert.match(collageStates, /data-slot-state="unknown"/);
-    assert.doesNotMatch(collageStates, /lucide-(?:music|disc)/);
+    const repeated = renderSlots(Array(4).fill(track));
+    assert.equal(repeated.match(/<img /g)?.length, 1);
+    assert.doesNotMatch(repeated, /grid-cols-2/);
+
+    const missing = renderSlots([{ ...track, url: null }, { state: 'empty' }, { state: 'unknown' }, { state: 'empty' }]);
+    assert.equal(missing.match(/data-artwork-fallback="m14u-mark"/g)?.length, 1);
+    assert.doesNotMatch(missing, /grid-cols-2|lucide-(?:music|disc)/);
 });
 
 test('PlayerBar exposes Lyrics and Up next while History lives in desktop sidebar', async (t) => {
@@ -3092,7 +3096,7 @@ test('CollectionArtwork pending shimmer uses gradient + music note distinct from
         },
         seed: 'pending-collage',
     }));
-    assert.equal(pendingSlotHtml.match(/data-slot-state="pending"/g)?.length, 4);
+    assert.equal(pendingSlotHtml.match(/data-slot-state="pending"/g)?.length, 1);
     assert.match(pendingSlotHtml, /bg-gradient-to-br/);
     assert.doesNotMatch(pendingSlotHtml, /data-artwork-fallback="m14u-mark"/);
 });

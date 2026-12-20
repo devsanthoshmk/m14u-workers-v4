@@ -10,6 +10,7 @@ import { isAndroid, isNative } from '@/lib/utils/platform';
 import type { NativeCapabilities } from '@/plugins/NativePlayback';
 import { AndroidAppUpdateLinks } from './AndroidAppUpdateNotice';
 import { getDiagnostics } from '@/services/homeDiscovery';
+import { useDismissOnBack } from '@/hooks/useDismissOnBack';
 import { Languages, Activity, Disc3, X, ChevronDown, Palette } from 'lucide-react';
 import { MobileAppPromo } from '@/components/MobileAppPromo';
 
@@ -35,6 +36,8 @@ export function CatalogDialog({ androidCapabilities }: { androidCapabilities: Na
     const provider = useCatalogStore(s => s.provider);
     const choose = useCatalogStore(s => s.choose);
     const close = useCatalogStore(s => s.closeDialog);
+
+    useDismissOnBack(dialog !== null, close);
 
     const languages = useListeningPreferences(s => s.languages);
     const setLanguages = useListeningPreferences(s => s.setLanguages);
@@ -174,7 +177,7 @@ export function CatalogDialog({ androidCapabilities }: { androidCapabilities: Na
                         Music catalog
                     </div>
                     <span className="text-[11px] text-muted-foreground">
-                        {dialog === 'intro' ? 'Default: JioSaavn' : 'Keeps active queue'}
+                        {dialog === 'intro' ? (native ? 'YouTube Music' : 'Default: JioSaavn') : 'Keeps active queue'}
                     </span>
                 </div>
 
@@ -271,7 +274,9 @@ export function CatalogDialog({ androidCapabilities }: { androidCapabilities: Na
             {dialog === 'settings' && (
                 <section className="mt-4 space-y-1">
                     <AudioQualitySelect />
-                    <p className="text-xs text-muted-foreground">Applies to JioSaavn playback.</p>
+                    <p className="text-xs text-muted-foreground">
+                        {native ? 'Applies during JioSaavn fallback playback.' : 'Applies to JioSaavn playback.'}
+                    </p>
                 </section>
             )}
 

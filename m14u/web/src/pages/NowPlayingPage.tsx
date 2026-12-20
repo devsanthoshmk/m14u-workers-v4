@@ -39,7 +39,8 @@ import {
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUIStore } from '@/stores/uiStore';
 import { useSleepTimer } from '@/hooks/useSleepTimer';
-import { formatDuration } from '@/utils/format';
+import { useDismissOnBack } from '@/hooks/useDismissOnBack';
+import { formatArtistName, formatDuration } from '@/utils/format';
 import { trackProviderUrl, trackShareUrl } from '@/utils/trackShare';
 import { trackArtworkUrls } from '@/utils/trackArtwork';
 import { AudioQualitySelect } from '@/components/player/AudioQualitySelect';
@@ -139,6 +140,12 @@ export function NowPlayingPage() {
         }
     };
 
+    useDismissOnBack(activeStage !== 'cover', () => handleSwitchStage('cover'));
+    useDismissOnBack(showTrackInfo && Boolean(currentSong), () => setShowTrackInfo(false));
+    useDismissOnBack(showVolumeSheet, () => setShowVolumeSheet(false));
+    useDismissOnBack(showSleepTimerSheet, () => setShowSleepTimerSheet(false));
+    useDismissOnBack(showSongMenuSheet, () => setShowSongMenuSheet(false));
+
     const handleLyricsUnavailable = (layout: 'mobile' | 'desktop') => {
         const isDesktop = window.matchMedia('(min-width: 64rem)').matches;
         if ((layout === 'desktop') !== isDesktop) return;
@@ -172,7 +179,7 @@ export function NowPlayingPage() {
     const songId = currentSong?.videoId || currentSong?.id;
     const providerUrl = currentSong && trackProviderUrl(currentSong);
     const title = currentSong?.name || currentSong?.title || 'Untitled track';
-    const artist = currentSong?.artist?.name || currentSong?.author || 'Unknown artist';
+    const artist = formatArtistName(currentSong?.artist?.name || currentSong?.author) || 'Unknown artist';
     const album = currentSong?.album?.name;
     const artworkUrls = currentSong ? trackArtworkUrls(currentSong) : [];
     const artworkKey = JSON.stringify([currentSong?.id, artworkUrls]);
@@ -223,7 +230,7 @@ export function NowPlayingPage() {
     }, [currentSong]);
 
     return (
-        <Dialog.Root modal={false} open={showTrackInfo} onOpenChange={setShowTrackInfo}>
+        <Dialog.Root modal open={showTrackInfo} onOpenChange={setShowTrackInfo}>
         <section
             aria-label="Now playing"
             className="relative flex h-full flex-col isolate overflow-hidden bg-background text-foreground select-none"
@@ -1069,7 +1076,8 @@ export function NowPlayingPage() {
 
             {currentSong && (
                 <Dialog.Portal>
-                    <Dialog.Content aria-describedby={undefined} className="fixed top-[calc(env(safe-area-inset-top)+3.5rem)] right-4 z-50 w-[calc(100%-2rem)] max-w-sm max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-2xl bg-popover border border-[var(--border-strong)] p-4 shadow-2xl space-y-4 sm:top-[calc(env(safe-area-inset-top)+4rem)] sm:right-[max(2rem,calc((100%-80rem)/2+2rem))]">
+                    <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px]" />
+                    <Dialog.Content aria-describedby={undefined} className="fixed inset-x-4 top-[calc(env(safe-area-inset-top)+3.5rem)] z-[51] max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain sm:left-auto sm:w-full sm:max-w-sm rounded-2xl bg-popover border border-[var(--border-strong)] p-4 shadow-2xl space-y-4 sm:top-[calc(env(safe-area-inset-top)+4rem)] sm:right-[max(2rem,calc((100%-80rem)/2+2rem))]">
                         <div className="flex items-center justify-between border-b border-border pb-3">
                             <div className="flex items-center gap-2">
                                 <Radio className="size-4 text-primary" />

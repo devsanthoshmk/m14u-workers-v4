@@ -8,6 +8,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '@/stores/playerStore';
 import { toTrackItem } from '@/utils/trackMetadata';
+import { formatArtistName } from '@/utils/format';
 import { Play, Pause, MoreHorizontal, ListPlus, ListEnd, Heart, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useState, useRef, useEffect, useMemo } from 'react';
@@ -28,7 +29,7 @@ export function SongCard({ song, onPlay, onRemoveFromHistory, onAddToPlaylist }:
     const track = useMemo(() => toTrackItem(song), [song]);
     const songId = track.id;
     const songTitle = track.name || track.title;
-    const songArtist = track.artist?.name || track.author;
+    const songArtist = formatArtistName(track.artist?.name || track.author);
     const songDuration = track.duration;
     
     const [showMenu, setShowMenu] = useState(false);

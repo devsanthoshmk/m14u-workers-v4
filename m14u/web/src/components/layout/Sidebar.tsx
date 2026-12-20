@@ -4,6 +4,7 @@ import { NavLink } from 'react-router-dom';
 import { Home, Compass, Library, ListMusic, History, Settings, Heart } from 'lucide-react';
 import { MobileAppPromo } from '@/components/MobileAppPromo';
 import { CollectionArtwork } from '@/components/home/CollectionArtwork';
+import { formatArtistName } from '@/utils/format';
 import { cn } from '@/lib/utils';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -69,7 +70,8 @@ export function Sidebar({ onSelect, onExplore, active = true }: {
                     {library.saved.slice(0, visibleCount).map(ref => {
                         const entry = library.entries.find(item => refKey(item.ref) === refKey(ref));
                         const detail = entry?.result.ok ? entry.result.data : null;
-                        const name = detail?.entity.name || `${ref.kind === 'artist' ? 'Artist' : ref.kind === 'album' ? 'Album' : 'Playlist'} ${ref.id}`;
+                        const displayName = ref.kind === 'artist' ? formatArtistName(detail?.entity.name) : detail?.entity.name;
+                        const name = displayName || `${ref.kind === 'artist' ? 'Artist' : ref.kind === 'album' ? 'Album' : 'Playlist'} ${ref.id}`;
                         return <button key={refKey(ref)} type="button" onClick={() => onSelect({ kind: 'provider', ref })} title={name} className="flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-primary">
                             <span className="size-9 shrink-0 overflow-hidden rounded-lg"><CollectionArtwork cover={detail?.cover ?? null} seed={refKey(ref)} shapeHint={ref.kind === 'artist' ? 'round' : 'square'} /></span>
                             <span className="min-w-0"><span className="block truncate text-[13px] font-semibold">{name}</span><span className="block text-[11px] text-muted-foreground">{entry && !entry.result.ok ? 'Details unavailable' : ref.provider === 'jiosaavn' ? 'JioSaavn' : 'YouTube'}</span></span>
