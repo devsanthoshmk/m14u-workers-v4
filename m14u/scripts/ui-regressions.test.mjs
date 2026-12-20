@@ -2997,7 +2997,63 @@ test('HomeCollectionSheet deduplicates error banners and places Save to library 
     assert.match(actionBarMatch[0], /Play all/);
     assert.match(actionBarMatch[0], /Import to playlist/);
     assert.match(actionBarMatch[0], /Save to library/);
-    assert.match(readyPlaylistHtml, /rounded-lg border border-border bg-surface/);
+    assert.match(readyPlaylistHtml, /rounded-\[8px\] border border-border bg-surface/);
+    assert.match(readyPlaylistHtml, /size-full rounded-\[8px\] object-cover/);
+
+    const artistSheetHtml = renderToStaticMarkup(createElement(HomeCollectionSheet, {
+        selection: {
+            target: { kind: 'provider', ref: { provider: 'jiosaavn', kind: 'artist', id: '459320' } },
+            status: 'ready',
+            name: 'Arijit Singh',
+            cover: { kind: 'image', shape: 'round', url: null },
+            tracks: [],
+            occurrences: [],
+            nextCursor: null,
+            completeness: 'complete',
+            error: null,
+            loadingMore: false,
+            rowsOmitted: false,
+            openRelated: async () => {},
+            albums: [{
+                kind: 'album',
+                ref: { provider: 'jiosaavn', kind: 'album', id: 'alb-1' },
+                name: 'Sample Album',
+                artwork: 'https://c.saavncdn.com/1/album.jpg',
+                artists: [],
+                sourceUrl: null,
+                description: null,
+                tracks: null,
+            }],
+            gallery: {
+                userArtists: [],
+                relatedArtists: [{
+                    kind: 'artist',
+                    ref: { provider: 'jiosaavn', kind: 'artist', id: 'rel-1' },
+                    name: 'Related Artist',
+                    artwork: 'https://c.saavncdn.com/1/artist.jpg',
+                    description: null,
+                    sourceUrl: null,
+                }],
+                relatedPlaylists: [],
+            },
+        },
+        userPlaylists: [],
+        onClose: () => {},
+        onPlay: async () => ({ ok: true, data: undefined, warnings: [] }),
+        onPlayRow: async () => ({ ok: true, data: undefined, warnings: [] }),
+        onLoadMore: async () => {},
+        onRetrySelection: () => {},
+        onCreatePlaylist: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+        onEditPlaylist: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+        onImportInto: async () => ({ ok: false, error: { code: 'unsupported', message: 'nope' } }),
+        onOpenLocalPlaylist: () => {},
+    }));
+    const albumBtn = artistSheetHtml.match(/aria-label="Open album Sample Album"[\s\S]*?<\/button>/);
+    const artistBtn = artistSheetHtml.match(/aria-label="Open artist Related Artist"[\s\S]*?<\/button>/);
+    assert.ok(albumBtn && artistBtn);
+    assert.match(albumBtn[0], /rounded-\[8px\]/);
+    assert.doesNotMatch(albumBtn[0], /rounded-full/);
+    assert.match(artistBtn[0], /rounded-full/);
 });
 
 test('AppShell suppresses topbar search on /search and renders compact mobile catalog badge', async () => {

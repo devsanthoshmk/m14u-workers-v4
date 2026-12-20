@@ -531,7 +531,7 @@ function HomeCollectionSheetBody({
                     <div className="space-y-2.5 py-2">
                         {Array.from({ length: 5 }).map((_, i) => (
                             <div key={i} className="flex items-center gap-3 rounded-xl bg-surface/60 p-2 animate-pulse">
-                                <div className="size-10 rounded-lg bg-surface shrink-0" />
+                                <div className="size-10 rounded-[8px] bg-surface shrink-0" />
                                 <div className="flex-1 space-y-1.5">
                                     <div className="h-3.5 w-2/3 rounded bg-surface" />
                                     <div className="h-3 w-1/3 rounded bg-surface" />
@@ -649,8 +649,14 @@ function RelatedCollections({ title, items, onOpen }: {
                             aria-label={`Open ${item.kind} ${item.name}`}
                             className="flex w-full items-center gap-2.5 rounded-lg p-2 text-left hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-primary">
                             <div className="size-10 shrink-0">
-                                <CollectionArtwork cover={item.artwork ? { kind: 'image', shape: item.kind === 'artist' ? 'round' : 'square', url: item.artwork }
-                                    : entityArtwork(item)} seed={refKey(item.ref)} alt="" />
+                                <CollectionArtwork
+                                    cover={item.artwork ? { kind: 'image', shape: item.kind === 'artist' ? 'round' : 'square', url: item.artwork }
+                                        : entityArtwork(item)}
+                                    seed={refKey(item.ref)}
+                                    alt=""
+                                    shapeHint={item.kind === 'artist' ? 'round' : 'square'}
+                                    className={item.kind === 'artist' ? undefined : 'rounded-[8px]'}
+                                />
                             </div>
                             <span className="min-w-0 break-words text-sm font-medium">{item.name}</span>
                         </button>
@@ -705,11 +711,11 @@ function CollectionTrackRow({
                 <span className="w-5 shrink-0 text-center text-xs tabular-nums text-muted-foreground">
                     {index + 1}
                 </span>
-                <div className="relative size-10 shrink-0 overflow-hidden rounded-lg border border-border bg-surface">
+                <div className="relative size-10 shrink-0 overflow-hidden rounded-[8px] border border-border bg-surface">
                     <TrackArtwork
                         seed={song.ref.id || song.name}
                         sources={song.artwork ? [song.artwork] : []}
-                        className="size-full object-cover"
+                        className="size-full rounded-[8px] object-cover"
                         lazy
                     />
                 </div>

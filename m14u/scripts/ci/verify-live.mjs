@@ -464,7 +464,9 @@ export async function verifyCloudflareLive({
 /**
  * Probe a currently healthy JioSaavn origin's /api/version endpoint to identify
  * whether it serves legacy, unified-baseline, or discovery capabilities.
- * Returns null if the probe itself encounters a transport or 5xx failure.
+ * Retries only on cold-start transport/timeout failures or HTTP 502/503 when
+ * maxAttempts > 1; never retries 429, 403, or other non-transient statuses.
+ * Returns null if the probe itself cannot determine a valid profile.
  */
 export async function probeOriginProfile({
   origin,
@@ -473,6 +475,9 @@ export async function probeOriginProfile({
   fetchImpl = fetch,
   requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   totalTimeoutMs = 20_000,
+  maxAttempts = 1,
+  retryDelayMs = 3_000,
+  log = null,
 } = {}) {
   const base = String(origin || '').replace(/\/+$/, '');
   const expectedOrigin = new URL(base).origin;
@@ -481,32 +486,62 @@ export async function probeOriginProfile({
     throw new Error('Probe target origin mismatch');
   }
   const headers = requestHeaders ? { ...requestHeaders } : undefined;
+  const attempts = Math.max(1, Math.trunc(maxAttempts));
   const budget = createDeadlineBudget({ totalTimeoutMs, requestTimeoutMs });
-  try {
-    const res = await fetchWithBudget(fetchImpl, targetUrl, { headers, redirect: 'manual' }, budget);
-    if (res.status === 404) {
-      await res.body?.cancel?.();
-      return 'legacy';
+  const emitLog = (msg) => {
+    if (typeof log === 'function') log(redactSecrets(msg));
+  };
+
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    let shouldRetry = false;
+    let failureReason = '';
+    try {
+      const res = await fetchWithBudget(fetchImpl, targetUrl, { headers, redirect: 'manual' }, budget);
+      if (res.status === 404) {
+        await res.body?.cancel?.();
+        return 'legacy';
+      }
+      if (!res.ok) {
+        await res.body?.cancel?.();
+        failureReason = `HTTP ${res.status}`;
+        shouldRetry = res.status === 502 || res.status === 503;
+      } else {
+        const payload = await res.json();
+        const data = payload?.data;
+        if (payload?.success !== true || data?.contractVersion !== 1 || !Array.isArray(data?.capabilities)) {
+          emitLog(`[probe] ${mode} ${targetUrl} attempt ${attempt}/${attempts} returned malformed version payload`);
+          return null;
+        }
+        const expectedMode = mode === 'vercel' ? 'redirect' : 'relay';
+        if (data.mode !== expectedMode) {
+          emitLog(`[probe] ${mode} ${targetUrl} attempt ${attempt}/${attempts} returned unexpected mode "${data.mode}" (expected "${expectedMode}")`);
+          return null;
+        }
+        const caps = new Set(data.capabilities);
+        if (caps.has('trending') && caps.has('browse') && caps.has('suggestions')) {
+          return 'discovery';
+        }
+        return 'unified-baseline';
+      }
+    } catch (err) {
+      failureReason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      shouldRetry =
+        err instanceof TypeError ||
+        (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError'));
     }
-    if (!res.ok) {
-      await res.body?.cancel?.();
+
+    const remainingMs = budget.remainingMs();
+    if (!shouldRetry || attempt >= attempts || remainingMs <= 0) {
+      emitLog(`[probe] ${mode} ${targetUrl} attempt ${attempt}/${attempts} failed (${failureReason}); giving up`);
       return null;
     }
-    const payload = await res.json();
-    const data = payload?.data;
-    if (payload?.success !== true || data?.contractVersion !== 1 || !Array.isArray(data?.capabilities)) {
-      return null;
+    const waitMs = Math.min(retryDelayMs, remainingMs);
+    emitLog(`[probe] ${mode} ${targetUrl} attempt ${attempt}/${attempts} failed (${failureReason}); retrying in ${waitMs}ms`);
+    if (waitMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
-    const expectedMode = mode === 'vercel' ? 'redirect' : 'relay';
-    if (data.mode !== expectedMode) return null;
-    const caps = new Set(data.capabilities);
-    if (caps.has('trending') && caps.has('browse') && caps.has('suggestions')) {
-      return 'discovery';
-    }
-    return 'unified-baseline';
-  } catch {
-    return null;
   }
+  return null;
 }
 
 async function verifyVersionContract({

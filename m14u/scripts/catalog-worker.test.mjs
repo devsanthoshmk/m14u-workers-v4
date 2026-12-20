@@ -1053,3 +1053,20 @@ test('search-discovery in open mode resolves a rich CC pool and tolerates Openve
   assert.ok(degradedBody.tracks.length >= 8);
   assert.ok(degradedBody.tracks.every(track => !track.id.startsWith('openverse:')));
 });
+
+test('channel rejects malformed IDs and maps INVALID_ARGUMENT browse errors to HTTP 400', async t => {
+  const malformed = await request('channel?id=INVALID_CHANNEL_ID_XYZ');
+  assert.equal(malformed.status, 400);
+  assert.deepEqual(await malformed.json(), { error: 'Invalid channel ID' });
+
+  t.mock.method(Innertube, 'create', async () => ({
+    actions: {
+      async execute() {
+        throw new Error('Request contains an invalid argument.');
+      },
+    },
+  }));
+  const badArg = await request('channel?id=UCbadformat');
+  assert.equal(badArg.status, 400);
+  assert.deepEqual(await badArg.json(), { error: 'Invalid channel ID' });
+});

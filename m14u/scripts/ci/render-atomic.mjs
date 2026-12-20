@@ -995,7 +995,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       preConfigSnapshot,
       prodOrigin,
       detectProfile: async ({ origin }) =>
-        probeOriginProfile({ origin, mode: 'render' }),
+        probeOriginProfile({
+          origin,
+          mode: 'render',
+          requestTimeoutMs: 30_000,
+          totalTimeoutMs: 90_000,
+          maxAttempts: 4,
+          retryDelayMs: 5_000,
+          log: (msg) => console.error(msg),
+        }),
       pollOptions: { pollMs: 10_000, timeoutMs: 12 * 60_000 },
       recoveryPollOptions: { pollMs: 10_000, timeoutMs: 12 * 60_000 },
       verifyLive: ({ origin, profile, expectedCommit, phase }) =>

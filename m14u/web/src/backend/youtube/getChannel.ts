@@ -1,5 +1,5 @@
 import { YTNodes, type Helpers, type IParsedResponse } from 'youtubei.js/cf-worker';
-import { TrackNotFound } from '../catalogErrors.js';
+import { InvalidCatalogRequest, TrackNotFound } from '../catalogErrors.js';
 import type { ProviderBudget } from '../providerBudget.js';
 import { formatDuration, getClient, getThumbnail, isNotFoundError, isTimeoutError } from './utils.js';
 
@@ -145,7 +145,18 @@ function isVideosTab(tab: YTNodes.Tab): boolean {
   return tab.title?.toLowerCase() === 'videos';
 }
 
+function isValidChannelId(id: string): boolean {
+  return /^UC[\w-]{2,}$/.test(id);
+}
+
+function isInvalidChannelArgumentError(err: unknown): boolean {
+  return err instanceof Error && /INVALID_ARGUMENT|request contains an invalid argument|invalid channel id/i.test(err.message);
+}
+
 export default async function(budget: ProviderBudget, id: string) {
+  if (!isValidChannelId(id)) {
+    throw new InvalidCatalogRequest('Invalid channel ID');
+  }
   const yt = await getClient(budget);
 
   if (typeof yt.actions?.execute === 'function') {
@@ -173,8 +184,9 @@ export default async function(budget: ProviderBudget, id: string) {
 
       return { id, name, img, items, type: 'channel' as const };
     } catch (err) {
-      if (err instanceof TrackNotFound || isTimeoutError(err, budget)) throw err;
+      if (err instanceof TrackNotFound || err instanceof InvalidCatalogRequest || isTimeoutError(err, budget)) throw err;
       if (isNotFoundError(err)) throw new TrackNotFound();
+      if (isInvalidChannelArgumentError(err)) throw new InvalidCatalogRequest('Invalid channel ID');
       if (typeof yt.getChannel !== 'function') throw err;
       budget.markDegraded();
     }
@@ -186,6 +198,7 @@ export default async function(budget: ProviderBudget, id: string) {
   } catch (err) {
     if (isTimeoutError(err, budget)) throw err;
     if (isNotFoundError(err)) throw new TrackNotFound();
+    if (isInvalidChannelArgumentError(err)) throw new InvalidCatalogRequest('Invalid channel ID');
     throw err;
   }
 

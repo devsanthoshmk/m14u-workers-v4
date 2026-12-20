@@ -23,7 +23,7 @@ import {
   runRenderAtomicDeploy,
 } from './ci/render-atomic.mjs';
 import { createVercelClient, runVercelAtomicDeploy, runVercelCli } from './ci/vercel-atomic.mjs';
-import { redactSecrets, verifyCloudflareLive, verifyJioSaavnLive } from './ci/verify-live.mjs';
+import { probeOriginProfile, redactSecrets, verifyCloudflareLive, verifyJioSaavnLive } from './ci/verify-live.mjs';
 
 test('Cloudflare leaves production untouched when the candidate upload or freshness check fails', async () => {
   const calls = [];
@@ -3220,4 +3220,99 @@ test('Pages artifact ID download extracts the validated entry point at the deplo
   assert.match(download, /merge-multiple: true/);
   assert.match(download, /path: m14u\/dist/);
   assert.match(download, /run: test -f dist\/index\.html/);
+});
+
+test('probeOriginProfile retries cold-start timeout, 502, and 503 only and logs failure reasons', async () => {
+  const logs = [];
+  let calls = 0;
+  const profile = await probeOriginProfile({
+    origin: 'https://render.example',
+    mode: 'render',
+    maxAttempts: 4,
+    retryDelayMs: 0,
+    requestTimeoutMs: 5_000,
+    totalTimeoutMs: 15_000,
+    log: (msg) => logs.push(msg),
+    fetchImpl: async () => {
+      calls++;
+      if (calls === 1) throw new DOMException('timed out', 'TimeoutError');
+      if (calls === 2) return new Response('bad gateway', { status: 502 });
+      if (calls === 3) return new Response('unavailable', { status: 503 });
+      return jsonResponse({
+        success: true,
+        data: {
+          contractVersion: 1,
+          mode: 'relay',
+          capabilities: ['audio', 'version', 'search', 'trending', 'browse', 'suggestions'],
+        },
+      });
+    },
+  });
+  assert.equal(profile, 'discovery');
+  assert.equal(calls, 4);
+  assert.equal(logs.length, 3);
+  assert.match(logs[0], /TimeoutError/);
+  assert.match(logs[1], /HTTP 502/);
+  assert.match(logs[2], /HTTP 503/);
+
+  for (const status of [429, 403]) {
+    const blockedLogs = [];
+    let blockedCalls = 0;
+    const blocked = await probeOriginProfile({
+      origin: 'https://render.example',
+      mode: 'render',
+      maxAttempts: 4,
+      retryDelayMs: 0,
+      log: (msg) => blockedLogs.push(msg),
+      fetchImpl: async () => {
+        blockedCalls++;
+        return new Response('blocked', { status });
+      },
+    });
+    assert.equal(blocked, null);
+    assert.equal(blockedCalls, 1);
+    assert.match(blockedLogs[0], new RegExp(`HTTP ${status}`));
+  }
+
+  let legacyCalls = 0;
+  const legacy = await probeOriginProfile({
+    origin: 'https://render.example',
+    mode: 'render',
+    maxAttempts: 4,
+    retryDelayMs: 0,
+    fetchImpl: async () => {
+      legacyCalls++;
+      return new Response('not found', { status: 404 });
+    },
+  });
+  assert.equal(legacy, 'legacy');
+  assert.equal(legacyCalls, 1);
+
+  const exhaustedLogs = [];
+  await assert.rejects(
+    runRenderAtomicDeploy({
+      renderApi: {
+        listDeploys: async () => [{ id: 'dep-live', commitId: 'sha_prev', status: 'live' }],
+        getService: async () => { throw new Error('must not inspect service'); },
+        triggerDeploy: async () => { throw new Error('must not deploy'); },
+      },
+      commitHash: 'sha_next',
+      migrationMode: 'unified',
+      candidateProfile: 'discovery',
+      prodOrigin: 'https://render.example',
+      detectProfile: ({ origin }) =>
+        probeOriginProfile({
+          origin,
+          mode: 'render',
+          maxAttempts: 2,
+          retryDelayMs: 0,
+          log: (msg) => exhaustedLogs.push(msg),
+          fetchImpl: async () => new Response('sleeping', { status: 503 }),
+        }),
+      log: () => {},
+    }),
+    /Unable to determine prior profile for live deploy dep-live; refusing mutation/,
+  );
+  assert.equal(exhaustedLogs.length, 2);
+  assert.match(exhaustedLogs[1], /HTTP 503.*giving up/);
 });
