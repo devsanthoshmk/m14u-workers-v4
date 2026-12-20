@@ -6,7 +6,7 @@ Android disables the website's JioSaavn/Open Audio catalog switch while still us
 
 ## Android Back
 
-[MainActivity](../m14u/android/app/src/main/java/dev/m14u/app/MainActivity.java) uses WebView history before it backgrounds the task. The [web overlay hook](../m14u/web/src/hooks/useDismissOnBack.ts) adds one same-route entry while dialogs, collection sheets, or player overlays are open. Back dismisses the most recently opened overlay first. When the overlay stack is empty, normal route Back and task backgrounding resume. Build 7 already supplies the native callback, so the overlay fix ships with the Pages web app.
+[MainActivity](../m14u/android/app/src/main/java/dev/m14u/app/MainActivity.java) uses WebView history before it backgrounds the task. The [web overlay hook](../m14u/web/src/hooks/useDismissOnBack.ts) adds a same-route history entry when each dialog, collection sheet, or player overlay opens. Back walks those existing entries in reverse order. Closing an overlay in the UI removes its entry from the Back path as soon as it reaches the top of the stack. When the overlay stack is empty, normal route Back and task backgrounding resume. Build 7 already supplies the native callback, so the overlay fix ships with the Pages web app.
 
 Verify gesture Back and the Back button in Settings, in a Home collection sheet, and with Track & Stream Info open. For stacked overlays, repeat Back and confirm only the top overlay closes each time.
 

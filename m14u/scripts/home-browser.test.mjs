@@ -119,28 +119,57 @@ test('Android WebView history dismisses Settings and collection overlays in orde
   const sheet = page.getByRole('dialog', { name });
   await sheet.waitFor();
 
-  await page.evaluate(async () => {
+  const historyDepth = () => page.evaluate(() => window.history.state?.m14uOverlays?.length ?? 0);
+  const openSettings = () => page.evaluate(async () => {
     const { useCatalogStore } = await import('/src/stores/catalogStore.ts');
     useCatalogStore.getState().openSettings();
   });
   const settings = page.getByRole('dialog', { name: 'Settings' });
+  assert.equal(await historyDepth(), 1);
+  const singleOverlayLength = await page.evaluate(() => window.history.length);
+  await openSettings();
   await settings.waitFor();
-  const initialLength = await page.evaluate(() => window.history.length);
-  await page.evaluate(() => window.history.back());
+  assert.equal(await historyDepth(), 2);
+  assert.equal(await page.evaluate(() => window.history.length), singleOverlayLength + 1);
+
+  await page.evaluate(() => {
+    const pushState = window.history.pushState.bind(window.history);
+    window.history.pushState = (...args) => {
+      if (window.recordBackPush) window.backPushCount++;
+      pushState(...args);
+    };
+    window.backPushCount = 0;
+    window.recordBackPush = true;
+    window.history.back();
+  });
   await settings.waitFor({ state: 'hidden' });
   await sheet.waitFor();
-  await page.waitForFunction(() => Boolean(window.history.state?.m14uOverlay));
-  assert.equal(await page.evaluate(() => window.history.length), initialLength);
-
+  assert.equal(await historyDepth(), 1);
   await page.evaluate(() => window.history.back());
   await sheet.waitFor({ state: 'hidden' });
+  assert.equal(await historyDepth(), 0);
   assert.equal(new URL(page.url()).pathname, '/');
-  assert.equal(await page.evaluate(() => window.history.state?.m14uOverlay), undefined);
+  assert.equal(await page.evaluate(() => window.backPushCount), 0);
+  await page.evaluate(() => { window.recordBackPush = false; });
 
   await opener.click();
   await sheet.waitFor();
-  await page.getByRole('button', { name: 'Close collection details' }).click();
-  await page.waitForFunction(() => !window.history.state?.m14uOverlay);
+  await openSettings();
+  await settings.waitFor();
+  await settings.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.waitForFunction(() => window.history.state?.m14uOverlays?.length === 1);
+  await sheet.getByRole('button', { name: 'Close collection details' }).click();
+  await page.waitForFunction(() => !window.history.state?.m14uOverlays?.length);
+
+  // Closing a lower overlay first must also drain its entry when the top one closes.
+  await opener.click();
+  await sheet.waitFor();
+  await openSettings();
+  await settings.waitFor();
+  await sheet.getByRole('button', { name: 'Close collection details', includeHidden: true })
+    .evaluate(button => button.click());
+  await settings.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.waitForFunction(() => !window.history.state?.m14uOverlays?.length);
 });
 
 const longTitle = 'தமிழ் இசை • 日本語のメロディー • An evening song for the whole city';

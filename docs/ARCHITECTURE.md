@@ -18,7 +18,7 @@ See [iOS readiness](IOS-READINESS.md) for what a future Capacitor iOS build can 
 
 Home reuses its rendered shelf markup across an unchanged reveal. Its scroll container restores the saved position once the active discovery lanes are ready and contains card menu portals so they hide with Home. Home cards prefer compact cover candidates and use asynchronous decoding for lazy artwork. Scrollable song artwork creates its image element near the viewport (when `IntersectionObserver` is available) so offscreen image loads do not retain removed route trees or slow down route switches.
 
-The Android WebView uses a same-route history entry for its stack of dialogs and playback overlays. See [Android Back](CAPACITOR.md#android-back).
+The Android WebView uses one same-route history entry per open dialog or playback overlay. See [Android Back](CAPACITOR.md#android-back).
 
 ## Catalog metadata
 
